@@ -19,3 +19,6 @@ def generate_ticket_number():
 
 def determine_priority_and_sla(subcategory):
     return subcategory.priority, subcategory.sla
+
+def validate_category_subcategory(category, subcategory):
+    return subcategory.category_id == category.id
