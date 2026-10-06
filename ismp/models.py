@@ -72,3 +72,100 @@ class Campus(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class Incident(models.Model):
+
+    STATUS_CHOICES = (
+        ("OPEN", "Open"),
+        ("IN_PROGRESS", "In Progress"),
+        ("PENDING", "Pending"),
+        ("RESOLVED", "Resolved"),
+        ("CLOSED", "Closed"),
+    )
+
+    requester = models.ForeignKey(
+        "auth.User",
+        on_delete=models.PROTECT,
+        related_name="incidents",
+        null=True,
+        blank=True
+    )
+
+    reporter_name = models.CharField(
+        max_length=150,
+        blank=True
+    )
+
+    reporter_email = models.EmailField(
+        blank=True
+    )
+
+    reporter_phone = models.CharField(
+        max_length=30,
+        blank=True
+    )
+
+    category = models.ForeignKey(
+        Category,
+        on_delete=models.PROTECT,
+        related_name="incidents"
+    )
+
+    subcategory = models.ForeignKey(
+        Subcategory,
+        on_delete=models.PROTECT,
+        related_name="incidents"
+    )
+
+    campus = models.ForeignKey(
+        Campus,
+        on_delete=models.PROTECT,
+        related_name="incidents"
+    )
+
+    title = models.CharField(
+        max_length=200
+    )
+
+    location = models.CharField(
+        max_length=200
+    )
+
+    required_by = models.DateTimeField(
+        null=True,
+        blank=True
+    )
+
+    description = models.TextField()
+
+    priority = models.CharField(
+        max_length=2,
+        choices=Subcategory.PRIORITY_CHOICES
+    )
+
+    sla = models.CharField(
+        max_length=100
+    )
+
+    ticket_number = models.CharField(
+        max_length=30,
+        unique=True
+    )
+
+    status = models.CharField(
+        max_length=20,
+        choices=STATUS_CHOICES,
+        default="OPEN"
+    )
+
+    created_at = models.DateTimeField(
+        auto_now_add=True
+    )
+
+    updated_at = models.DateTimeField(
+        auto_now=True
+    )
+
+    def __str__(self):
+        return self.ticket_number
