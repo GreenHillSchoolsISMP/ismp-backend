@@ -1,0 +1,74 @@
+import pytest
+from django.contrib.auth.models import User
+
+from ismp.models import (
+    Campus,
+    Category,
+    Subcategory,
+    Incident,
+)
+from ismp.services import generate_ticket_number
+
+
+@pytest.fixture
+def incident_dependencies():
+
+    user = User.objects.create_user(
+        username="ticketuser",
+        password="testpassword"
+    )
+
+    campus = Campus.objects.create(
+        name="Ticket Test Campus",
+        location="Kampala"
+    )
+
+    category = Category.objects.create(
+        name="Ticket Test Category"
+    )
+
+    subcategory = Subcategory.objects.create(
+        category=category,
+        name="Ticket Test Subcategory",
+        priority="P3",
+        sla="24 hours",
+    )
+
+    return {
+        "user": user,
+        "campus": campus,
+        "category": category,
+        "subcategory": subcategory,
+    }
+
+
+@pytest.mark.django_db
+def test_ticket_number_has_correct_format():
+
+    ticket_number = generate_ticket_number()
+
+    assert ticket_number.startswith("INC-")
+    assert len(ticket_number) == 17
+
+
+@pytest.mark.django_db
+def test_ticket_numbers_are_unique(incident_dependencies):
+
+    ticket_one = generate_ticket_number()
+
+    Incident.objects.create(
+        requester=incident_dependencies["user"],
+        category=incident_dependencies["category"],
+        subcategory=incident_dependencies["subcategory"],
+        campus=incident_dependencies["campus"],
+        title="First test incident",
+        location="Room 1",
+        description="First test incident",
+        priority="P3",
+        sla="24 hours",
+        ticket_number=ticket_one,
+    )
+
+    ticket_two = generate_ticket_number()
+
+    assert ticket_one != ticket_two
