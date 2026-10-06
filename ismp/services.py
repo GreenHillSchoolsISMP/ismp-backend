@@ -15,3 +15,7 @@ def generate_ticket_number():
     next_number = existing_tickets + 1
 
     return f"{prefix}{next_number:04d}"
+
+
+def determine_priority_and_sla(subcategory):
+    return subcategory.priority, subcategory.sla
