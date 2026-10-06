@@ -19,7 +19,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "corsheaders",
     "rest_framework",
-    "api",
+    "ismp",
 ]
 
 MIDDLEWARE = [
@@ -33,7 +33,7 @@ MIDDLEWARE = [
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 
-ROOT_URLCONF = "server.urls"
+ROOT_URLCONF = "greenhill.urls"
 
 TEMPLATES = [
     {
@@ -50,8 +50,8 @@ TEMPLATES = [
     },
 ]
 
-WSGI_APPLICATION = "server.wsgi.application"
-ASGI_APPLICATION = "server.asgi.application"
+WSGI_APPLICATION = "greenhill.wsgi.application"
+ASGI_APPLICATION = "greenhill.asgi.application"
 
 if os.environ.get("DB_HOST"):
     DATABASES = {
