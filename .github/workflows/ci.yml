@@ -18,12 +18,12 @@ jobs:
         image: postgres:17
         env:
           POSTGRES_DB: ismp
-          POSTGRES_USER: ismp
-          POSTGRES_PASSWORD: ci-local-password
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: #carolEd3
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U ismp -d ismp"
+          --health-cmd "pg_isready -U postgres -d ismp"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
@@ -53,8 +53,8 @@ jobs:
       - name: Run Django system checks
         env:
           DB_NAME: ismp
-          DB_USER: ismp
-          DB_PASSWORD: ci-local-password
+          DB_USER: postgres
+          DB_PASSWORD: #carolEd3
           DB_HOST: localhost
           DB_PORT: "5432"
         run: python manage.py check
@@ -62,8 +62,8 @@ jobs:
       - name: Run tests
         env:
           DB_NAME: ismp
-          DB_USER: ismp
-          DB_PASSWORD: ci-local-password
+          DB_USER: postgres
+          DB_PASSWORD: #carolEd3
           DB_HOST: localhost
           DB_PORT: "5432"
         run: python manage.py test
