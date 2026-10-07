@@ -2,7 +2,7 @@ import pytest
 from django.contrib.auth.models import User
 from rest_framework.test import APIClient
 
-from ismp.models import Campus, Category, Subcategory
+from ismp.models import Campus, Category, Incident, Subcategory
 
 
 @pytest.mark.django_db
@@ -210,3 +210,335 @@ def test_client_cannot_override_priority_sla_status_or_ticket_number():
     assert data["status"] == "OPEN"
     assert data["ticket_number"] != "FAKE-123"
     assert data["ticket_number"].startswith("INC-")
+
+
+@pytest.mark.django_db
+def test_incident_submission_requires_title():
+
+    user = User.objects.create_user(
+        username="validationuser",
+        password="testpassword"
+    )
+
+    campus = Campus.objects.create(
+        name="Main Campus",
+        location="Kampala"
+    )
+
+    category = Category.objects.create(
+        name="ICT"
+    )
+
+    subcategory = Subcategory.objects.create(
+        category=category,
+        name="Individual Hardware",
+        priority="P3",
+        sla="24 hours",
+    )
+
+    client = APIClient()
+    client.force_authenticate(user=user)
+
+    response = client.post(
+        "/api/v1/incidents/",
+        {
+            "category": category.id,
+            "subcategory": subcategory.id,
+            "campus": campus.id,
+            "location": "Science Block Room 4",
+            "description": "The laptop is not working.",
+        },
+        format="json"
+    )
+
+    assert response.status_code == 400
+    assert "title" in response.json()
+
+@pytest.mark.django_db
+def test_incident_submission_requires_campus():
+
+    user = User.objects.create_user(
+        username="campusvalidation",
+        password="testpassword"
+    )
+
+    category = Category.objects.create(
+        name="ICT"
+    )
+
+    subcategory = Subcategory.objects.create(
+        category=category,
+        name="Individual Hardware",
+        priority="P3",
+        sla="24 hours",
+    )
+
+    client = APIClient()
+    client.force_authenticate(user=user)
+
+    response = client.post(
+        "/api/v1/incidents/",
+        {
+            "category": category.id,
+            "subcategory": subcategory.id,
+            "title": "Laptop problem",
+            "location": "Science Block Room 4",
+            "description": "The laptop is not working.",
+        },
+        format="json"
+    )
+
+    assert response.status_code == 400
+    assert "campus" in response.json()
+
+@pytest.mark.django_db
+def test_incident_submission_rejects_invalid_category():
+
+    user = User.objects.create_user(
+        username="invalidcategory",
+        password="testpassword"
+    )
+
+    campus = Campus.objects.create(
+        name="Main Campus",
+        location="Kampala"
+    )
+
+    category = Category.objects.create(
+        name="ICT"
+    )
+
+    subcategory = Subcategory.objects.create(
+        category=category,
+        name="Individual Hardware",
+        priority="P3",
+        sla="24 hours",
+    )
+
+    client = APIClient()
+    client.force_authenticate(user=user)
+
+    response = client.post(
+        "/api/v1/incidents/",
+        {
+            "category": 9999,
+            "subcategory": subcategory.id,
+            "campus": campus.id,
+            "title": "Laptop problem",
+            "location": "Science Block",
+            "description": "The laptop is not working.",
+        },
+        format="json"
+    )
+
+    assert response.status_code == 400
+    assert "category" in response.json()
+
+@pytest.mark.django_db
+def test_incident_submission_rejects_invalid_subcategory():
+
+    user = User.objects.create_user(
+        username="invalidsubcategory",
+        password="testpassword"
+    )
+
+    campus = Campus.objects.create(
+        name="Main Campus",
+        location="Kampala"
+    )
+
+    category = Category.objects.create(
+        name="ICT"
+    )
+
+    client = APIClient()
+    client.force_authenticate(user=user)
+
+    response = client.post(
+        "/api/v1/incidents/",
+        {
+            "category": category.id,
+            "subcategory": 9999,
+            "campus": campus.id,
+            "title": "Laptop problem",
+            "location": "Science Block",
+            "description": "The laptop is not working.",
+        },
+        format="json"
+    )
+
+    assert response.status_code == 400
+    assert "subcategory" in response.json()
+
+@pytest.mark.django_db
+def test_incident_submission_requires_description():
+
+    user = User.objects.create_user(
+        username="descriptionvalidation",
+        password="testpassword"
+    )
+
+    campus = Campus.objects.create(
+        name="Main Campus",
+        location="Kampala"
+    )
+
+    category = Category.objects.create(
+        name="ICT"
+    )
+
+    subcategory = Subcategory.objects.create(
+        category=category,
+        name="Individual Hardware",
+        priority="P3",
+        sla="24 hours",
+    )
+
+    client = APIClient()
+    client.force_authenticate(user=user)
+
+    response = client.post(
+        "/api/v1/incidents/",
+        {
+            "category": category.id,
+            "subcategory": subcategory.id,
+            "campus": campus.id,
+            "title": "Laptop problem",
+            "location": "Science Block Room 4",
+        },
+        format="json"
+    )
+
+    assert response.status_code == 400
+    assert "description" in response.json()
+
+
+@pytest.mark.django_db
+def test_incident_submission_rejects_invalid_campus():
+
+    user = User.objects.create_user(
+        username="invalidcampus",
+        password="testpassword"
+    )
+
+    category = Category.objects.create(
+        name="ICT"
+    )
+
+    subcategory = Subcategory.objects.create(
+        category=category,
+        name="Individual Hardware",
+        priority="P3",
+        sla="24 hours",
+    )
+
+    client = APIClient()
+    client.force_authenticate(user=user)
+
+    response = client.post(
+        "/api/v1/incidents/",
+        {
+            "category": category.id,
+            "subcategory": subcategory.id,
+            "campus": 9999,
+            "title": "Laptop problem",
+            "location": "Science Block",
+            "description": "The laptop is not working.",
+        },
+        format="json"
+    )
+
+    assert response.status_code == 400
+    assert "campus" in response.json()
+
+
+@pytest.mark.django_db
+def test_authenticated_user_is_saved_as_requester():
+
+    user = User.objects.create_user(
+        username="requesteruser",
+        password="testpassword"
+    )
+
+    campus = Campus.objects.create(
+        name="Main Campus",
+        location="Kampala"
+    )
+
+    category = Category.objects.create(
+        name="ICT"
+    )
+
+    subcategory = Subcategory.objects.create(
+        category=category,
+        name="Individual Hardware",
+        priority="P3",
+        sla="24 hours",
+    )
+
+    client = APIClient()
+    client.force_authenticate(user=user)
+
+    response = client.post(
+        "/api/v1/incidents/",
+        {
+            "category": category.id,
+            "subcategory": subcategory.id,
+            "campus": campus.id,
+            "title": "Laptop problem",
+            "location": "Science Block",
+            "description": "The laptop is not working.",
+        },
+        format="json"
+    )
+
+    assert response.status_code == 201
+
+    incident = Incident.objects.get(
+        ticket_number=response.json()["ticket_number"]
+    )
+
+    assert incident.requester == user
+
+
+@pytest.mark.django_db
+def test_guest_submission_has_no_requester():
+
+    campus = Campus.objects.create(
+        name="Main Campus",
+        location="Kampala"
+    )
+
+    category = Category.objects.create(
+        name="ICT"
+    )
+
+    subcategory = Subcategory.objects.create(
+        category=category,
+        name="Individual Hardware",
+        priority="P3",
+        sla="24 hours",
+    )
+
+    client = APIClient()
+
+    response = client.post(
+        "/api/v1/incidents/",
+        {
+            "category": category.id,
+            "subcategory": subcategory.id,
+            "campus": campus.id,
+            "title": "Laptop problem",
+            "location": "Science Block",
+            "description": "The laptop is not working.",
+        },
+        format="json"
+    )
+
+    assert response.status_code == 201
+
+    incident = Incident.objects.get(
+        ticket_number=response.json()["ticket_number"]
+    )
+
+    assert incident.requester is None
