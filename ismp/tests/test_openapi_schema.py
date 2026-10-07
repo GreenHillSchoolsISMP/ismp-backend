@@ -1,0 +1,155 @@
+import pytest
+from rest_framework.test import APIClient
+
+
+@pytest.mark.django_db
+def test_openapi_schema_contains_incident_submission_endpoint():
+
+    client = APIClient()
+
+    response = client.get(
+        "/schema/",
+        HTTP_ACCEPT="application/json"
+    )
+
+    assert response.status_code == 200
+
+    schema = response.json()
+
+    assert "/api/v1/incidents/" in schema["paths"]
+
+    assert "post" in schema["paths"]["/api/v1/incidents/"]
+
+
+
+@pytest.mark.django_db
+def test_openapi_schema_documents_incident_request_body():
+
+    client = APIClient()
+
+    response = client.get(
+        "/schema/",
+        HTTP_ACCEPT="application/json"
+    )
+
+    assert response.status_code == 200
+
+    schema = response.json()
+
+    incident_endpoint = schema["paths"]["/api/v1/incidents/"]["post"]
+
+    assert "requestBody" in incident_endpoint
+
+
+
+@pytest.mark.django_db
+def test_openapi_schema_documents_incident_response():
+
+    client = APIClient()
+
+    response = client.get(
+        "/schema/",
+        HTTP_ACCEPT="application/json"
+    )
+
+    assert response.status_code == 200
+
+    schema = response.json()
+
+    incident_endpoint = schema["paths"]["/api/v1/incidents/"]["post"]
+
+    assert "201" in incident_endpoint["responses"]
+
+
+@pytest.mark.django_db
+def test_openapi_schema_incident_response_uses_incident_schema():
+
+    client = APIClient()
+
+    response = client.get(
+        "/schema/",
+        HTTP_ACCEPT="application/json"
+    )
+
+    assert response.status_code == 200
+
+    schema = response.json()
+
+    incident_endpoint = schema["paths"]["/api/v1/incidents/"]["post"]
+
+    response_schema = incident_endpoint["responses"]["201"]["content"][
+        "application/json"
+    ]["schema"]
+
+    assert "$ref" in response_schema
+
+    assert response_schema["$ref"] == "#/components/schemas/Incident"
+
+
+@pytest.mark.django_db
+def test_openapi_schema_documents_category_response():
+
+    client = APIClient()
+
+    response = client.get(
+        "/schema/",
+        HTTP_ACCEPT="application/json"
+    )
+
+    assert response.status_code == 200
+
+    schema = response.json()
+
+    category_endpoint = schema["paths"]["/api/v1/categories/"]["get"]
+
+    assert "200" in category_endpoint["responses"]
+
+    response_schema = category_endpoint["responses"]["200"]["content"][
+        "application/json"
+    ]["schema"]
+
+    assert "$ref" in response_schema["items"]
+
+    assert response_schema["items"]["$ref"] == "#/components/schemas/Category"
+
+
+@pytest.mark.django_db
+def test_openapi_schema_documents_subcategory_response():
+
+    client = APIClient()
+
+    response = client.get(
+        "/schema/",
+        HTTP_ACCEPT="application/json"
+    )
+
+    assert response.status_code == 200
+
+    schema = response.json()
+
+    subcategory_endpoint = schema["paths"][
+        "/api/v1/categories/{category_id}/subcategories/"
+    ]["get"]
+
+    assert "200" in subcategory_endpoint["responses"]
+
+    response_schema = subcategory_endpoint["responses"]["200"]["content"][
+        "application/json"
+    ]["schema"]
+
+    assert "$ref" in response_schema["items"]
+
+    assert response_schema["items"]["$ref"] == (
+        "#/components/schemas/Subcategory"
+    )
+
+
+
+
+
+
+
+
+
+
+

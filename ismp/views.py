@@ -1,6 +1,7 @@
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny
+from drf_spectacular.utils import extend_schema
 
 from ismp.models import Category, Subcategory
 from ismp.serializers import CategorySerializer, SubcategorySerializer, IncidentSerializer
@@ -14,6 +15,9 @@ from ismp.services import (
 
 class CategoryListView(APIView):
 
+    @extend_schema(
+        responses=CategorySerializer(many=True),
+    )
     def get(self, request):
 
         categories = Category.objects.all()
@@ -28,6 +32,9 @@ class CategoryListView(APIView):
 
 class SubcategoryListView(APIView):
 
+    @extend_schema(
+        responses=SubcategorySerializer(many=True),
+    )
     def get(self, request, category_id):
 
         subcategories = Subcategory.objects.filter(
@@ -46,6 +53,12 @@ class IncidentSubmissionView(APIView):
 
     permission_classes = [AllowAny]
 
+    @extend_schema(
+    request=IncidentSerializer,
+    responses={
+        201: IncidentSerializer,
+    },
+)
     def post(self, request):
 
         serializer = IncidentSerializer(
