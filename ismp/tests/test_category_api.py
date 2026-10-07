@@ -1,0 +1,28 @@
+import pytest
+from rest_framework.test import APIClient
+
+from ismp.models import Category
+
+
+@pytest.mark.django_db
+def test_get_categories_returns_available_categories():
+
+    Category.objects.create(
+        name="ICT"
+    )
+
+    Category.objects.create(
+        name="Facilities Management"
+    )
+
+    client = APIClient()
+
+    response = client.get("/api/v1/categories/")
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert len(data) == 2
+    assert data[0]["name"] == "ICT"
+    assert data[1]["name"] == "Facilities Management"
