@@ -11,6 +11,10 @@ class Category(models.Model):
         blank=True
     )
 
+    class Meta:
+        verbose_name = "Category"
+        verbose_name_plural = "Categories"
+
     def __str__(self):
         return self.name
 
@@ -54,6 +58,8 @@ class Subcategory(models.Model):
                 name="unique_subcategory_per_category"
             )
         ]
+        verbose_name = "Subcategory"
+        verbose_name_plural = "Subcategories"
 
     def __str__(self):
         return f"{self.category.name} - {self.name}"
@@ -69,6 +75,10 @@ class Campus(models.Model):
         max_length=150,
         blank=True
     )
+
+    class Meta:
+        verbose_name = "Campus"
+        verbose_name_plural = "Campuses"
 
     def __str__(self):
         return self.name
@@ -166,6 +176,10 @@ class Incident(models.Model):
     updated_at = models.DateTimeField(
         auto_now=True
     )
+
+    class Meta:
+        verbose_name = "Incident"
+        verbose_name_plural = "Incidents"
 
     def __str__(self):
         return self.ticket_number
