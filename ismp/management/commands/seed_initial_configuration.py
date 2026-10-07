@@ -1,6 +1,6 @@
 from django.core.management.base import BaseCommand
 
-from ismp.models import Category, Subcategory
+from ismp.models import Category, Subcategory, Campus
 
 
 INITIAL_CONFIGURATION = {
@@ -50,7 +50,11 @@ INITIAL_CONFIGURATION = {
         ("Physical altercation", "P1", "2–4 hours"),
         ("Accidents (on/off campus)", "P1", "2–4 hours"),
         ("Onboarding/Covering", "P4", "8 hours"),
-        ("Staff Disciplinary/Grievance/Lack of compliance", "P3", "3–5 days"),
+        (
+            "Staff Disciplinary/Grievance/Lack of compliance",
+            "P3",
+            "3–5 days",
+        ),
         ("Routine Inquiries & Records", "P4", "5 days"),
     ],
 
@@ -69,8 +73,27 @@ INITIAL_CONFIGURATION = {
 }
 
 
+INITIAL_CAMPUSES = [
+    {
+        "name": "Greenhill Kibuli",
+        "location": "Kibuli",
+    },
+    {
+        "name": "Greenhill International",
+        "location": "Kansanga",
+    },
+    {
+        "name": "Greenhill Buwaate",
+        "location": "Buwaate",
+    },
+]
+
+
 class Command(BaseCommand):
-    help = "Seed initial Greenhill incident categories and subcategories."
+    help = (
+        "Seed initial Greenhill incident categories, "
+        "subcategories, and campuses."
+    )
 
     def handle(self, *args, **options):
 
@@ -94,6 +117,15 @@ class Command(BaseCommand):
                         "description": "",
                     },
                 )
+
+        for campus_data in INITIAL_CAMPUSES:
+
+            Campus.objects.update_or_create(
+                name=campus_data["name"],
+                defaults={
+                    "location": campus_data["location"],
+                },
+            )
 
         self.stdout.write(
             self.style.SUCCESS(

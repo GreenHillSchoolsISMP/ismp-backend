@@ -1,7 +1,7 @@
 import pytest
 from django.core.management import call_command
 
-from ismp.models import Category, Subcategory
+from ismp.models import Campus, Category, Subcategory
 
 
 @pytest.fixture
@@ -162,4 +162,22 @@ def test_seed_command_is_idempotent(seeded_configuration):
 
     assert Category.objects.count() == initial_category_count
     assert Subcategory.objects.count() == initial_subcategory_count
+
+
+@pytest.mark.django_db
+def test_initial_campuses_exist():
+
+    call_command("seed_initial_configuration")
+
+    expected_campuses = {
+        "Greenhill Kibuli",
+        "Greenhill International",
+        "Greenhill Buwaate",
+    }
+
+    actual_campuses = set(
+        Campus.objects.values_list("name", flat=True)
+    )
+
+    assert actual_campuses == expected_campuses
 
