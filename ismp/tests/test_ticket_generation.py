@@ -72,3 +72,58 @@ def test_ticket_numbers_are_unique(incident_dependencies):
     ticket_two = generate_ticket_number()
 
     assert ticket_one != ticket_two
+
+
+@pytest.mark.django_db
+def test_ticket_number_continues_from_existing_tickets():
+
+    user = User.objects.create_user(
+        username="ticketuser",
+        password="testpassword"
+    )
+
+    campus = Campus.objects.create(
+        name="Main Campus",
+        location="Kampala"
+    )
+
+    category = Category.objects.create(
+        name="ICT"
+    )
+
+    subcategory = Subcategory.objects.create(
+        category=category,
+        name="Individual Hardware",
+        priority="P3",
+        sla="24 hours",
+    )
+
+    Incident.objects.create(
+        requester=user,
+        category=category,
+        subcategory=subcategory,
+        campus=campus,
+        title="First incident",
+        location="Science Block",
+        description="First incident.",
+        priority="P3",
+        sla="24 hours",
+        ticket_number=generate_ticket_number(),
+    )
+
+    Incident.objects.create(
+        requester=user,
+        category=category,
+        subcategory=subcategory,
+        campus=campus,
+        title="Second incident",
+        location="Science Block",
+        description="Second incident.",
+        priority="P3",
+        sla="24 hours",
+        ticket_number=generate_ticket_number(),
+    )
+
+    next_ticket = generate_ticket_number()
+
+    assert next_ticket.endswith("0003")

@@ -542,3 +542,146 @@ def test_guest_submission_has_no_requester():
     )
 
     assert incident.requester is None
+
+
+@pytest.mark.django_db
+def test_incident_submission_saves_required_by():
+
+    user = User.objects.create_user(
+        username="requiredbyuser",
+        password="testpassword"
+    )
+
+    campus = Campus.objects.create(
+        name="Main Campus",
+        location="Kampala"
+    )
+
+    category = Category.objects.create(
+        name="ICT"
+    )
+
+    subcategory = Subcategory.objects.create(
+        category=category,
+        name="Individual Hardware",
+        priority="P3",
+        sla="24 hours",
+    )
+
+    client = APIClient()
+    client.force_authenticate(user=user)
+
+    required_by = "2026-10-10T10:00:00Z"
+
+    response = client.post(
+        "/api/v1/incidents/",
+        {
+            "category": category.id,
+            "subcategory": subcategory.id,
+            "campus": campus.id,
+            "title": "Projector problem",
+            "location": "Science Block",
+            "required_by": required_by,
+            "description": "The projector is not working.",
+        },
+        format="json"
+    )
+
+    assert response.status_code == 201
+
+    incident = Incident.objects.get(
+        ticket_number=response.json()["ticket_number"]
+    )
+
+    assert incident.required_by is not None
+
+
+@pytest.mark.django_db
+def test_incident_submission_returns_required_by():
+
+    user = User.objects.create_user(
+        username="requiredbyresponse",
+        password="testpassword"
+    )
+
+    campus = Campus.objects.create(
+        name="Main Campus",
+        location="Kampala"
+    )
+
+    category = Category.objects.create(
+        name="ICT"
+    )
+
+    subcategory = Subcategory.objects.create(
+        category=category,
+        name="Individual Hardware",
+        priority="P3",
+        sla="24 hours",
+    )
+
+    client = APIClient()
+    client.force_authenticate(user=user)
+
+    required_by = "2026-10-10T10:00:00Z"
+
+    response = client.post(
+        "/api/v1/incidents/",
+        {
+            "category": category.id,
+            "subcategory": subcategory.id,
+            "campus": campus.id,
+            "title": "Projector problem",
+            "location": "Science Block",
+            "required_by": required_by,
+            "description": "The projector is not working.",
+        },
+        format="json"
+    )
+
+    assert response.status_code == 201
+    assert response.json()["required_by"] is not None
+
+@pytest.mark.django_db
+def test_incident_submission_rejects_invalid_required_by():
+
+    user = User.objects.create_user(
+        username="invalidrequiredby",
+        password="testpassword"
+    )
+
+    campus = Campus.objects.create(
+        name="Main Campus",
+        location="Kampala"
+    )
+
+    category = Category.objects.create(
+        name="ICT"
+    )
+
+    subcategory = Subcategory.objects.create(
+        category=category,
+        name="Individual Hardware",
+        priority="P3",
+        sla="24 hours",
+    )
+
+    client = APIClient()
+    client.force_authenticate(user=user)
+
+    response = client.post(
+        "/api/v1/incidents/",
+        {
+            "category": category.id,
+            "subcategory": subcategory.id,
+            "campus": campus.id,
+            "title": "Projector problem",
+            "location": "Science Block",
+            "required_by": "not-a-date",
+            "description": "The projector is not working.",
+        },
+        format="json"
+    )
+
+    assert response.status_code == 400
+    assert "required_by" in response.json()
