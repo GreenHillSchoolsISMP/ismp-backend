@@ -1,0 +1,165 @@
+import pytest
+from django.core.management import call_command
+
+from ismp.models import Category, Subcategory
+
+
+@pytest.fixture
+def seeded_configuration():
+    call_command("seed_initial_configuration")
+
+
+@pytest.mark.django_db
+def test_initial_incident_categories_exist(seeded_configuration):
+
+    expected_categories = [
+        "ICT",
+        "Facilities Management",
+        "Security",
+        "Transport",
+        "Student Affairs",
+        "Administration",
+        "HR",
+        "Marketing & Communication",
+        "Boarding & Pastoral",
+    ]
+
+    category_names = set(
+        Category.objects.values_list(
+            "name",
+            flat=True
+        )
+    )
+
+    for category in expected_categories:
+        assert category in category_names
+
+
+@pytest.mark.django_db
+def test_ict_has_initial_subcategories(seeded_configuration):
+
+    ict = Category.objects.get(
+        name="ICT"
+    )
+
+    expected_subcategories = {
+        "Campus Outage",
+        "Classroom Tech Failure",
+        "Individual Hardware",
+        "Access/Software Provisioning",
+    }
+
+    actual_subcategories = set(
+        Subcategory.objects.filter(
+            category=ict
+        ).values_list(
+            "name",
+            flat=True
+        )
+    )
+
+    assert actual_subcategories == expected_subcategories
+
+@pytest.mark.django_db
+def test_initial_subcategories_have_correct_priority_and_sla(
+    seeded_configuration
+):
+
+    expected_configuration = {
+        "ICT": {
+            "Campus Outage": ("P1", "2–4 hours"),
+            "Classroom Tech Failure": ("P2", "4–8 hours"),
+            "Individual Hardware": ("P3", "24 hours"),
+            "Access/Software Provisioning": ("P4", "48 hours"),
+        },
+
+        "Facilities Management": {
+            "Critical Utility Breakdown": ("P1", "2–4 hours"),
+            "Health & Structural Hazard": ("P2", "6–8 hours"),
+            "Routine Maintenance/Repair": ("P3", "24–48 hours"),
+            "Minor Aesthetic Requests": ("P4", "3–5 days"),
+        },
+
+        "Security": {
+            "Active Safety Breach": ("P1", "Immediate (< 1 hour)"),
+            "Electronic Access Failure": ("P2", "2–4 hours"),
+            "Parking Management": ("P2", "2–4 hours"),
+            "Crime Scene Management": ("P3", "24 hours"),
+        },
+
+        "Transport": {
+            "Active Transit Breakdown": ("P1", "Immediate (< 1 hour)"),
+            "Scheduled Run Unavailability": ("P2", "2–4 hours"),
+            "Fleet Maintenance/Repair": ("P3", "2–3 days"),
+            "Route & Schedule Changes": ("P4", "3–5 days"),
+        },
+
+        "Student Affairs": {
+            "Student Health/Crisis": ("P1", "Immediate (< 1 hour)"),
+            "Disciplinary & Behaviour Case": ("P3", "24–48 hours"),
+            "Welfare Inquiries & Requests": ("P4", "3–5 days"),
+        },
+
+        "Administration": {
+            "Core Exam/Academic Blocker": ("P1", "2–4 hours"),
+            "Executive Meeting Logistics": ("P2", "4 hours"),
+            "Document Processing & Records": ("P3", "24–48 hours"),
+            "General Office Supplies": ("P4", "3–5 days"),
+        },
+
+        "HR": {
+            "Payroll/Contract Blocker": ("P1", "2–4 hours"),
+            "Physical altercation": ("P1", "2–4 hours"),
+            "Accidents (on/off campus)": ("P1", "2–4 hours"),
+            "Onboarding/Covering": ("P4", "8 hours"),
+            "Staff Disciplinary/Grievance/Lack of compliance": (
+                "P3",
+                "3–5 days"
+            ),
+            "Routine Inquiries & Records": ("P4", "5 days"),
+        },
+
+        "Marketing & Communication": {
+            "Severe Brand/PR Emergency": ("P1", "1–2 hours"),
+            "Escalated Parent Relations": ("P2", "4–8 hours"),
+            "Digital Platform Outage": ("P2", "4 hours"),
+        },
+
+        "Boarding & Pastoral": {
+            "Residential Emergency": ("P1", "Immediate (< 30 min)"),
+            "Living Condition Failure": ("P1", "2–4 hours"),
+            "Pastoral & Matron Care Issue": ("P2", "8–12 hours"),
+            "Boarder Welfare/Conflict": ("P3", "24–48 hours"),
+        },
+    }
+
+    for category_name, subcategories in expected_configuration.items():
+
+        category = Category.objects.get(
+            name=category_name
+        )
+
+        for subcategory_name, expected_values in subcategories.items():
+
+            subcategory = Subcategory.objects.get(
+                category=category,
+                name=subcategory_name
+            )
+
+            expected_priority, expected_sla = expected_values
+
+            assert subcategory.priority == expected_priority
+            assert subcategory.sla == expected_sla
+
+
+@pytest.mark.django_db
+def test_seed_command_is_idempotent(seeded_configuration):
+
+    initial_category_count = Category.objects.count()
+    initial_subcategory_count = Subcategory.objects.count()
+
+    call_command("seed_initial_configuration")
+
+    assert Category.objects.count() == initial_category_count
+    assert Subcategory.objects.count() == initial_subcategory_count
+
