@@ -2,9 +2,9 @@ name: Backend CI
 
 on:
   push:
-    branches: [dev, main]
+    branches: [incidentForm, dev, main]
   pull_request:
-    branches: [dev, main]
+    branches: [incidentForm, dev, main]
 
 permissions:
   contents: read
@@ -19,7 +19,7 @@ jobs:
         env:
           POSTGRES_DB: ismp
           POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: #carolEd3
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
         ports:
           - 5432:5432
         options: >-
@@ -54,7 +54,7 @@ jobs:
         env:
           DB_NAME: ismp
           DB_USER: postgres
-          DB_PASSWORD: #carolEd3
+          DB_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
           DB_HOST: localhost
           DB_PORT: "5432"
         run: python manage.py check
@@ -63,7 +63,7 @@ jobs:
         env:
           DB_NAME: ismp
           DB_USER: postgres
-          DB_PASSWORD: #carolEd3
+          DB_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
           DB_HOST: localhost
           DB_PORT: "5432"
         run: python manage.py test
