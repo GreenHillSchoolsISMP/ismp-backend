@@ -24,7 +24,7 @@ urlpatterns = [
 ),
 
     path('tickets/track/<str:ticket_number>/', views.track_ticket, name='track-ticket'),
-    path('services/', views.create_service, name='create-service'),tu
+    path('services/', views.create_service, name='create-service'),
 ]
 
 
