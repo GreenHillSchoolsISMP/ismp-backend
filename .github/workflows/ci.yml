@@ -13,6 +13,7 @@ jobs:
   test:
     name: Django tests and image build
     runs-on: ubuntu-latest
+
     services:
       postgres:
         image: postgres:17
@@ -57,6 +58,7 @@ jobs:
           DB_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
           DB_HOST: localhost
           DB_PORT: "5432"
+          DJANGO_SECRET_KEY: test-secret-key-for-ci
         run: python manage.py check
 
       - name: Run tests
@@ -66,7 +68,8 @@ jobs:
           DB_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
           DB_HOST: localhost
           DB_PORT: "5432"
-        run: python manage.py test
+          DJANGO_SECRET_KEY: test-secret-key-for-ci
+        run: pytest
 
       - name: Build Docker image
         run: docker build -t ismp-backend:ci .
