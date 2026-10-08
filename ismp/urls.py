@@ -22,15 +22,13 @@ urlpatterns = [
     IncidentSubmissionView.as_view(),
     name="incident-submit"
 ),
-]
 
-
-
-
-
-
-urlpatterns = [
     path('tickets/track/<str:ticket_number>/', views.track_ticket, name='track-ticket'),
-    path('incidents/', views.create_incident, name='create-incident'),
-    path('services/', views.create_service, name='create-service'),
+    path('services/', views.create_service, name='create-service'),tu
 ]
+
+
+
+
+
+

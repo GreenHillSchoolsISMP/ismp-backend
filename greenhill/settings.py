@@ -3,8 +3,8 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "")
-DEBUG = os.environ.get("DJANGO_DEBUG", "0") == "1"
+SECRET_KEY = 'django-insecure-development-key-do-not-use-in-production'
+DEBUG = True
 
 ALLOWED_HOSTS = [
     host.strip()
