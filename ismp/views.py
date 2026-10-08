@@ -2,6 +2,10 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny
 from drf_spectacular.utils import extend_schema
+from .models import Ticket
+from .serializers import TicketSerializer
+from rest_framework.decorators import api_view
+from rest_framework import status
 
 from ismp.models import Category, Subcategory
 from ismp.serializers import CategorySerializer, SubcategorySerializer, IncidentSerializer
@@ -107,3 +111,34 @@ class IncidentSubmissionView(APIView):
             response_serializer.data,
             status=201
         )
+
+
+# 1. TRACK TICKET
+@api_view(['GET'])
+def track_ticket(request, ticket_number):
+    try:
+        ticket = Ticket.objects.get(ticketNumber=ticket_number)
+        serializer = TicketSerializer(ticket)
+        return Response(serializer.data)
+    except Ticket.DoesNotExist:
+        return Response({"error": "Ticket not found"}, status=status.HTTP_404_NOT_FOUND)
+
+# 2. REPORT INCIDENT
+@api_view(['POST'])
+def create_incident(request):
+    serializer = TicketSerializer(data=request.data)
+    if serializer.is_valid():
+        # Force the type to INCIDENT
+        serializer.save(ticket_type='INCIDENT')
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+# 3. REQUEST SERVICE
+@api_view(['POST'])
+def create_service(request):
+    serializer = TicketSerializer(data=request.data)
+    if serializer.is_valid():
+        # Force the type to SERVICE
+        serializer.save(ticket_type='SERVICE')
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)

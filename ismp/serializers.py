@@ -1,7 +1,8 @@
 from rest_framework import serializers
 
 from ismp.models import Category
-from ismp.models import Subcategory, Campus, Incident
+from ismp.models import Subcategory, Incident
+from .models import Ticket
 
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -58,3 +59,10 @@ class IncidentSerializer(serializers.ModelSerializer):
             "status",
             "created_at",
         ]
+
+
+class TicketSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Ticket
+        fields = '__all__'
+        read_only_fields = ['ticketNumber', 'status', 'createdAt', 'updatedAt']
