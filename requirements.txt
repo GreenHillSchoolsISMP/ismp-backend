@@ -2,3 +2,6 @@ Django==5.2.17
 djangorestframework==3.18.1
 django-cors-headers==4.9.0
 psycopg[binary]==3.3.6
+drf-spectacular==0.30.0
+pytest==9.1.1
+pytest-django==4.14.0

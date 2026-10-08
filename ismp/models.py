@@ -1,146 +1,185 @@
 from django.db import models
 
 
-class Campus(models.Model):
-    campus_name = models.CharField(max_length=100)
-    location = models.CharField(max_length=150, blank=True)
-
-    def __str__(self):
-        return self.campus_name
-
-
-class User(models.Model):
-    USER_TYPE_CHOICES = [
-        ("STAFF", "Staff"),
-        ("SERVICE_TEAM", "Service Team"),
-        ("ADMIN", "Admin"),
-        ("STUDENT", "Student"),
-    ]
-
-    first_name = models.CharField(max_length=100)
-    last_name = models.CharField(max_length=100)
-    email = models.EmailField(unique=True)
-    user_type = models.CharField(
-        max_length=20,
-        choices=USER_TYPE_CHOICES
-    )
-    campus = models.ForeignKey(
-        Campus,
-        on_delete=models.PROTECT,
-        related_name="users"
-    )
-
-    def __str__(self):
-        return f"{self.first_name} {self.last_name}"
-
-
-class Department(models.Model):
-    department_name = models.CharField(
+class Category(models.Model):
+    name = models.CharField(
         max_length=100,
         unique=True
     )
 
-    def __str__(self):
-        return self.department_name
-
-
-class IncidentCategory(models.Model):
-    PRIORITY_CHOICES = [
-        ("P1", "P1 - Critical"),
-        ("P2", "P2 - High"),
-        ("P3", "P3 - Medium"),
-        ("P4", "P4 - Low"),
-    ]
-
-    department = models.ForeignKey(
-        Department,
-        on_delete=models.PROTECT,
-        related_name="incident_categories",
-        null=True,
-        blank=True
-    )
-    category_name = models.CharField(max_length=100)
-    description = models.TextField(blank=True)
-    priority = models.CharField(
-        max_length=2,
-        choices=PRIORITY_CHOICES,
-        null=True,
-        blank=True
-    )
-    target_resolution_sla = models.CharField(
-        max_length=100,
+    description = models.TextField(
         blank=True
     )
 
     class Meta:
-        unique_together = ("department", "category_name")
+        verbose_name = "Category"
+        verbose_name_plural = "Categories"
 
     def __str__(self):
-        return self.category_name
+        return self.name
 
 
-class Service(models.Model):
-    department = models.ForeignKey(
-        Department,
+class Subcategory(models.Model):
+
+    PRIORITY_CHOICES = (
+        ("P1", "P1 - Critical"),
+        ("P2", "P2 - High"),
+        ("P3", "P3 - Medium"),
+        ("P4", "P4 - Low"),
+    )
+
+    category = models.ForeignKey(
+        Category,
         on_delete=models.PROTECT,
-        related_name="service_catalogue",
-        null=True,
+        related_name="subcategories"
+    )
+
+    name = models.CharField(
+        max_length=150
+    )
+
+    priority = models.CharField(
+        max_length=2,
+        choices=PRIORITY_CHOICES
+    )
+
+    sla = models.CharField(
+        max_length=100
+    )
+
+    description = models.TextField(
         blank=True
     )
-    service_name = models.CharField(max_length=150)
-    description = models.TextField(blank=True)
-    approval_required = models.CharField(max_length=200, blank=True)
-    fulfillment_target = models.CharField(max_length=100)
-    requires_procurement = models.BooleanField(default=False)
-    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["category", "name"],
+                name="unique_subcategory_per_category"
+            )
+        ]
+        verbose_name = "Subcategory"
+        verbose_name_plural = "Subcategories"
 
     def __str__(self):
-        return self.service_name
+        return f"{self.category.name} - {self.name}"
+
+
+class Campus(models.Model):
+    name = models.CharField(
+        max_length=100,
+        unique=True
+    )
+
+    location = models.CharField(
+        max_length=150,
+        blank=True
+    )
+
+    class Meta:
+        verbose_name = "Campus"
+        verbose_name_plural = "Campuses"
+
+    def __str__(self):
+        return self.name
 
 
 class Incident(models.Model):
-    category = models.ForeignKey(
-        IncidentCategory,
-        on_delete=models.PROTECT,
-        related_name="incidents"
+
+    STATUS_CHOICES = (
+        ("OPEN", "Open"),
+        ("IN_PROGRESS", "In Progress"),
+        ("PENDING", "Pending"),
+        ("RESOLVED", "Resolved"),
+        ("CLOSED", "Closed"),
     )
-    campus = models.ForeignKey(
-        Campus,
+
+    requester = models.ForeignKey(
+        "auth.User",
         on_delete=models.PROTECT,
-        related_name="incidents"
-    )
-    reporter = models.ForeignKey(
-        User,
-        on_delete=models.PROTECT,
-        related_name="reported_incidents",
+        related_name="incidents",
         null=True,
         blank=True
     )
-    description = models.TextField()
-    created_at = models.DateTimeField(auto_now_add=True)
 
-    def __str__(self):
-        return f"Incident #{self.id}"
-
-
-class ServiceRequest(models.Model):
-    service = models.ForeignKey(
-        Service,
-        on_delete=models.PROTECT,
-        related_name="service_requests"
+    reporter_name = models.CharField(
+        max_length=150,
+        blank=True
     )
+
+    reporter_email = models.EmailField(
+        blank=True
+    )
+
+    reporter_phone = models.CharField(
+        max_length=30,
+        blank=True
+    )
+
+    category = models.ForeignKey(
+        Category,
+        on_delete=models.PROTECT,
+        related_name="incidents"
+    )
+
+    subcategory = models.ForeignKey(
+        Subcategory,
+        on_delete=models.PROTECT,
+        related_name="incidents"
+    )
+
     campus = models.ForeignKey(
         Campus,
         on_delete=models.PROTECT,
-        related_name="service_requests"
+        related_name="incidents"
     )
-    requester = models.ForeignKey(
-        User,
-        on_delete=models.PROTECT,
-        related_name="service_requests"
+
+    title = models.CharField(
+        max_length=200
     )
-    description = models.TextField(blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
+
+    location = models.CharField(
+        max_length=200
+    )
+
+    required_by = models.DateTimeField(
+        null=True,
+        blank=True
+    )
+
+    description = models.TextField()
+
+    priority = models.CharField(
+        max_length=2,
+        choices=Subcategory.PRIORITY_CHOICES
+    )
+
+    sla = models.CharField(
+        max_length=100
+    )
+
+    ticket_number = models.CharField(
+        max_length=30,
+        unique=True
+    )
+
+    status = models.CharField(
+        max_length=20,
+        choices=STATUS_CHOICES,
+        default="OPEN"
+    )
+
+    created_at = models.DateTimeField(
+        auto_now_add=True
+    )
+
+    updated_at = models.DateTimeField(
+        auto_now=True
+    )
+
+    class Meta:
+        verbose_name = "Incident"
+        verbose_name_plural = "Incidents"
 
     def __str__(self):
-        return f"Service Request #{self.id}"
+        return self.ticket_number

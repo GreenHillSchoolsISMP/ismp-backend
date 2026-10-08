@@ -1,7 +1,24 @@
 from django.urls import path
 
-from .views import health
+from ismp.views import CategoryListView, SubcategoryListView, IncidentSubmissionView
+
 
 urlpatterns = [
-    path("health/", health, name="health"),
+    path(
+        "categories/",
+        CategoryListView.as_view(),
+        name="category-list"
+    ),
+
+     path(
+        "categories/<int:category_id>/subcategories/",
+        SubcategoryListView.as_view(),
+        name="subcategory-list"
+    ),
+
+    path(
+    "incidents/",
+    IncidentSubmissionView.as_view(),
+    name="incident-submit"
+),
 ]
