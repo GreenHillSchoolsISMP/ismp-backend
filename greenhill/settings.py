@@ -122,6 +122,6 @@ REST_FRAMEWORK = {
 
 SPECTACULAR_SETTINGS = {
     "TITLE": "Greenhill ISMP API",
-    "DESCRIPTION": "A platform to report incidents and request services for Greenhill Academy",
+    "DESCRIPTION": "A platform to report incidents and request services for Greenhill Schools.",
     "VERSION": "1.0.0",
 }
