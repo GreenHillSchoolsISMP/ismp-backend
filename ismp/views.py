@@ -113,22 +113,53 @@ class IncidentSubmissionView(APIView):
         )
 
 
-
-# 1. TRACK TICKET
+# RETRIEVE TICKET TRACKING INFORMATION
 @api_view(['GET'])
 def track_ticket(request, ticket_number):
     try:
-        incident = Incident.objects.get(
-            ticket_number=ticket_number
-        )
-        serializer = IncidentSerializer(incident)
-        return Response(serializer.data)
+        incident = Incident.objects.select_related(
+            'category',
+            'campus',
+        ).get(ticket_number=ticket_number)
+
+        response_data = {
+            "ticket_number": incident.ticket_number,
+            "status": incident.status,
+            "priority": incident.priority,
+            "sla": incident.sla,
+            "category_name": incident.category.name,
+            "campus_name": incident.campus.name,
+        }
+
+        return Response(response_data)
 
     except Incident.DoesNotExist:
         return Response(
             {"error": "Ticket not found"},
+            status=status.HTTP_404_NOT_FOUND,
+        )
+
+
+
+# RETRIEVE INCIDENT DETAILS
+@api_view(['GET'])
+def incident_details(request, ticket_number):
+    try:
+        incident = Incident.objects.get(
+            ticket_number=ticket_number
+        )
+
+        serializer = IncidentSerializer(incident)
+
+        return Response(serializer.data)
+
+    except Incident.DoesNotExist:
+        return Response(
+            {"error": "Incident not found"},
             status=status.HTTP_404_NOT_FOUND
         )
+
+
 
 # 2. REPORT INCIDENT
 @api_view(['POST'])

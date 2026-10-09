@@ -1,5 +1,5 @@
 from django.urls import path
-from ismp.views import CategoryListView, SubcategoryListView, IncidentSubmissionView
+from ismp.views import CategoryListView, SubcategoryListView, IncidentSubmissionView,incident_details
 
 from . import views
 
@@ -23,8 +23,20 @@ urlpatterns = [
     name="incident-submit"
 ),
 
-    path('tickets/track/<str:ticket_number>/', views.track_ticket, name='track-ticket'),
-    path('services/', views.create_service, name='create-service'),
+path(
+    "incidents/<str:ticket_number>/",
+    incident_details,
+    name="incident-details",
+),
+
+path(
+    'tickets/track/<str:ticket_number>/',
+      views.track_ticket, name='track-ticket'
+      ),
+path('services/', 
+     views.create_service, 
+     name='create-service'
+     ),
 ]
 
 
