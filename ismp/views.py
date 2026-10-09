@@ -2,7 +2,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny
 from drf_spectacular.utils import extend_schema
-from .models import Incident, Ticket
+from .models import Incident
 from .serializers import TicketSerializer
 from rest_framework.decorators import api_view
 from rest_framework import status
@@ -112,7 +112,26 @@ class IncidentSubmissionView(APIView):
             status=201
         )
 
+# This function implements the GET method to retrieve all incidents. 
+    def get_permissions(self):
+        return [AllowAny()]
 
+
+    def get(self, request):
+        incidents = Incident.objects.select_related(
+            "category",
+            "subcategory",
+            "campus",
+        ).order_by("-created_at")
+
+        serializer = IncidentSerializer(
+            incidents,
+            many=True,
+        )
+
+        return Response(serializer.data)
+
+    
 # RETRIEVE TICKET TRACKING INFORMATION
 @api_view(['GET'])
 def track_ticket(request, ticket_number):
