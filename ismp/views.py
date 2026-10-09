@@ -2,7 +2,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny
 from drf_spectacular.utils import extend_schema
-from .models import Ticket
+from .models import Incident, Ticket
 from .serializers import TicketSerializer
 from rest_framework.decorators import api_view
 from rest_framework import status
@@ -113,23 +113,29 @@ class IncidentSubmissionView(APIView):
         )
 
 
+
 # 1. TRACK TICKET
 @api_view(['GET'])
 def track_ticket(request, ticket_number):
     try:
-        ticket = Ticket.objects.get(ticketNumber=ticket_number)
-        serializer = TicketSerializer(ticket)
+        incident = Incident.objects.get(
+            ticket_number=ticket_number
+        )
+        serializer = IncidentSerializer(incident)
         return Response(serializer.data)
-    except Ticket.DoesNotExist:
-        return Response({"error": "Ticket not found"}, status=status.HTTP_404_NOT_FOUND)
+
+    except Incident.DoesNotExist:
+        return Response(
+            {"error": "Ticket not found"},
+            status=status.HTTP_404_NOT_FOUND
+        )
 
 # 2. REPORT INCIDENT
 @api_view(['POST'])
 def create_incident(request):
-    serializer = TicketSerializer(data=request.data)
+    serializer = IncidentSerializer(data=request.data)
     if serializer.is_valid():
-        # Force the type to INCIDENT
-        serializer.save(ticket_type='INCIDENT')
+        serializer.save()
         return Response(serializer.data, status=status.HTTP_201_CREATED)
     return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
