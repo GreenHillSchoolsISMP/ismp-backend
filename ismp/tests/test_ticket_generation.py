@@ -127,3 +127,55 @@ def test_ticket_number_continues_from_existing_tickets():
     next_ticket = generate_ticket_number()
 
     assert next_ticket.endswith("0003")
+
+
+
+@pytest.mark.django_db
+def test_ticket_number_continues_across_dates(
+    incident_dependencies,
+    monkeypatch,
+):
+    from datetime import date
+    import ismp.services
+
+    monkeypatch.setattr(
+        ismp.services,
+        "date",
+        type(
+            "MockDate",
+            (),
+            {
+                "today": staticmethod(
+                    lambda: date(2026, 10, 9)
+                )
+            },
+        ),
+    )
+
+    Incident.objects.create(
+        requester=incident_dependencies["user"],
+        category=incident_dependencies["category"],
+        subcategory=incident_dependencies["subcategory"],
+        campus=incident_dependencies["campus"],
+        title="Previous incident one",
+        location="Room 1",
+        description="Previous incident one",
+        priority="P3",
+        sla="24 hours",
+        ticket_number="INC-20261007-0001",
+    )
+
+    Incident.objects.create(
+        requester=incident_dependencies["user"],
+        category=incident_dependencies["category"],
+        subcategory=incident_dependencies["subcategory"],
+        campus=incident_dependencies["campus"],
+        title="Previous incident two",
+        location="Room 2",
+        description="Previous incident two",
+        priority="P3",
+        sla="24 hours",
+        ticket_number="INC-20261007-0002",
+    )
+
+    assert generate_ticket_number() == "INC-20261009-0003"
