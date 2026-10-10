@@ -2,9 +2,23 @@ import pytest
 from rest_framework.test import APIClient
 
 from ismp.help_content import (
+    DEPARTMENT_FAQS,
     get_department_faqs,
     get_info_content,
 )
+
+
+EXPECTED_DEPARTMENTS = [
+    "ICT",
+    "Facilities",
+    "Security",
+    "Transport",
+    "Student Affairs",
+    "Administration",
+    "HR",
+    "Marketing & Communication",
+    "Boarding & Pastoral",
+]
 
 
 def test_info_content_returns_a_dictionary():
@@ -13,6 +27,20 @@ def test_info_content_returns_a_dictionary():
 
 def test_department_faqs_returns_a_dictionary():
     assert isinstance(get_department_faqs(), dict)
+
+
+def test_all_nine_departments_have_faqs():
+    assert set(DEPARTMENT_FAQS.keys()) == set(EXPECTED_DEPARTMENTS)
+
+    for department in EXPECTED_DEPARTMENTS:
+        assert len(get_department_faqs(department)) > 0
+
+
+def test_each_department_faq_has_a_question_and_answer():
+    for faqs in get_department_faqs().values():
+        for faq in faqs:
+            assert faq["question"].strip()
+            assert faq["answer"].strip()
 
 
 def test_unknown_info_key_returns_none():
