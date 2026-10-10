@@ -33,6 +33,44 @@ INFO_CONTENT = {
             },
         ],
     },
+    "request-service": {
+        "title": "Request a Service",
+        "text": (
+            "Use this option to request a school service or assistance "
+            "that you need from the appropriate department."
+        ),
+        "sections": [
+            {
+                "heading": "Choosing a service",
+                "text": (
+                    "Browse the available service categories and select "
+                    "the service that best matches what you need."
+                ),
+            },
+            {
+                "heading": "What to include",
+                "text": (
+                    "Describe the service you need clearly and provide "
+                    "the relevant details requested in the form."
+                ),
+            },
+            {
+                "heading": "What happens next?",
+                "text": (
+                    "After submitting your request, keep the ticket reference "
+                    "so you can follow up on its progress."
+                ),
+            },
+            {
+                "heading": "Approval and completion",
+                "text": (
+                    "Some services may require approval before work can begin. "
+                    "Check the information shown for your selected service "
+                    "for any applicable requirements or expected lead time."
+                ),
+            },
+        ],
+    },
 }
 
 # Department FAQs will be added in a later commit.
