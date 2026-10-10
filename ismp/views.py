@@ -7,9 +7,13 @@ from .serializers import TicketSerializer
 from rest_framework.decorators import api_view
 from rest_framework import status
 
+from ismp.help_content import get_info_content
 from ismp.models import Category, Subcategory
-from ismp.serializers import CategorySerializer, SubcategorySerializer, IncidentSerializer
-
+from ismp.serializers import (
+    CategorySerializer,
+    SubcategorySerializer,
+    IncidentSerializer,
+)
 
 from ismp.services import (
     determine_priority_and_sla,
@@ -17,18 +21,18 @@ from ismp.services import (
     validate_category_subcategory,
 )
 
+
 class CategoryListView(APIView):
 
     @extend_schema(
         responses=CategorySerializer(many=True),
     )
     def get(self, request):
-
         categories = Category.objects.all()
 
         serializer = CategorySerializer(
             categories,
-            many=True
+            many=True,
         )
 
         return Response(serializer.data)
@@ -40,14 +44,13 @@ class SubcategoryListView(APIView):
         responses=SubcategorySerializer(many=True),
     )
     def get(self, request, category_id):
-
         subcategories = Subcategory.objects.filter(
-            category_id=category_id
+            category_id=category_id,
         )
 
         serializer = SubcategorySerializer(
             subcategories,
-            many=True
+            many=True,
         )
 
         return Response(serializer.data)
@@ -58,27 +61,24 @@ class IncidentSubmissionView(APIView):
     permission_classes = [AllowAny]
 
     @extend_schema(
-    request=IncidentSerializer,
-    responses={
-        201: IncidentSerializer,
-    },
-)
+        request=IncidentSerializer,
+        responses={
+            201: IncidentSerializer,
+        },
+    )
     def post(self, request):
-
         serializer = IncidentSerializer(
-            data=request.data
+            data=request.data,
         )
 
-        serializer.is_valid(
-            raise_exception=True
-        )
+        serializer.is_valid(raise_exception=True)
 
         category = serializer.validated_data["category"]
         subcategory = serializer.validated_data["subcategory"]
 
         if not validate_category_subcategory(
             category,
-            subcategory
+            subcategory,
         ):
             return Response(
                 {
@@ -87,35 +87,33 @@ class IncidentSubmissionView(APIView):
                         "belong to the selected category."
                     )
                 },
-                status=400
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
         priority, sla = determine_priority_and_sla(
-            subcategory
+            subcategory,
         )
 
         incident = serializer.save(
-            requester=request.user
-            if request.user.is_authenticated
-            else None,
+            requester=(
+                request.user
+                if request.user.is_authenticated
+                else None
+            ),
             priority=priority,
             sla=sla,
             ticket_number=generate_ticket_number(),
         )
 
-        response_serializer = IncidentSerializer(
-            incident
-        )
+        response_serializer = IncidentSerializer(incident)
 
         return Response(
             response_serializer.data,
-            status=201
+            status=status.HTTP_201_CREATED,
         )
 
-# This function implements the GET method to retrieve all incidents. 
     def get_permissions(self):
         return [AllowAny()]
-
 
     def get(self, request):
         incidents = Incident.objects.select_related(
@@ -131,14 +129,14 @@ class IncidentSubmissionView(APIView):
 
         return Response(serializer.data)
 
-    
+
 # RETRIEVE TICKET TRACKING INFORMATION
-@api_view(['GET'])
+@api_view(["GET"])
 def track_ticket(request, ticket_number):
     try:
         incident = Incident.objects.select_related(
-            'category',
-            'campus',
+            "category",
+            "campus",
         ).get(ticket_number=ticket_number)
 
         response_data = {
@@ -159,13 +157,12 @@ def track_ticket(request, ticket_number):
         )
 
 
-
 # RETRIEVE INCIDENT DETAILS
-@api_view(['GET'])
+@api_view(["GET"])
 def incident_details(request, ticket_number):
     try:
         incident = Incident.objects.get(
-            ticket_number=ticket_number
+            ticket_number=ticket_number,
         )
 
         serializer = IncidentSerializer(incident)
@@ -175,26 +172,57 @@ def incident_details(request, ticket_number):
     except Incident.DoesNotExist:
         return Response(
             {"error": "Incident not found"},
-            status=status.HTTP_404_NOT_FOUND
+            status=status.HTTP_404_NOT_FOUND,
         )
 
 
-
-# 2. REPORT INCIDENT
-@api_view(['POST'])
+# REPORT INCIDENT
+@api_view(["POST"])
 def create_incident(request):
     serializer = IncidentSerializer(data=request.data)
+
     if serializer.is_valid():
         serializer.save()
-        return Response(serializer.data, status=status.HTTP_201_CREATED)
-    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
-# 3. REQUEST SERVICE
-@api_view(['POST'])
+        return Response(
+            serializer.data,
+            status=status.HTTP_201_CREATED,
+        )
+
+    return Response(
+        serializer.errors,
+        status=status.HTTP_400_BAD_REQUEST,
+    )
+
+
+# REQUEST SERVICE
+@api_view(["POST"])
 def create_service(request):
     serializer = TicketSerializer(data=request.data)
+
     if serializer.is_valid():
-        # Force the type to SERVICE
-        serializer.save(ticket_type='SERVICE')
-        return Response(serializer.data, status=status.HTTP_201_CREATED)
-    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        serializer.save(ticket_type="SERVICE")
+
+        return Response(
+            serializer.data,
+            status=status.HTTP_201_CREATED,
+        )
+
+    return Response(
+        serializer.errors,
+        status=status.HTTP_400_BAD_REQUEST,
+    )
+
+
+# GET HELP CONTENT FOR INFORMATION ICONS
+@api_view(["GET"])
+def help_info(request, key):
+    content = get_info_content(key)
+
+    if content is None:
+        return Response(
+            {"detail": "Help content not found."},
+            status=status.HTTP_404_NOT_FOUND,
+        )
+
+    return Response(content)
