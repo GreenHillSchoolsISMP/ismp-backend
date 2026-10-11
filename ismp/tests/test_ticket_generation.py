@@ -1,3 +1,4 @@
+
 import pytest
 from django.contrib.auth.models import User
 
@@ -12,19 +13,18 @@ from ismp.services import generate_ticket_number
 
 @pytest.fixture
 def incident_dependencies():
-
     user = User.objects.create_user(
         username="ticketuser",
-        password="testpassword"
+        password="testpassword",
     )
 
     campus = Campus.objects.create(
         name="Ticket Test Campus",
-        location="Kampala"
+        location="Kampala",
     )
 
     category = Category.objects.create(
-        name="Ticket Test Category"
+        name="Ticket Test Category",
     )
 
     subcategory = Subcategory.objects.create(
@@ -44,7 +44,6 @@ def incident_dependencies():
 
 @pytest.mark.django_db
 def test_ticket_number_has_correct_format():
-
     ticket_number = generate_ticket_number()
 
     assert ticket_number.startswith("INC-")
@@ -53,7 +52,6 @@ def test_ticket_number_has_correct_format():
 
 @pytest.mark.django_db
 def test_ticket_numbers_are_unique(incident_dependencies):
-
     ticket_one = generate_ticket_number()
 
     Incident.objects.create(
@@ -76,19 +74,18 @@ def test_ticket_numbers_are_unique(incident_dependencies):
 
 @pytest.mark.django_db
 def test_ticket_number_continues_from_existing_tickets():
-
     user = User.objects.create_user(
         username="ticketuser",
-        password="testpassword"
+        password="testpassword",
     )
 
     campus = Campus.objects.create(
         name="Main Campus",
-        location="Kampala"
+        location="Kampala",
     )
 
     category = Category.objects.create(
-        name="ICT"
+        name="ICT",
     )
 
     subcategory = Subcategory.objects.create(
@@ -127,7 +124,6 @@ def test_ticket_number_continues_from_existing_tickets():
     next_ticket = generate_ticket_number()
 
     assert next_ticket.endswith("0003")
-
 
 
 @pytest.mark.django_db
@@ -179,3 +175,25 @@ def test_ticket_number_continues_across_dates(
     )
 
     assert generate_ticket_number() == "INC-20261009-0003"
+
+
+@pytest.mark.django_db
+def test_ticket_number_supports_sequences_above_four_digits(
+    incident_dependencies,
+):
+    Incident.objects.create(
+        requester=incident_dependencies["user"],
+        category=incident_dependencies["category"],
+        subcategory=incident_dependencies["subcategory"],
+        campus=incident_dependencies["campus"],
+        title="High sequence incident",
+        location="Room 1",
+        description="Testing a five-digit ticket sequence",
+        priority="P3",
+        sla="24 hours",
+        ticket_number="INC-20261010-9999",
+    )
+
+    next_ticket = generate_ticket_number()
+
+    assert next_ticket.endswith("10000")
