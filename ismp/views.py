@@ -1,3 +1,4 @@
+
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny
@@ -29,6 +30,16 @@ class CategoryListView(APIView):
     )
     def get(self, request):
         categories = Category.objects.all()
+
+        search_query = request.query_params.get(
+            "search",
+            "",
+        ).strip()
+
+        if search_query:
+            categories = categories.filter(
+                name__icontains=search_query
+            )
 
         serializer = CategorySerializer(
             categories,
