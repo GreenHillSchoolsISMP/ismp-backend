@@ -187,25 +187,6 @@ def incident_details(request, ticket_number):
         )
 
 
-# REPORT INCIDENT
-@api_view(["POST"])
-def create_incident(request):
-    serializer = IncidentSerializer(data=request.data)
-
-    if serializer.is_valid():
-        serializer.save()
-
-        return Response(
-            serializer.data,
-            status=status.HTTP_201_CREATED,
-        )
-
-    return Response(
-        serializer.errors,
-        status=status.HTTP_400_BAD_REQUEST,
-    )
-
-
 # REQUEST SERVICE
 @api_view(["POST"])
 def create_service(request):
