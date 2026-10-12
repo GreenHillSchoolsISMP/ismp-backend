@@ -45,3 +45,23 @@ def test_get_categories_can_search_by_name():
 
     assert len(data) == 1
     assert data[0]["name"] == "Facilities Management"
+
+
+@pytest.mark.django_db
+def test_get_categories_search_ignores_extra_spaces():
+    Category.objects.create(name="Facilities Management")
+    Category.objects.create(name="ICT")
+
+    client = APIClient()
+
+    response = client.get(
+        "/api/v1/categories/",
+        {"search": "  facilities  "},
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert len(data) == 1
+    assert data[0]["name"] == "Facilities Management"
