@@ -1,3 +1,4 @@
+
 import pytest
 from rest_framework.test import APIClient
 
@@ -9,7 +10,7 @@ def test_openapi_schema_contains_incident_submission_endpoint():
 
     response = client.get(
         "/schema/",
-        HTTP_ACCEPT="application/json"
+        HTTP_ACCEPT="application/json",
     )
 
     assert response.status_code == 200
@@ -21,7 +22,6 @@ def test_openapi_schema_contains_incident_submission_endpoint():
     assert "post" in schema["paths"]["/api/v1/incidents/"]
 
 
-
 @pytest.mark.django_db
 def test_openapi_schema_documents_incident_request_body():
 
@@ -29,7 +29,7 @@ def test_openapi_schema_documents_incident_request_body():
 
     response = client.get(
         "/schema/",
-        HTTP_ACCEPT="application/json"
+        HTTP_ACCEPT="application/json",
     )
 
     assert response.status_code == 200
@@ -41,7 +41,6 @@ def test_openapi_schema_documents_incident_request_body():
     assert "requestBody" in incident_endpoint
 
 
-
 @pytest.mark.django_db
 def test_openapi_schema_documents_incident_response():
 
@@ -49,7 +48,7 @@ def test_openapi_schema_documents_incident_response():
 
     response = client.get(
         "/schema/",
-        HTTP_ACCEPT="application/json"
+        HTTP_ACCEPT="application/json",
     )
 
     assert response.status_code == 200
@@ -68,7 +67,7 @@ def test_openapi_schema_incident_response_uses_incident_schema():
 
     response = client.get(
         "/schema/",
-        HTTP_ACCEPT="application/json"
+        HTTP_ACCEPT="application/json",
     )
 
     assert response.status_code == 200
@@ -93,7 +92,7 @@ def test_openapi_schema_documents_category_response():
 
     response = client.get(
         "/schema/",
-        HTTP_ACCEPT="application/json"
+        HTTP_ACCEPT="application/json",
     )
 
     assert response.status_code == 200
@@ -120,7 +119,7 @@ def test_openapi_schema_documents_subcategory_response():
 
     response = client.get(
         "/schema/",
-        HTTP_ACCEPT="application/json"
+        HTTP_ACCEPT="application/json",
     )
 
     assert response.status_code == 200
@@ -144,12 +143,36 @@ def test_openapi_schema_documents_subcategory_response():
     )
 
 
+@pytest.mark.django_db
+def test_openapi_schema_documents_service_request():
 
+    client = APIClient()
 
+    response = client.get(
+        "/schema/",
+        HTTP_ACCEPT="application/json",
+    )
 
+    assert response.status_code == 200
 
+    schema = response.json()
 
+    assert "/api/v1/services/" in schema["paths"]
 
+    service_endpoint = schema["paths"]["/api/v1/services/"]["post"]
 
+    assert "requestBody" in service_endpoint
 
+    request_schema = service_endpoint["requestBody"]["content"][
+        "application/json"
+    ]["schema"]
 
+    assert request_schema["$ref"] == "#/components/schemas/Ticket"
+
+    assert "201" in service_endpoint["responses"]
+
+    response_schema = service_endpoint["responses"]["201"]["content"][
+        "application/json"
+    ]["schema"]
+
+    assert response_schema["$ref"] == "#/components/schemas/Ticket"

@@ -192,6 +192,12 @@ def incident_details(request, ticket_number):
 
 
 # REQUEST SERVICE
+@extend_schema(
+    request=TicketSerializer,
+    responses={
+        201: TicketSerializer,
+    },
+)
 @api_view(["POST"])
 def create_service(request):
     serializer = TicketSerializer(data=request.data)
