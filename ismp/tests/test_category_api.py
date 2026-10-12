@@ -80,3 +80,26 @@ def test_get_categories_returns_empty_list_when_no_match():
 
     assert response.status_code == 200
     assert response.json() == []
+
+
+@pytest.mark.django_db
+def test_get_categories_returns_all_when_search_contains_only_spaces():
+    Category.objects.create(name="ICT")
+    Category.objects.create(name="Transport")
+
+    client = APIClient()
+
+    response = client.get(
+        "/api/v1/categories/",
+        {"search": "   "},
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert len(data) == 2
+    assert {category["name"] for category in data} == {
+        "ICT",
+        "Transport",
+    }
