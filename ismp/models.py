@@ -1,5 +1,5 @@
 from django.db import models
-import time
+import uuid
 
 
 class Category(models.Model):
@@ -187,30 +187,65 @@ class Incident(models.Model):
 
 
 class Ticket(models.Model):
+
     TYPE_CHOICES = (
-        ('INCIDENT', 'Incident'),
-        ('SERVICE', 'Service')
-    )
-    STATUS_CHOICES = (
-        ('OPEN', 'Open'),
-        ('IN_PROGRESS', 'In Progress'),
-        ('RESOLVED', 'Resolved')
+        ("INCIDENT", "Incident"),
+        ("SERVICE", "Service"),
     )
 
-    ticketNumber = models.CharField(max_length=50, unique=True, blank=True)
-    ticket_type = models.CharField(max_length=20, choices=TYPE_CHOICES)
-    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='OPEN')
-    category = models.CharField(max_length=100)
+    STATUS_CHOICES = (
+        ("OPEN", "Open"),
+        ("IN_PROGRESS", "In Progress"),
+        ("RESOLVED", "Resolved"),
+    )
+
+    ticketNumber = models.CharField(
+        max_length=50,
+        unique=True,
+        blank=True
+    )
+
+    ticket_type = models.CharField(
+        max_length=20,
+        choices=TYPE_CHOICES
+    )
+
+    status = models.CharField(
+        max_length=20,
+        choices=STATUS_CHOICES,
+        default="OPEN"
+    )
+
+    category = models.CharField(
+        max_length=100
+    )
+
     description = models.TextField()
-    reportedBy = models.CharField(max_length=255)
-    createdAt = models.DateTimeField(auto_now_add=True)
-    updatedAt = models.DateTimeField(auto_now=True)
+
+    reportedBy = models.CharField(
+        max_length=255
+    )
+
+    createdAt = models.DateTimeField(
+        auto_now_add=True
+    )
+
+    updatedAt = models.DateTimeField(
+        auto_now=True
+    )
 
     def save(self, *args, **kwargs):
-        # Auto-generate ticket number before saving to DB
+        # Generate a ticket number when one has not been provided.
         if not self.ticketNumber:
-            prefix = "INC" if self.ticket_type == 'INCIDENT' else "SRV"
-            self.ticketNumber = f"{prefix}-{int(time.time())}"
+            prefix = (
+                "INC"
+                if self.ticket_type == "INCIDENT"
+                else "SRV"
+            )
+
+            unique_id = uuid.uuid4().hex.upper()
+            self.ticketNumber = f"{prefix}-{unique_id}"
+
         super().save(*args, **kwargs)
 
     def __str__(self):

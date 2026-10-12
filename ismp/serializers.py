@@ -81,9 +81,15 @@ class IncidentSerializer(serializers.ModelSerializer):
         ]
 
 
-
 class TicketSerializer(serializers.ModelSerializer):
+
     class Meta:
         model = Ticket
-        fields = '__all__'
-        read_only_fields = ['ticketNumber', 'status', 'createdAt', 'updatedAt']
+        fields = "__all__"
+        read_only_fields = [
+            "ticketNumber",
+            "ticket_type",
+            "status",
+            "createdAt",
+            "updatedAt",
+        ]

@@ -172,7 +172,11 @@ def track_ticket(request, ticket_number):
 @api_view(["GET"])
 def incident_details(request, ticket_number):
     try:
-        incident = Incident.objects.get(
+        incident = Incident.objects.select_related(
+            "category",
+            "subcategory",
+            "campus",
+        ).get(
             ticket_number=ticket_number,
         )
 
@@ -187,26 +191,13 @@ def incident_details(request, ticket_number):
         )
 
 
-# REPORT INCIDENT
-@api_view(["POST"])
-def create_incident(request):
-    serializer = IncidentSerializer(data=request.data)
-
-    if serializer.is_valid():
-        serializer.save()
-
-        return Response(
-            serializer.data,
-            status=status.HTTP_201_CREATED,
-        )
-
-    return Response(
-        serializer.errors,
-        status=status.HTTP_400_BAD_REQUEST,
-    )
-
-
 # REQUEST SERVICE
+@extend_schema(
+    request=TicketSerializer,
+    responses={
+        201: TicketSerializer,
+    },
+)
 @api_view(["POST"])
 def create_service(request):
     serializer = TicketSerializer(data=request.data)

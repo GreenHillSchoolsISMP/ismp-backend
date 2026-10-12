@@ -640,7 +640,16 @@ def test_incident_submission_returns_required_by():
     )
 
     assert response.status_code == 201
-    assert response.json()["required_by"] is not None
+    from datetime import datetime
+
+    returned_required_by = datetime.fromisoformat(
+        response.json()["required_by"]
+    )
+    submitted_required_by = datetime.fromisoformat(
+        required_by.replace("Z", "+00:00")
+    )
+
+    assert returned_required_by == submitted_required_by
 
 @pytest.mark.django_db
 def test_incident_submission_rejects_invalid_required_by():
