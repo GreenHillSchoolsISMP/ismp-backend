@@ -172,7 +172,11 @@ def track_ticket(request, ticket_number):
 @api_view(["GET"])
 def incident_details(request, ticket_number):
     try:
-        incident = Incident.objects.get(
+        incident = Incident.objects.select_related(
+            "category",
+            "subcategory",
+            "campus",
+        ).get(
             ticket_number=ticket_number,
         )
 
