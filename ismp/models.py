@@ -186,6 +186,31 @@ class Incident(models.Model):
         return self.ticket_number
 
 
+def incident_attachment_upload_to(instance, filename):
+    extension = filename.rsplit(".", 1)[-1].lower()
+    return f"incident-evidence/{uuid.uuid4().hex}.{extension}"
+
+
+class IncidentAttachment(models.Model):
+    incident = models.ForeignKey(
+        Incident,
+        on_delete=models.CASCADE,
+        related_name="attachments",
+    )
+    file = models.FileField(upload_to=incident_attachment_upload_to)
+    original_name = models.CharField(max_length=255)
+    content_type = models.CharField(max_length=100)
+    size = models.PositiveBigIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Incident attachment"
+        verbose_name_plural = "Incident attachments"
+
+    def __str__(self):
+        return self.original_name
+
+
 class Ticket(models.Model):
 
     TYPE_CHOICES = (
