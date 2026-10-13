@@ -66,6 +66,12 @@ def test_track_ticket_returns_tracking_information(tracking_incident):
 
     assert "reporter_email" not in response.data
     assert "reporter_phone" not in response.data
+    assert response.data["title"] == "Tracking test incident"
+    assert response.data["progress_message"] == (
+        "Your incident has been received and is awaiting action."
+    )
+    assert response.data["last_updated"] is not None
+    
 
 
 @pytest.mark.django_db
@@ -78,3 +84,49 @@ def test_track_ticket_returns_404_for_unknown_ticket():
 
     assert response.status_code == 404
     assert response.data["error"] == "Ticket not found"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("incident_status", "expected_message"),
+    [
+        (
+            "OPEN",
+            "Your incident has been received and is awaiting action.",
+        ),
+        (
+            "IN_PROGRESS",
+            "Your incident is being worked on by the service team.",
+        ),
+        (
+            "PENDING",
+            "Your incident is pending further action or information.",
+        ),
+        (
+            "RESOLVED",
+            "Your incident has been resolved.",
+        ),
+        (
+            "CLOSED",
+            "Your incident has been closed.",
+        ),
+    ],
+)
+def test_track_ticket_progress_message_matches_status(
+    tracking_incident,
+    incident_status,
+    expected_message,
+):
+    tracking_incident.status = incident_status
+    tracking_incident.save()
+
+    client = APIClient()
+
+    response = client.get(
+        f"/api/v1/tickets/track/{tracking_incident.ticket_number}/"
+    )
+
+    assert response.status_code == 200
+    assert response.data["status"] == incident_status
+    assert response.data["progress_message"] == expected_message
+

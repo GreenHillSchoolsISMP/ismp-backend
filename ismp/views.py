@@ -229,6 +229,7 @@ class IncidentSubmissionView(APIView):
 
 
 # RETRIEVE TICKET TRACKING INFORMATION
+
 @api_view(["GET"])
 def track_ticket(request, ticket_number):
     try:
@@ -237,13 +238,38 @@ def track_ticket(request, ticket_number):
             "campus",
         ).get(ticket_number=ticket_number)
 
+        # Provide a progress message based on the current status.
+        progress_messages = {
+            "OPEN": (
+                "Your incident has been received and is awaiting action."
+            ),
+            "IN_PROGRESS": (
+                "Your incident is being worked on by the service team."
+            ),
+            "PENDING": (
+                "Your incident is pending further action or information."
+            ),
+            "RESOLVED": (
+                "Your incident has been resolved."
+            ),
+            "CLOSED": (
+                "Your incident has been closed."
+            ),
+        }
+
         response_data = {
             "ticket_number": incident.ticket_number,
+            "title": incident.title,
             "status": incident.status,
+            "progress_message": progress_messages.get(
+                incident.status,
+                "Please contact the service team for an update.",
+            ),
             "priority": incident.priority,
             "sla": incident.sla,
             "category_name": incident.category.name,
             "campus_name": incident.campus.name,
+            "last_updated": incident.updated_at,
         }
 
         return Response(response_data)
