@@ -1,17 +1,18 @@
+
 from django.contrib import admin
 
-# Register your models here.
 from ismp.models import (
     Category,
     Subcategory,
     Campus,
     Incident,
+    ServiceCategory,
+    Service,
 )
 
 
 @admin.register(Category)
 class CategoryAdmin(admin.ModelAdmin):
-
     list_display = (
         "name",
         "description",
@@ -20,7 +21,6 @@ class CategoryAdmin(admin.ModelAdmin):
 
 @admin.register(Subcategory)
 class SubcategoryAdmin(admin.ModelAdmin):
-
     list_display = (
         "name",
         "category",
@@ -31,7 +31,6 @@ class SubcategoryAdmin(admin.ModelAdmin):
 
 @admin.register(Campus)
 class CampusAdmin(admin.ModelAdmin):
-
     list_display = (
         "name",
         "location",
@@ -40,7 +39,6 @@ class CampusAdmin(admin.ModelAdmin):
 
 @admin.register(Incident)
 class IncidentAdmin(admin.ModelAdmin):
-
     list_display = (
         "ticket_number",
         "title",
@@ -62,4 +60,39 @@ class IncidentAdmin(admin.ModelAdmin):
         "priority",
         "category",
         "campus",
+    )
+
+
+@admin.register(ServiceCategory)
+class ServiceCategoryAdmin(admin.ModelAdmin):
+    list_display = (
+        "name",
+        "description",
+    )
+
+    search_fields = (
+        "name",
+        "description",
+    )
+
+
+@admin.register(Service)
+class ServiceAdmin(admin.ModelAdmin):
+    list_display = (
+        "name",
+        "category",
+        "department",
+        "approval_person",
+        "fulfilment_target",
+    )
+
+    search_fields = (
+        "name",
+        "description",
+        "department__name",
+    )
+
+    list_filter = (
+        "category",
+        "department",
     )
