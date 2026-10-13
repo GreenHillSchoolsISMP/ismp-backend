@@ -1,5 +1,6 @@
-
 from django.contrib import admin
+from django.utils.html import format_html
+from django.urls import reverse
 
 from ismp.models import (
     Category,
@@ -8,7 +9,29 @@ from ismp.models import (
     Incident,
     ServiceCategory,
     Service,
+    IncidentAttachment,
 )
+
+
+class IncidentAttachmentInline(admin.TabularInline):
+    model = IncidentAttachment
+    extra = 0
+    fields = (
+        "original_name",
+        "content_type",
+        "size",
+        "created_at",
+        "download_link",
+    )
+    readonly_fields = fields
+
+    @admin.display(description="Evidence")
+    def download_link(self, attachment):
+        url = reverse(
+            "incident-attachment-download",
+            args=[attachment.pk],
+        )
+        return format_html('<a href="{}">Download evidence</a>', url)
 
 
 @admin.register(Category)
@@ -39,6 +62,8 @@ class CampusAdmin(admin.ModelAdmin):
 
 @admin.register(Incident)
 class IncidentAdmin(admin.ModelAdmin):
+    inlines = [IncidentAttachmentInline]
+
     list_display = (
         "ticket_number",
         "title",
