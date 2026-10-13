@@ -1,13 +1,22 @@
+from typing import ClassVar
 
-from rest_framework.response import Response
-from rest_framework.views import APIView
-from rest_framework.permissions import AllowAny, IsAdminUser
-from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema
-from rest_framework.decorators import api_view, permission_classes
 from rest_framework import status
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.pagination import PageNumberPagination
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.permissions import AllowAny, IsAdminUser, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from ismp.help_content import get_info_content
+from ismp.services import (
+    determine_priority_and_sla,
+    generate_ticket_number,
+    validate_category_subcategory,
+)
 
 from .models import (
     Campus,
@@ -18,18 +27,12 @@ from .models import (
     Subcategory,
 )
 from .serializers import (
-    DepartmentSerializer,
-    CategorySerializer,
     CampusSerializer,
-    SubcategorySerializer,
+    CategorySerializer,
+    DepartmentSerializer,
     IncidentSerializer,
+    SubcategorySerializer,
     TicketSerializer,
-)
-from ismp.help_content import get_info_content
-from ismp.services import (
-    determine_priority_and_sla,
-    generate_ticket_number,
-    validate_category_subcategory,
 )
 
 
@@ -106,8 +109,6 @@ class SubcategoryListView(APIView):
         )
 
         return Response(serializer.data)
-
-
 class CampusListView(APIView):
 
     @extend_schema(
@@ -119,11 +120,98 @@ class CampusListView(APIView):
         return Response(serializer.data)
 
 
+class IncidentHistoryPagination(PageNumberPagination):
+    page_size = 10
+    page_size_query_param = "page_size"
+    max_page_size = 100
+
+
+class IncidentHistoryView(APIView):
+    permission_classes = (IsAuthenticated,)
+
+    def get(self, request):
+        # Administrators can see every incident.
+        # Other authenticated users see only their own incidents.
+        if request.user.is_superuser:
+            incidents = Incident.objects.all()
+        else:
+            incidents = Incident.objects.filter(
+                requester=request.user
+            )
+
+        incidents = incidents.select_related(
+            "category",
+            "subcategory",
+            "campus",
+        ).order_by("-created_at", "-id")
+
+        # Filter by incident status when requested.
+        status_filter = request.query_params.get(
+            "status", ""
+        ).strip()
+
+        if status_filter:
+            valid_statuses = {
+                choice[0]
+                for choice in Incident._meta.get_field("status").choices
+            }
+
+            if status_filter not in valid_statuses:
+                return Response(
+                    {
+                        "detail": (
+                            f"Invalid status. Choose from: "
+                            f"{', '.join(sorted(valid_statuses))}."
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            incidents = incidents.filter(status=status_filter)
+
+        # Filter by category ID when requested.
+        category_filter = request.query_params.get(
+            "category", ""
+        ).strip()
+
+        if category_filter:
+            if not category_filter.isdigit():
+                return Response(
+                    {"detail": "Category must be a valid category ID."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if not Category.objects.filter(
+                id=int(category_filter)
+            ).exists():
+                return Response(
+                    {"detail": "Category not found."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            incidents = incidents.filter(
+                category_id=int(category_filter)
+            )
+
+        # Return paginated results.
+        paginator = IncidentHistoryPagination()
+        page = paginator.paginate_queryset(
+            incidents,
+            request,
+            view=self,
+        )
+
+        serializer = IncidentSerializer(page, many=True)
+
+        return paginator.get_paginated_response(serializer.data)
+    
 class IncidentSubmissionView(APIView):
-
-    permission_classes = [AllowAny]
-    parser_classes = [JSONParser, FormParser, MultiPartParser]
-
+    permission_classes: ClassVar[list] = [AllowAny]
+    parser_classes: ClassVar[list] = [
+        JSONParser,
+        FormParser,
+        MultiPartParser,
+    ]
     @extend_schema(
         request=IncidentSerializer,
         responses={
@@ -210,6 +298,7 @@ class IncidentSubmissionView(APIView):
 
 
 # RETRIEVE TICKET TRACKING INFORMATION
+
 @api_view(["GET"])
 def track_ticket(request, ticket_number):
     try:
@@ -219,9 +308,33 @@ def track_ticket(request, ticket_number):
             "campus",
         ).get(ticket_number=ticket_number)
 
+        # Provide a progress message based on the current status.
+        progress_messages = {
+            "OPEN": (
+                "Your incident has been received and is awaiting action."
+            ),
+            "IN_PROGRESS": (
+                "Your incident is being worked on by the service team."
+            ),
+            "PENDING": (
+                "Your incident is pending further action or information."
+            ),
+            "RESOLVED": (
+                "Your incident has been resolved."
+            ),
+            "CLOSED": (
+                "Your incident has been closed."
+            ),
+        }
+
         response_data = {
             "ticket_number": incident.ticket_number,
+            "title": incident.title,
             "status": incident.status,
+            "progress_message": progress_messages.get(
+                incident.status,
+                "Please contact the service team for an update.",
+            ),
             "priority": incident.priority,
             "sla": incident.sla,
             "department_name": (
@@ -231,6 +344,7 @@ def track_ticket(request, ticket_number):
             ),
             "category_name": incident.category.name,
             "campus_name": incident.campus.name,
+            "last_updated": incident.updated_at,
         }
 
         return Response(response_data)

@@ -176,3 +176,26 @@ def test_openapi_schema_documents_service_request():
     ]["schema"]
 
     assert response_schema["$ref"] == "#/components/schemas/Ticket"
+
+# Edge case tests for incident history endpoint in OpenAPI schema.
+@pytest.mark.django_db
+def test_openapi_schema_documents_incident_history_endpoint():
+    client = APIClient()
+
+    response = client.get(
+        "/schema/",
+        HTTP_ACCEPT="application/json",
+    )
+
+    assert response.status_code == 200
+
+    schema = response.json()
+
+    history_path = "/api/v1/incidents/history/"
+
+    assert history_path in schema["paths"]
+
+    history_endpoint = schema["paths"][history_path]
+
+    assert "get" in history_endpoint
+    assert "200" in history_endpoint["get"]["responses"]

@@ -2,17 +2,17 @@
 from django.urls import path
 
 from ismp.views import (
-    DepartmentListView,
-    CategoryListView,
     CampusListView,
-    SubcategoryListView,
+    CategoryListView,
+    DepartmentListView,
+    IncidentHistoryView,
     IncidentSubmissionView,
+    SubcategoryListView,
     download_incident_attachment,
     incident_details,
 )
 
 from . import views
-
 
 urlpatterns = [
     path(
@@ -44,6 +44,11 @@ urlpatterns = [
         name="incident-submit",
     ),
 
+    path(
+        "incidents/history/",
+        IncidentHistoryView.as_view(),
+        name="incident-history",
+    ),
     path(
         "incidents/<str:ticket_number>/",
         incident_details,
