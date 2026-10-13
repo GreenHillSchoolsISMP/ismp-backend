@@ -112,6 +112,7 @@ class Service(models.Model):
 
     requirements = models.TextField(blank=True)
     eligibility = models.TextField(blank=True)
+    requires_purchase = models.BooleanField(default=False)
 
     class Meta:
         verbose_name = "Service"

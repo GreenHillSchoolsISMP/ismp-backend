@@ -154,3 +154,16 @@ def test_service_response_includes_department_and_details(
     assert result["fulfilment_target"] == "2-5 business days"
     assert result["requirements"] == "Provide the staff member's details."
     assert result["eligibility"] == "School staff"
+
+@pytest.mark.django_db
+def test_service_response_includes_requires_purchase(
+    service_catalogue_data,
+):
+    response = APIClient().get("/api/v1/services/")
+
+    assert response.status_code == 200
+    assert len(response.data) == 2
+
+    for service in response.data:
+        assert "requires_purchase" in service
+        assert service["requires_purchase"] is False

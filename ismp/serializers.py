@@ -59,6 +59,7 @@ class ServiceSerializer(serializers.ModelSerializer):
             "fulfilment_target",
             "requirements",
             "eligibility",
+            "requires_purchase",
         ]
 
 
