@@ -1,11 +1,32 @@
+
 from rest_framework import serializers
 
-from ismp.models import Category
-from ismp.models import Subcategory, Incident
-from .models import Ticket
+from ismp.models import (
+    Department,
+    Category,
+    Subcategory,
+    Incident,
+    Ticket,
+)
+
+
+class DepartmentSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = Department
+        fields = [
+            "id",
+            "name",
+            "description",
+        ]
 
 
 class CategorySerializer(serializers.ModelSerializer):
+    department_name = serializers.CharField(
+        source="department.name",
+        read_only=True,
+        allow_null=True,
+    )
 
     class Meta:
         model = Category
@@ -13,6 +34,8 @@ class CategorySerializer(serializers.ModelSerializer):
             "id",
             "name",
             "description",
+            "department",
+            "department_name",
         ]
 
 
@@ -30,6 +53,16 @@ class SubcategorySerializer(serializers.ModelSerializer):
 
 
 class IncidentSerializer(serializers.ModelSerializer):
+    department = serializers.PrimaryKeyRelatedField(
+        queryset=Department.objects.all(),
+        required=True,
+    )
+
+    department_name = serializers.CharField(
+        source="department.name",
+        read_only=True,
+    )
+
     category_name = serializers.CharField(
         source="category.name",
         read_only=True,
@@ -49,6 +82,8 @@ class IncidentSerializer(serializers.ModelSerializer):
         model = Incident
         fields = [
             "id",
+            "department",
+            "department_name",
             "category",
             "category_name",
             "subcategory",
@@ -70,6 +105,7 @@ class IncidentSerializer(serializers.ModelSerializer):
         ]
 
         read_only_fields = [
+            "department_name",
             "category_name",
             "subcategory_name",
             "campus_name",

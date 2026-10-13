@@ -1,27 +1,61 @@
+
 from django.db import models
 import uuid
 
 
-class Category(models.Model):
+class Department(models.Model):
     name = models.CharField(
-        max_length=100,
-        unique=True
+        max_length=150,
+        unique=True,
     )
 
     description = models.TextField(
-        blank=True
+        blank=True,
     )
 
     class Meta:
-        verbose_name = "Category"
-        verbose_name_plural = "Categories"
+        verbose_name = "Department"
+        verbose_name_plural = "Departments"
+        ordering = ["name"]
 
     def __str__(self):
         return self.name
 
 
-class Subcategory(models.Model):
+class Category(models.Model):
+    department = models.ForeignKey(
+        Department,
+        on_delete=models.PROTECT,
+        related_name="categories",
+        null=True,
+        blank=True,
+    )
 
+    name = models.CharField(
+        max_length=100,
+    )
+
+    description = models.TextField(
+        blank=True,
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["department", "name"],
+                name="unique_category_per_department",
+            )
+        ]
+        verbose_name = "Category"
+        verbose_name_plural = "Categories"
+
+    def __str__(self):
+        if self.department_id:
+            return f"{self.department.name} - {self.name}"
+        return self.name
+
+
+class Subcategory(models.Model):
     PRIORITY_CHOICES = (
         ("P1", "P1 - Critical"),
         ("P2", "P2 - High"),
@@ -32,31 +66,31 @@ class Subcategory(models.Model):
     category = models.ForeignKey(
         Category,
         on_delete=models.PROTECT,
-        related_name="subcategories"
+        related_name="subcategories",
     )
 
     name = models.CharField(
-        max_length=150
+        max_length=150,
     )
 
     priority = models.CharField(
         max_length=2,
-        choices=PRIORITY_CHOICES
+        choices=PRIORITY_CHOICES,
     )
 
     sla = models.CharField(
-        max_length=100
+        max_length=100,
     )
 
     description = models.TextField(
-        blank=True
+        blank=True,
     )
 
     class Meta:
         constraints = [
             models.UniqueConstraint(
                 fields=["category", "name"],
-                name="unique_subcategory_per_category"
+                name="unique_subcategory_per_category",
             )
         ]
         verbose_name = "Subcategory"
@@ -69,12 +103,12 @@ class Subcategory(models.Model):
 class Campus(models.Model):
     name = models.CharField(
         max_length=100,
-        unique=True
+        unique=True,
     )
 
     location = models.CharField(
         max_length=150,
-        blank=True
+        blank=True,
     )
 
     class Meta:
@@ -86,7 +120,6 @@ class Campus(models.Model):
 
 
 class Incident(models.Model):
-
     STATUS_CHOICES = (
         ("OPEN", "Open"),
         ("IN_PROGRESS", "In Progress"),
@@ -100,82 +133,90 @@ class Incident(models.Model):
         on_delete=models.PROTECT,
         related_name="incidents",
         null=True,
-        blank=True
+        blank=True,
     )
 
     reporter_name = models.CharField(
         max_length=150,
-        blank=True
+        blank=True,
     )
 
     reporter_email = models.EmailField(
-        blank=True
+        blank=True,
     )
 
     reporter_phone = models.CharField(
         max_length=30,
-        blank=True
+        blank=True,
+    )
+
+    department = models.ForeignKey(
+        Department,
+        on_delete=models.PROTECT,
+        related_name="incidents",
+        null=True,
+        blank=True,
     )
 
     category = models.ForeignKey(
         Category,
         on_delete=models.PROTECT,
-        related_name="incidents"
+        related_name="incidents",
     )
 
     subcategory = models.ForeignKey(
         Subcategory,
         on_delete=models.PROTECT,
-        related_name="incidents"
+        related_name="incidents",
     )
 
     campus = models.ForeignKey(
         Campus,
         on_delete=models.PROTECT,
-        related_name="incidents"
+        related_name="incidents",
     )
 
     title = models.CharField(
-        max_length=200
+        max_length=200,
     )
 
     location = models.CharField(
-        max_length=200
+        max_length=200,
     )
 
     required_by = models.DateTimeField(
         null=True,
-        blank=True
+        blank=True,
     )
 
     description = models.TextField()
 
     priority = models.CharField(
         max_length=2,
-        choices=Subcategory.PRIORITY_CHOICES
+        choices=Subcategory.PRIORITY_CHOICES,
     )
 
     sla = models.CharField(
-        max_length=100
+        max_length=100,
     )
 
     ticket_number = models.CharField(
         max_length=30,
-        unique=True
+        unique=True,
     )
 
     status = models.CharField(
         max_length=20,
         choices=STATUS_CHOICES,
-        default="OPEN"
+        default="OPEN",
     )
 
     created_at = models.DateTimeField(
-        auto_now_add=True
+        auto_now_add=True,
     )
 
     updated_at = models.DateTimeField(
-        auto_now=True
+        auto_now=True,
     )
 
     class Meta:
@@ -187,7 +228,6 @@ class Incident(models.Model):
 
 
 class Ticket(models.Model):
-
     TYPE_CHOICES = (
         ("INCIDENT", "Incident"),
         ("SERVICE", "Service"),
@@ -202,36 +242,36 @@ class Ticket(models.Model):
     ticketNumber = models.CharField(
         max_length=50,
         unique=True,
-        blank=True
+        blank=True,
     )
 
     ticket_type = models.CharField(
         max_length=20,
-        choices=TYPE_CHOICES
+        choices=TYPE_CHOICES,
     )
 
     status = models.CharField(
         max_length=20,
         choices=STATUS_CHOICES,
-        default="OPEN"
+        default="OPEN",
     )
 
     category = models.CharField(
-        max_length=100
+        max_length=100,
     )
 
     description = models.TextField()
 
     reportedBy = models.CharField(
-        max_length=255
+        max_length=255,
     )
 
     createdAt = models.DateTimeField(
-        auto_now_add=True
+        auto_now_add=True,
     )
 
     updatedAt = models.DateTimeField(
-        auto_now=True
+        auto_now=True,
     )
 
     def save(self, *args, **kwargs):
