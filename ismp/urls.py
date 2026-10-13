@@ -1,6 +1,8 @@
+
 from django.urls import path
 
 from ismp.views import (
+    DepartmentListView,
     CategoryListView,
     SubcategoryListView,
     IncidentSubmissionView,
@@ -11,6 +13,12 @@ from . import views
 
 
 urlpatterns = [
+    path(
+        "departments/",
+        DepartmentListView.as_view(),
+        name="department-list",
+    ),
+
     path(
         "categories/",
         CategoryListView.as_view(),

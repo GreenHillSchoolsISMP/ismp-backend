@@ -3,24 +3,39 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny
 from drf_spectacular.utils import extend_schema
-from .models import Incident
-from .serializers import TicketSerializer
 from rest_framework.decorators import api_view
 from rest_framework import status
 
-from ismp.help_content import get_info_content
-from ismp.models import Category, Subcategory
-from ismp.serializers import (
+from .models import Department, Category, Subcategory, Incident
+from .serializers import (
+    DepartmentSerializer,
     CategorySerializer,
     SubcategorySerializer,
     IncidentSerializer,
+    TicketSerializer,
 )
-
+from ismp.help_content import get_info_content
 from ismp.services import (
     determine_priority_and_sla,
     generate_ticket_number,
     validate_category_subcategory,
 )
+
+
+class DepartmentListView(APIView):
+
+    @extend_schema(
+        responses=DepartmentSerializer(many=True),
+    )
+    def get(self, request):
+        departments = Department.objects.all()
+
+        serializer = DepartmentSerializer(
+            departments,
+            many=True,
+        )
+
+        return Response(serializer.data)
 
 
 class CategoryListView(APIView):
@@ -29,16 +44,31 @@ class CategoryListView(APIView):
         responses=CategorySerializer(many=True),
     )
     def get(self, request):
-        categories = Category.objects.all()
+        categories = Category.objects.select_related(
+            "department",
+        ).all()
 
         search_query = request.query_params.get(
             "search",
             "",
         ).strip()
 
+        department_id = request.query_params.get("department")
+
         if search_query:
             categories = categories.filter(
-                name__icontains=search_query
+                name__icontains=search_query,
+            )
+
+        if department_id:
+            if not department_id.isdigit():
+                return Response(
+                    {"detail": "Department must be a valid ID."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            categories = categories.filter(
+                department_id=int(department_id),
             )
 
         serializer = CategorySerializer(
@@ -84,8 +114,20 @@ class IncidentSubmissionView(APIView):
 
         serializer.is_valid(raise_exception=True)
 
+        department = serializer.validated_data["department"]
         category = serializer.validated_data["category"]
         subcategory = serializer.validated_data["subcategory"]
+
+        if category.department_id != department.id:
+            return Response(
+                {
+                    "detail": (
+                        "Selected category does not belong "
+                        "to the selected department."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         if not validate_category_subcategory(
             category,
@@ -128,6 +170,7 @@ class IncidentSubmissionView(APIView):
 
     def get(self, request):
         incidents = Incident.objects.select_related(
+            "department",
             "category",
             "subcategory",
             "campus",
@@ -146,6 +189,7 @@ class IncidentSubmissionView(APIView):
 def track_ticket(request, ticket_number):
     try:
         incident = Incident.objects.select_related(
+            "department",
             "category",
             "campus",
         ).get(ticket_number=ticket_number)
@@ -155,6 +199,11 @@ def track_ticket(request, ticket_number):
             "status": incident.status,
             "priority": incident.priority,
             "sla": incident.sla,
+            "department_name": (
+                incident.department.name
+                if incident.department
+                else None
+            ),
             "category_name": incident.category.name,
             "campus_name": incident.campus.name,
         }
@@ -173,6 +222,7 @@ def track_ticket(request, ticket_number):
 def incident_details(request, ticket_number):
     try:
         incident = Incident.objects.select_related(
+            "department",
             "category",
             "subcategory",
             "campus",
