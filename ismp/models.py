@@ -4,14 +4,8 @@ import uuid
 
 
 class Department(models.Model):
-    name = models.CharField(
-        max_length=150,
-        unique=True,
-    )
-
-    description = models.TextField(
-        blank=True,
-    )
+    name = models.CharField(max_length=150, unique=True)
+    description = models.TextField(blank=True)
 
     class Meta:
         verbose_name = "Department"
@@ -30,14 +24,8 @@ class Category(models.Model):
         null=True,
         blank=True,
     )
-
-    name = models.CharField(
-        max_length=100,
-    )
-
-    description = models.TextField(
-        blank=True,
-    )
+    name = models.CharField(max_length=100)
+    description = models.TextField(blank=True)
 
     class Meta:
         constraints = [
@@ -68,23 +56,13 @@ class Subcategory(models.Model):
         on_delete=models.PROTECT,
         related_name="subcategories",
     )
-
-    name = models.CharField(
-        max_length=150,
-    )
-
+    name = models.CharField(max_length=150)
     priority = models.CharField(
         max_length=2,
         choices=PRIORITY_CHOICES,
     )
-
-    sla = models.CharField(
-        max_length=100,
-    )
-
-    description = models.TextField(
-        blank=True,
-    )
+    sla = models.CharField(max_length=100)
+    description = models.TextField(blank=True)
 
     class Meta:
         constraints = [
@@ -100,16 +78,60 @@ class Subcategory(models.Model):
         return f"{self.category.name} - {self.name}"
 
 
-class Campus(models.Model):
-    name = models.CharField(
-        max_length=100,
-        unique=True,
+class ServiceCategory(models.Model):
+    name = models.CharField(max_length=100, unique=True)
+    description = models.TextField(blank=True)
+
+    class Meta:
+        verbose_name = "Service Category"
+        verbose_name_plural = "Service Categories"
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+
+class Service(models.Model):
+    name = models.CharField(max_length=150)
+    description = models.TextField()
+
+    category = models.ForeignKey(
+        ServiceCategory,
+        on_delete=models.PROTECT,
+        related_name="services",
     )
 
-    location = models.CharField(
-        max_length=150,
-        blank=True,
+    department = models.ForeignKey(
+        Department,
+        on_delete=models.PROTECT,
+        related_name="services",
     )
+
+    approval_person = models.CharField(max_length=150)
+    fulfilment_target = models.CharField(max_length=100)
+
+    requirements = models.TextField(blank=True)
+    eligibility = models.TextField(blank=True)
+    requires_purchase = models.BooleanField(default=False)
+
+    class Meta:
+        verbose_name = "Service"
+        verbose_name_plural = "Services"
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["department", "name"],
+                name="unique_service_name_per_department",
+            )
+        ]
+
+    def __str__(self):
+        return self.name
+
+
+class Campus(models.Model):
+    name = models.CharField(max_length=100, unique=True)
+    location = models.CharField(max_length=150, blank=True)
 
     class Meta:
         verbose_name = "Campus"
@@ -135,20 +157,9 @@ class Incident(models.Model):
         null=True,
         blank=True,
     )
-
-    reporter_name = models.CharField(
-        max_length=150,
-        blank=True,
-    )
-
-    reporter_email = models.EmailField(
-        blank=True,
-    )
-
-    reporter_phone = models.CharField(
-        max_length=30,
-        blank=True,
-    )
+    reporter_name = models.CharField(max_length=150, blank=True)
+    reporter_email = models.EmailField(blank=True)
+    reporter_phone = models.CharField(max_length=30, blank=True)
 
     department = models.ForeignKey(
         Department,
@@ -157,53 +168,33 @@ class Incident(models.Model):
         null=True,
         blank=True,
     )
-
     category = models.ForeignKey(
         Category,
         on_delete=models.PROTECT,
         related_name="incidents",
     )
-
     subcategory = models.ForeignKey(
         Subcategory,
         on_delete=models.PROTECT,
         related_name="incidents",
     )
-
     campus = models.ForeignKey(
         Campus,
         on_delete=models.PROTECT,
         related_name="incidents",
     )
 
-    title = models.CharField(
-        max_length=200,
-    )
-
-    location = models.CharField(
-        max_length=200,
-    )
-
-    required_by = models.DateTimeField(
-        null=True,
-        blank=True,
-    )
-
+    title = models.CharField(max_length=200)
+    location = models.CharField(max_length=200)
+    required_by = models.DateTimeField(null=True, blank=True)
     description = models.TextField()
 
     priority = models.CharField(
         max_length=2,
         choices=Subcategory.PRIORITY_CHOICES,
     )
-
-    sla = models.CharField(
-        max_length=100,
-    )
-
-    ticket_number = models.CharField(
-        max_length=30,
-        unique=True,
-    )
+    sla = models.CharField(max_length=100)
+    ticket_number = models.CharField(max_length=30, unique=True)
 
     status = models.CharField(
         max_length=20,
@@ -211,13 +202,8 @@ class Incident(models.Model):
         default="OPEN",
     )
 
-    created_at = models.DateTimeField(
-        auto_now_add=True,
-    )
-
-    updated_at = models.DateTimeField(
-        auto_now=True,
-    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         verbose_name = "Incident"
@@ -269,45 +255,38 @@ class Ticket(models.Model):
         unique=True,
         blank=True,
     )
-
     ticket_type = models.CharField(
         max_length=20,
         choices=TYPE_CHOICES,
     )
-
     status = models.CharField(
         max_length=20,
         choices=STATUS_CHOICES,
         default="OPEN",
     )
 
-    category = models.CharField(
-        max_length=100,
+    # Optional link to the selected catalogue service.
+    service = models.ForeignKey(
+        Service,
+        on_delete=models.PROTECT,
+        related_name="tickets",
+        null=True,
+        blank=True,
     )
 
+    category = models.CharField(max_length=100)
     description = models.TextField()
-
-    reportedBy = models.CharField(
-        max_length=255,
-    )
-
-    createdAt = models.DateTimeField(
-        auto_now_add=True,
-    )
-
-    updatedAt = models.DateTimeField(
-        auto_now=True,
-    )
+    reportedBy = models.CharField(max_length=255)
+    createdAt = models.DateTimeField(auto_now_add=True)
+    updatedAt = models.DateTimeField(auto_now=True)
 
     def save(self, *args, **kwargs):
-        # Generate a ticket number when one has not been provided.
         if not self.ticketNumber:
             prefix = (
                 "INC"
                 if self.ticket_type == "INCIDENT"
                 else "SRV"
             )
-
             unique_id = uuid.uuid4().hex.upper()
             self.ticketNumber = f"{prefix}-{unique_id}"
 

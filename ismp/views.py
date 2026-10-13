@@ -1,8 +1,13 @@
+
 from typing import ClassVar
 
+from django.db.models import Q
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
+
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
+
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.pagination import PageNumberPagination
@@ -24,49 +29,35 @@ from .models import (
     Department,
     Incident,
     IncidentAttachment,
+    Service,
     Subcategory,
 )
+
 from .serializers import (
     CampusSerializer,
     CategorySerializer,
     DepartmentSerializer,
     IncidentSerializer,
+    ServiceSerializer,
     SubcategorySerializer,
     TicketSerializer,
 )
 
 
 class DepartmentListView(APIView):
-
-    @extend_schema(
-        responses=DepartmentSerializer(many=True),
-    )
+    @extend_schema(responses=DepartmentSerializer(many=True))
     def get(self, request):
         departments = Department.objects.all()
-
-        serializer = DepartmentSerializer(
-            departments,
-            many=True,
-        )
-
+        serializer = DepartmentSerializer(departments, many=True)
         return Response(serializer.data)
 
 
 class CategoryListView(APIView):
-
-    @extend_schema(
-        responses=CategorySerializer(many=True),
-    )
+    @extend_schema(responses=CategorySerializer(many=True))
     def get(self, request):
-        categories = Category.objects.select_related(
-            "department",
-        ).all()
+        categories = Category.objects.select_related("department").all()
 
-        search_query = request.query_params.get(
-            "search",
-            "",
-        ).strip()
-
+        search_query = request.query_params.get("search", "").strip()
         department_id = request.query_params.get("department")
 
         if search_query:
@@ -85,35 +76,22 @@ class CategoryListView(APIView):
                 department_id=int(department_id),
             )
 
-        serializer = CategorySerializer(
-            categories,
-            many=True,
-        )
-
+        serializer = CategorySerializer(categories, many=True)
         return Response(serializer.data)
 
 
 class SubcategoryListView(APIView):
-
-    @extend_schema(
-        responses=SubcategorySerializer(many=True),
-    )
+    @extend_schema(responses=SubcategorySerializer(many=True))
     def get(self, request, category_id):
         subcategories = Subcategory.objects.filter(
             category_id=category_id,
         )
-
-        serializer = SubcategorySerializer(
-            subcategories,
-            many=True,
-        )
-
+        serializer = SubcategorySerializer(subcategories, many=True)
         return Response(serializer.data)
-class CampusListView(APIView):
 
-    @extend_schema(
-        responses=CampusSerializer(many=True),
-    )
+
+class CampusListView(APIView):
+    @extend_schema(responses=CampusSerializer(many=True))
     def get(self, request):
         campuses = Campus.objects.all().order_by("name")
         serializer = CampusSerializer(campuses, many=True)
@@ -136,7 +114,7 @@ class IncidentHistoryView(APIView):
             incidents = Incident.objects.all()
         else:
             incidents = Incident.objects.filter(
-                requester=request.user
+                requester=request.user,
             )
 
         incidents = incidents.select_related(
@@ -145,10 +123,7 @@ class IncidentHistoryView(APIView):
             "campus",
         ).order_by("-created_at", "-id")
 
-        # Filter by incident status when requested.
-        status_filter = request.query_params.get(
-            "status", ""
-        ).strip()
+        status_filter = request.query_params.get("status", "").strip()
 
         if status_filter:
             valid_statuses = {
@@ -169,9 +144,8 @@ class IncidentHistoryView(APIView):
 
             incidents = incidents.filter(status=status_filter)
 
-        # Filter by category ID when requested.
         category_filter = request.query_params.get(
-            "category", ""
+            "category", "",
         ).strip()
 
         if category_filter:
@@ -182,7 +156,7 @@ class IncidentHistoryView(APIView):
                 )
 
             if not Category.objects.filter(
-                id=int(category_filter)
+                id=int(category_filter),
             ).exists():
                 return Response(
                     {"detail": "Category not found."},
@@ -190,10 +164,9 @@ class IncidentHistoryView(APIView):
                 )
 
             incidents = incidents.filter(
-                category_id=int(category_filter)
+                category_id=int(category_filter),
             )
 
-        # Return paginated results.
         paginator = IncidentHistoryPagination()
         page = paginator.paginate_queryset(
             incidents,
@@ -202,9 +175,9 @@ class IncidentHistoryView(APIView):
         )
 
         serializer = IncidentSerializer(page, many=True)
-
         return paginator.get_paginated_response(serializer.data)
-    
+
+
 class IncidentSubmissionView(APIView):
     permission_classes: ClassVar[list] = [AllowAny]
     parser_classes: ClassVar[list] = [
@@ -212,19 +185,16 @@ class IncidentSubmissionView(APIView):
         FormParser,
         MultiPartParser,
     ]
+
     @extend_schema(
         request=IncidentSerializer,
-        responses={
-            201: IncidentSerializer,
-        },
+        responses={201: IncidentSerializer},
     )
     def post(self, request):
-        serializer = IncidentSerializer(
-            data=request.data,
-        )
-
+        serializer = IncidentSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
+        # The reporter explicitly selects the department.
         department = serializer.validated_data["department"]
         category = serializer.validated_data["category"]
         subcategory = serializer.validated_data["subcategory"]
@@ -240,10 +210,7 @@ class IncidentSubmissionView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        if not validate_category_subcategory(
-            category,
-            subcategory,
-        ):
+        if not validate_category_subcategory(category, subcategory):
             return Response(
                 {
                     "detail": (
@@ -254,9 +221,7 @@ class IncidentSubmissionView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        priority, sla = determine_priority_and_sla(
-            subcategory,
-        )
+        priority, sla = determine_priority_and_sla(subcategory)
 
         incident = serializer.save(
             requester=(
@@ -270,7 +235,6 @@ class IncidentSubmissionView(APIView):
         )
 
         response_serializer = IncidentSerializer(incident)
-
         return Response(
             response_serializer.data,
             status=status.HTTP_201_CREATED,
@@ -289,16 +253,18 @@ class IncidentSubmissionView(APIView):
             "campus",
         ).order_by("-created_at")
 
-        serializer = IncidentSerializer(
-            incidents,
-            many=True,
-        )
-
+        serializer = IncidentSerializer(incidents, many=True)
         return Response(serializer.data)
 
 
-# RETRIEVE TICKET TRACKING INFORMATION
-
+# PUBLIC TICKET TRACKING
+@extend_schema(
+    operation_id="track_ticket",
+    responses={
+        200: OpenApiTypes.OBJECT,
+        404: OpenApiTypes.OBJECT,
+    },
+)
 @api_view(["GET"])
 def track_ticket(request, ticket_number):
     try:
@@ -308,7 +274,6 @@ def track_ticket(request, ticket_number):
             "campus",
         ).get(ticket_number=ticket_number)
 
-        # Provide a progress message based on the current status.
         progress_messages = {
             "OPEN": (
                 "Your incident has been received and is awaiting action."
@@ -319,12 +284,8 @@ def track_ticket(request, ticket_number):
             "PENDING": (
                 "Your incident is pending further action or information."
             ),
-            "RESOLVED": (
-                "Your incident has been resolved."
-            ),
-            "CLOSED": (
-                "Your incident has been closed."
-            ),
+            "RESOLVED": "Your incident has been resolved.",
+            "CLOSED": "Your incident has been closed.",
         }
 
         response_data = {
@@ -356,7 +317,7 @@ def track_ticket(request, ticket_number):
         )
 
 
-# RETRIEVE INCIDENT DETAILS
+# ADMIN INCIDENT DETAILS
 @api_view(["GET"])
 @permission_classes([IsAdminUser])
 def incident_details(request, ticket_number):
@@ -366,12 +327,9 @@ def incident_details(request, ticket_number):
             "category",
             "subcategory",
             "campus",
-        ).get(
-            ticket_number=ticket_number,
-        )
+        ).get(ticket_number=ticket_number)
 
         serializer = IncidentSerializer(incident)
-
         return Response(serializer.data)
 
     except Incident.DoesNotExist:
@@ -381,10 +339,15 @@ def incident_details(request, ticket_number):
         )
 
 
+# DOWNLOAD INCIDENT ATTACHMENTS
 @api_view(["GET"])
 @permission_classes([IsAdminUser])
 def download_incident_attachment(request, attachment_id):
-    attachment = get_object_or_404(IncidentAttachment, pk=attachment_id)
+    attachment = get_object_or_404(
+        IncidentAttachment,
+        pk=attachment_id,
+    )
+
     response = FileResponse(
         attachment.file.open("rb"),
         as_attachment=True,
@@ -395,20 +358,70 @@ def download_incident_attachment(request, attachment_id):
     return response
 
 
-# REQUEST SERVICE
+# SERVICE CATALOGUE AND SERVICE REQUEST TICKETS
 @extend_schema(
+    methods=["GET"],
+    operation_id="list_catalogue_services",
+    responses=ServiceSerializer(many=True),
+)
+@extend_schema(
+    methods=["POST"],
+    operation_id="create_service_ticket",
     request=TicketSerializer,
     responses={
         201: TicketSerializer,
+        400: OpenApiTypes.OBJECT,
     },
 )
-@api_view(["POST"])
+@api_view(["GET", "POST"])
 def create_service(request):
+    if request.method == "GET":
+        services = Service.objects.select_related(
+            "category",
+            "department",
+        ).all()
+
+        search_query = request.query_params.get(
+            "search", "",
+        ).strip()
+        category_id = request.query_params.get("category")
+        department_id = request.query_params.get("department")
+
+        if search_query:
+            services = services.filter(
+                Q(name__icontains=search_query)
+                | Q(description__icontains=search_query)
+            )
+
+        if category_id:
+            if not category_id.isdigit():
+                return Response(
+                    {"detail": "Category must be a valid ID."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            services = services.filter(
+                category_id=int(category_id),
+            )
+
+        if department_id:
+            if not department_id.isdigit():
+                return Response(
+                    {"detail": "Department must be a valid ID."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            services = services.filter(
+                department_id=int(department_id),
+            )
+
+        serializer = ServiceSerializer(services, many=True)
+        return Response(serializer.data)
+
     serializer = TicketSerializer(data=request.data)
 
     if serializer.is_valid():
         serializer.save(ticket_type="SERVICE")
-
         return Response(
             serializer.data,
             status=status.HTTP_201_CREATED,
@@ -420,7 +433,14 @@ def create_service(request):
     )
 
 
-# GET HELP CONTENT FOR INFORMATION ICONS
+# HELP CONTENT FOR INFORMATION ICONS
+@extend_schema(
+    operation_id="get_help_info",
+    responses={
+        200: OpenApiTypes.OBJECT,
+        404: OpenApiTypes.OBJECT,
+    },
+)
 @api_view(["GET"])
 def help_info(request, key):
     content = get_info_content(key)
