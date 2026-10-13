@@ -640,7 +640,16 @@ def test_incident_submission_returns_required_by():
     )
 
     assert response.status_code == 201
-    assert response.json()["required_by"] is not None
+    from datetime import datetime
+
+    returned_required_by = datetime.fromisoformat(
+        response.json()["required_by"]
+    )
+    submitted_required_by = datetime.fromisoformat(
+        required_by.replace("Z", "+00:00")
+    )
+
+    assert returned_required_by == submitted_required_by
 
 @pytest.mark.django_db
 def test_incident_submission_rejects_invalid_required_by():
@@ -685,3 +694,57 @@ def test_incident_submission_rejects_invalid_required_by():
 
     assert response.status_code == 400
     assert "required_by" in response.json()
+
+
+@pytest.mark.django_db
+def test_submitted_incident_keeps_selected_category_and_subcategory():
+    campus = Campus.objects.create(
+        name="Selection Test Campus",
+        location="Kampala",
+    )
+
+    ict_category = Category.objects.create(
+        name="ICT",
+    )
+
+    facilities_category = Category.objects.create(
+        name="Facilities",
+    )
+
+    selected_subcategory = Subcategory.objects.create(
+        category=ict_category,
+        name="Laptop Hardware Issue",
+        priority="P2",
+        sla="4 hours",
+    )
+
+    Subcategory.objects.create(
+        category=facilities_category,
+        name="Broken Window",
+        priority="P3",
+        sla="24 hours",
+    )
+
+    client = APIClient()
+
+    response = client.post(
+        "/api/v1/incidents/",
+        {
+            "category": ict_category.id,
+            "subcategory": selected_subcategory.id,
+            "campus": campus.id,
+            "title": "Laptop mouse is not working",
+            "location": "Science Block",
+            "description": "The laptop mouse stopped working.",
+        },
+        format="json",
+    )
+
+    assert response.status_code == 201
+
+    incident = Incident.objects.get(
+        ticket_number=response.json()["ticket_number"]
+    )
+
+    assert incident.category_id == ict_category.id
+    assert incident.subcategory_id == selected_subcategory.id
