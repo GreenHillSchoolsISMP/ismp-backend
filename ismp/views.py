@@ -1,18 +1,28 @@
 
+from django.db.models import Q
+
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny
-from drf_spectacular.utils import extend_schema
 from rest_framework.decorators import api_view
 from rest_framework import status
 
-from .models import Department, Category, Subcategory, Incident
+from drf_spectacular.utils import extend_schema
+
+from .models import (
+    Department,
+    Category,
+    Subcategory,
+    Incident,
+    Service,
+)
 from .serializers import (
     DepartmentSerializer,
     CategorySerializer,
     SubcategorySerializer,
     IncidentSerializer,
     TicketSerializer,
+    ServiceSerializer,
 )
 from ismp.help_content import get_info_content
 from ismp.services import (
@@ -24,35 +34,24 @@ from ismp.services import (
 
 class DepartmentListView(APIView):
 
-    @extend_schema(
-        responses=DepartmentSerializer(many=True),
-    )
+    @extend_schema(responses=DepartmentSerializer(many=True))
     def get(self, request):
         departments = Department.objects.all()
-
-        serializer = DepartmentSerializer(
-            departments,
-            many=True,
-        )
-
+        serializer = DepartmentSerializer(departments, many=True)
         return Response(serializer.data)
 
 
 class CategoryListView(APIView):
 
-    @extend_schema(
-        responses=CategorySerializer(many=True),
-    )
+    @extend_schema(responses=CategorySerializer(many=True))
     def get(self, request):
         categories = Category.objects.select_related(
             "department",
         ).all()
 
         search_query = request.query_params.get(
-            "search",
-            "",
+            "search", "",
         ).strip()
-
         department_id = request.query_params.get("department")
 
         if search_query:
@@ -71,29 +70,20 @@ class CategoryListView(APIView):
                 department_id=int(department_id),
             )
 
-        serializer = CategorySerializer(
-            categories,
-            many=True,
-        )
-
+        serializer = CategorySerializer(categories, many=True)
         return Response(serializer.data)
 
 
 class SubcategoryListView(APIView):
 
-    @extend_schema(
-        responses=SubcategorySerializer(many=True),
-    )
+    @extend_schema(responses=SubcategorySerializer(many=True))
     def get(self, request, category_id):
         subcategories = Subcategory.objects.filter(
             category_id=category_id,
         )
-
         serializer = SubcategorySerializer(
-            subcategories,
-            many=True,
+            subcategories, many=True,
         )
-
         return Response(serializer.data)
 
 
@@ -103,15 +93,10 @@ class IncidentSubmissionView(APIView):
 
     @extend_schema(
         request=IncidentSerializer,
-        responses={
-            201: IncidentSerializer,
-        },
+        responses={201: IncidentSerializer},
     )
     def post(self, request):
-        serializer = IncidentSerializer(
-            data=request.data,
-        )
-
+        serializer = IncidentSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
         department = serializer.validated_data["department"]
@@ -130,8 +115,7 @@ class IncidentSubmissionView(APIView):
             )
 
         if not validate_category_subcategory(
-            category,
-            subcategory,
+            category, subcategory,
         ):
             return Response(
                 {
@@ -143,9 +127,7 @@ class IncidentSubmissionView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        priority, sla = determine_priority_and_sla(
-            subcategory,
-        )
+        priority, sla = determine_priority_and_sla(subcategory)
 
         incident = serializer.save(
             requester=(
@@ -176,11 +158,7 @@ class IncidentSubmissionView(APIView):
             "campus",
         ).order_by("-created_at")
 
-        serializer = IncidentSerializer(
-            incidents,
-            many=True,
-        )
-
+        serializer = IncidentSerializer(incidents, many=True)
         return Response(serializer.data)
 
 
@@ -226,12 +204,9 @@ def incident_details(request, ticket_number):
             "category",
             "subcategory",
             "campus",
-        ).get(
-            ticket_number=ticket_number,
-        )
+        ).get(ticket_number=ticket_number)
 
         serializer = IncidentSerializer(incident)
-
         return Response(serializer.data)
 
     except Incident.DoesNotExist:
@@ -241,20 +216,66 @@ def incident_details(request, ticket_number):
         )
 
 
-# REQUEST SERVICE
+# SERVICE CATALOGUE AND SERVICE REQUEST TICKETS
 @extend_schema(
-    request=TicketSerializer,
-    responses={
-        201: TicketSerializer,
-    },
+    methods=["GET"],
+    responses=ServiceSerializer(many=True),
 )
-@api_view(["POST"])
+@extend_schema(
+    methods=["POST"],
+    request=TicketSerializer,
+    responses={201: TicketSerializer},
+)
+@api_view(["GET", "POST"])
 def create_service(request):
+    if request.method == "GET":
+        services = Service.objects.select_related(
+            "category",
+            "department",
+        ).all()
+
+        search_query = request.query_params.get(
+            "search", "",
+        ).strip()
+        category_id = request.query_params.get("category")
+        department_id = request.query_params.get("department")
+
+        if search_query:
+            services = services.filter(
+                Q(name__icontains=search_query)
+                | Q(description__icontains=search_query)
+            )
+
+        if category_id:
+            if not category_id.isdigit():
+                return Response(
+                    {"detail": "Category must be a valid ID."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            services = services.filter(
+                category_id=int(category_id),
+            )
+
+        if department_id:
+            if not department_id.isdigit():
+                return Response(
+                    {"detail": "Department must be a valid ID."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            services = services.filter(
+                department_id=int(department_id),
+            )
+
+        serializer = ServiceSerializer(services, many=True)
+        return Response(serializer.data)
+
+    # Preserve existing service-ticket creation behaviour.
     serializer = TicketSerializer(data=request.data)
 
     if serializer.is_valid():
         serializer.save(ticket_type="SERVICE")
-
         return Response(
             serializer.data,
             status=status.HTTP_201_CREATED,
