@@ -7,6 +7,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.decorators import api_view
 from rest_framework import status
 
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 
 from .models import (
@@ -34,23 +35,33 @@ from ismp.services import (
 
 class DepartmentListView(APIView):
 
-    @extend_schema(responses=DepartmentSerializer(many=True))
+    @extend_schema(
+        operation_id="list_departments",
+        responses=DepartmentSerializer(many=True),
+    )
     def get(self, request):
         departments = Department.objects.all()
-        serializer = DepartmentSerializer(departments, many=True)
+        serializer = DepartmentSerializer(
+            departments,
+            many=True,
+        )
         return Response(serializer.data)
 
 
 class CategoryListView(APIView):
 
-    @extend_schema(responses=CategorySerializer(many=True))
+    @extend_schema(
+        operation_id="list_categories",
+        responses=CategorySerializer(many=True),
+    )
     def get(self, request):
         categories = Category.objects.select_related(
             "department",
         ).all()
 
         search_query = request.query_params.get(
-            "search", "",
+            "search",
+            "",
         ).strip()
         department_id = request.query_params.get("department")
 
@@ -70,19 +81,27 @@ class CategoryListView(APIView):
                 department_id=int(department_id),
             )
 
-        serializer = CategorySerializer(categories, many=True)
+        serializer = CategorySerializer(
+            categories,
+            many=True,
+        )
         return Response(serializer.data)
 
 
 class SubcategoryListView(APIView):
 
-    @extend_schema(responses=SubcategorySerializer(many=True))
+    @extend_schema(
+        operation_id="list_subcategories",
+        responses=SubcategorySerializer(many=True),
+    )
     def get(self, request, category_id):
         subcategories = Subcategory.objects.filter(
             category_id=category_id,
         )
+
         serializer = SubcategorySerializer(
-            subcategories, many=True,
+            subcategories,
+            many=True,
         )
         return Response(serializer.data)
 
@@ -92,6 +111,7 @@ class IncidentSubmissionView(APIView):
     permission_classes = [AllowAny]
 
     @extend_schema(
+        operation_id="submit_incident",
         request=IncidentSerializer,
         responses={201: IncidentSerializer},
     )
@@ -115,7 +135,8 @@ class IncidentSubmissionView(APIView):
             )
 
         if not validate_category_subcategory(
-            category, subcategory,
+            category,
+            subcategory,
         ):
             return Response(
                 {
@@ -150,6 +171,10 @@ class IncidentSubmissionView(APIView):
     def get_permissions(self):
         return [AllowAny()]
 
+    @extend_schema(
+        operation_id="list_incidents",
+        responses=IncidentSerializer(many=True),
+    )
     def get(self, request):
         incidents = Incident.objects.select_related(
             "department",
@@ -158,11 +183,21 @@ class IncidentSubmissionView(APIView):
             "campus",
         ).order_by("-created_at")
 
-        serializer = IncidentSerializer(incidents, many=True)
+        serializer = IncidentSerializer(
+            incidents,
+            many=True,
+        )
         return Response(serializer.data)
 
 
 # RETRIEVE TICKET TRACKING INFORMATION
+@extend_schema(
+    operation_id="track_ticket",
+    responses={
+        200: OpenApiTypes.OBJECT,
+        404: OpenApiTypes.OBJECT,
+    },
+)
 @api_view(["GET"])
 def track_ticket(request, ticket_number):
     try:
@@ -196,6 +231,13 @@ def track_ticket(request, ticket_number):
 
 
 # RETRIEVE INCIDENT DETAILS
+@extend_schema(
+    operation_id="retrieve_incident_details",
+    responses={
+        200: IncidentSerializer,
+        404: OpenApiTypes.OBJECT,
+    },
+)
 @api_view(["GET"])
 def incident_details(request, ticket_number):
     try:
@@ -219,12 +261,17 @@ def incident_details(request, ticket_number):
 # SERVICE CATALOGUE AND SERVICE REQUEST TICKETS
 @extend_schema(
     methods=["GET"],
+    operation_id="list_catalogue_services",
     responses=ServiceSerializer(many=True),
 )
 @extend_schema(
     methods=["POST"],
+    operation_id="create_service_ticket",
     request=TicketSerializer,
-    responses={201: TicketSerializer},
+    responses={
+        201: TicketSerializer,
+        400: OpenApiTypes.OBJECT,
+    },
 )
 @api_view(["GET", "POST"])
 def create_service(request):
@@ -235,7 +282,8 @@ def create_service(request):
         ).all()
 
         search_query = request.query_params.get(
-            "search", "",
+            "search",
+            "",
         ).strip()
         category_id = request.query_params.get("category")
         department_id = request.query_params.get("department")
@@ -268,7 +316,10 @@ def create_service(request):
                 department_id=int(department_id),
             )
 
-        serializer = ServiceSerializer(services, many=True)
+        serializer = ServiceSerializer(
+            services,
+            many=True,
+        )
         return Response(serializer.data)
 
     # Preserve existing service-ticket creation behaviour.
@@ -288,6 +339,13 @@ def create_service(request):
 
 
 # GET HELP CONTENT FOR INFORMATION ICONS
+@extend_schema(
+    operation_id="get_help_info",
+    responses={
+        200: OpenApiTypes.OBJECT,
+        404: OpenApiTypes.OBJECT,
+    },
+)
 @api_view(["GET"])
 def help_info(request, key):
     content = get_info_content(key)
