@@ -7,6 +7,8 @@ from ismp.models import (
     Subcategory,
     Incident,
     Ticket,
+    ServiceCategory,
+    Service,
 )
 
 
@@ -18,6 +20,45 @@ class DepartmentSerializer(serializers.ModelSerializer):
             "id",
             "name",
             "description",
+        ]
+
+
+class ServiceCategorySerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = ServiceCategory
+        fields = [
+            "id",
+            "name",
+            "description",
+        ]
+
+
+class ServiceSerializer(serializers.ModelSerializer):
+    category_name = serializers.CharField(
+        source="category.name",
+        read_only=True,
+    )
+
+    department_name = serializers.CharField(
+        source="department.name",
+        read_only=True,
+    )
+
+    class Meta:
+        model = Service
+        fields = [
+            "id",
+            "name",
+            "description",
+            "category",
+            "category_name",
+            "department",
+            "department_name",
+            "approval_person",
+            "fulfilment_target",
+            "requirements",
+            "eligibility",
         ]
 
 
