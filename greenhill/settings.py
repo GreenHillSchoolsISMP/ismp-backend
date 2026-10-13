@@ -37,10 +37,11 @@ ALLOWED_HOSTS = [
     host.strip()
     for host in os.environ.get(
         "DJANGO_ALLOWED_HOSTS",
-        "localhost,127.0.0.1",
+        "localhost,127.0.0.1,ismp-frontend.onrender.com",
     ).split(",")
     if host.strip()
 ]
+
 
 INSTALLED_APPS = [
     "django.contrib.admin",
