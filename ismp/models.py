@@ -239,6 +239,16 @@ class Ticket(models.Model):
         choices=STATUS_CHOICES,
         default="OPEN",
     )
+
+    # Optional link to the selected catalogue service.
+    service = models.ForeignKey(
+        Service,
+        on_delete=models.PROTECT,
+        related_name="tickets",
+        null=True,
+        blank=True,
+    )
+
     category = models.CharField(max_length=100)
     description = models.TextField()
     reportedBy = models.CharField(max_length=255)

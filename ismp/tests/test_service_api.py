@@ -35,3 +35,47 @@ def test_create_service_returns_generated_service_ticket():
     assert ticket.category == "ICT"
     assert ticket.description == "Request a replacement mouse"
     assert ticket.reportedBy == "Test User"
+
+
+@pytest.mark.django_db
+def test_create_service_ticket_links_selected_catalogue_service():
+    from ismp.models import Department, ServiceCategory, Service
+
+    department = Department.objects.create(
+        name="ICT Services",
+        description="Technology support",
+    )
+
+    category = ServiceCategory.objects.create(
+        name="Hardware Support",
+        description="Hardware-related services",
+    )
+
+    service = Service.objects.create(
+        name="New staff hardware provisioning",
+        description="Request hardware for a new staff member.",
+        category=category,
+        department=department,
+        approval_person="Line Manager",
+        fulfilment_target="2-5 business days",
+    )
+
+    response = APIClient().post(
+        "/api/v1/services/",
+        {
+            "service": service.id,
+            "category": "ICT",
+            "description": "Request hardware for a new staff member",
+            "reportedBy": "Test User",
+        },
+        format="json",
+    )
+
+    assert response.status_code == 201, response.data
+
+    ticket = Ticket.objects.get(
+        ticketNumber=response.data["ticketNumber"],
+    )
+
+    assert ticket.service == service
+    assert response.data["service"] == service.id
