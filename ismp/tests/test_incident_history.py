@@ -271,3 +271,32 @@ def test_administrator_can_see_all_incidents(history_data):
 
     assert "INC-HISTORY-OTHER" in returned_ticket_numbers
     assert "INC-HISTORY-ANON" in returned_ticket_numbers
+
+
+# Edge case tests for category filtering in incident history view.
+@pytest.mark.django_db
+def test_incident_history_rejects_non_numeric_category(history_data):
+    client = APIClient()
+    client.force_authenticate(user=history_data["user"])
+
+    response = client.get(
+        HISTORY_URL,
+        {"category": "abc"},
+    )
+
+    assert response.status_code == 400
+    assert response.data["detail"] == "Category must be a valid category ID."
+
+
+@pytest.mark.django_db
+def test_incident_history_rejects_nonexistent_category(history_data):
+    client = APIClient()
+    client.force_authenticate(user=history_data["user"])
+
+    response = client.get(
+        HISTORY_URL,
+        {"category": 999999},
+    )
+
+    assert response.status_code == 400
+    assert response.data["detail"] == "Category not found."
