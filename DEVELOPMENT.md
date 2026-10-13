@@ -4,7 +4,9 @@ This repository contains the Django REST API for the Greenhill Schools Incident 
 
 ## Local setup
 
-Use Python 3.13 and install the dependencies from `requirements.txt`. Run `python manage.py migrate` followed by `python manage.py runserver`.
+Use Python 3.13 and install the dependencies from `requirements.txt`. Run
+`python manage.py migrate`, `python manage.py seed_initial_configuration`, and
+then `python manage.py runserver`.
 
 Without database environment variables, the application uses a local SQLite database.
 
@@ -66,6 +68,34 @@ The information-icon content is maintained in `INFO_CONTENT`. Use `get_info_cont
 
 When adding or updating help content, update the tests in `ismp/tests/test_help_content.py` to verify the content and expected endpoint responses.
 
+## Incident evidence uploads
+
+Incident submissions accept multipart form data with up to five `attachments`.
+Each file must be a non-empty PDF, JPEG, or PNG no larger than 10 MB; the
+combined attachment limit is 50 MB. The backend checks the extension, declared
+MIME type, and file signature, then requires a successful ClamAV scan before
+storing anything. If the scanner is unavailable, the request fails closed with
+HTTP 503.
+
+Docker Compose starts a ClamAV daemon for local development. For deployment,
+provide a reachable private `CLAMD_HOST` and `CLAMD_PORT`. To store evidence in
+AWS, set `AWS_STORAGE_BUCKET_NAME` and `AWS_S3_REGION_NAME`, and give the
+application an IAM role or equivalent AWS credentials scoped to that bucket.
+Evidence objects are stored under a private prefix with server-side encryption.
+Enable S3 Block Public Access and least-privilege IAM; do not enable public
+bucket access. With `DJANGO_DEBUG=0`, the backend requires S3 and a configured
+scanner host. Locally, files use Django's private local storage unless a bucket
+is configured.
+
+The incident API accepts JSON as before and also accepts `multipart/form-data`.
+`GET /api/v1/campuses/` provides the campus choices used by the reporting form.
+Evidence metadata is linked to its incident in the database; file URLs are not
+returned by the API. Only staff users can download evidence via
+`GET /api/v1/incident-attachments/<id>/download/`; responses use
+`Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`.
+Configure the reverse proxy or ingress to reject request bodies above 55 MB so
+oversized requests are stopped before Django receives them.
+
 ## Quality checks
 
 Run the following commands before committing changes:
@@ -78,6 +108,10 @@ python -m pytest -q
 The Django system check identifies common configuration issues. The test suite checks application behavior, including the help-content functions and API responses.
 
 The GitHub Actions workflow also runs checks against PostgreSQL, scans for unresolved merge-conflict markers, and builds the Docker image on pushes and pull requests to `dev` and `main`.
+
+The upload tests use a mocked clean/infected/unavailable scanner and temporary
+local storage, so they do not require AWS credentials or a running ClamAV
+daemon. Run the full backend test suite with the commands above.
 
 ## Branch workflow
 
