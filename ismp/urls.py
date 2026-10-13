@@ -4,6 +4,7 @@ from ismp.views import (
     CategoryListView,
     SubcategoryListView,
     IncidentSubmissionView,
+    IncidentHistoryView,
     incident_details,
 )
 
@@ -29,6 +30,11 @@ urlpatterns = [
         name="incident-submit",
     ),
 
+    path(
+        "incidents/history/",
+        IncidentHistoryView.as_view(),
+        name="incident-history",
+    ),
     path(
         "incidents/<str:ticket_number>/",
         incident_details,

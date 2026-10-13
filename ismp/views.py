@@ -1,7 +1,8 @@
 
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.pagination import PageNumberPagination
 from drf_spectacular.utils import extend_schema
 from .models import Incident
 from .serializers import TicketSerializer
@@ -65,6 +66,92 @@ class SubcategoryListView(APIView):
         )
 
         return Response(serializer.data)
+
+
+class IncidentHistoryPagination(PageNumberPagination):
+    page_size = 10
+    page_size_query_param = "page_size"
+    max_page_size = 100
+
+
+
+
+class IncidentHistoryView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        # Administrators can see every incident.
+        # Other authenticated users see only their own incidents.
+        if request.user.is_superuser:
+            incidents = Incident.objects.all()
+        else:
+            incidents = Incident.objects.filter(
+                requester=request.user
+            )
+
+        incidents = incidents.select_related(
+            "category",
+            "subcategory",
+            "campus",
+        ).order_by("-created_at", "-id")
+
+        # Filter by incident status when requested.
+        status_filter = request.query_params.get("status", "").strip()
+
+        if status_filter:
+            valid_statuses = {
+                choice[0]
+                for choice in Incident._meta.get_field("status").choices
+            }
+
+            if status_filter not in valid_statuses:
+                return Response(
+                    {
+                        "detail": (
+                            f"Invalid status. Choose from: "
+                            f"{', '.join(sorted(valid_statuses))}."
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            incidents = incidents.filter(status=status_filter)
+
+        # Filter by category ID when requested.
+        category_filter = request.query_params.get(
+            "category", ""
+        ).strip()
+
+        if category_filter:
+            if not category_filter.isdigit():
+                return Response(
+                    {"detail": "Category must be a valid category ID."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if not Category.objects.filter(
+                id=int(category_filter)
+            ).exists():
+                return Response(
+                    {"detail": "Category not found."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            incidents = incidents.filter(
+                category_id=int(category_filter)
+            )
+
+        # Return paginated results.
+        paginator = IncidentHistoryPagination()
+        page = paginator.paginate_queryset(
+            incidents,
+            request,
+            view=self,
+        )
+
+        serializer = IncidentSerializer(page, many=True)
+
+        return paginator.get_paginated_response(serializer.data)
 
 
 class IncidentSubmissionView(APIView):
