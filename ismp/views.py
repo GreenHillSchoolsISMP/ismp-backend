@@ -1,20 +1,25 @@
 
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAdminUser
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from django.http import FileResponse
+from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema
 from .models import Incident
 from .serializers import TicketSerializer
-from rest_framework.decorators import api_view
+from rest_framework.decorators import api_view, permission_classes
 from rest_framework import status
 
 from ismp.help_content import get_info_content
 from ismp.models import Category, Subcategory
 from ismp.serializers import (
     CategorySerializer,
+    CampusSerializer,
     SubcategorySerializer,
     IncidentSerializer,
 )
+from ismp.models import Campus, IncidentAttachment
 
 from ismp.services import (
     determine_priority_and_sla,
@@ -67,9 +72,21 @@ class SubcategoryListView(APIView):
         return Response(serializer.data)
 
 
+class CampusListView(APIView):
+
+    @extend_schema(
+        responses=CampusSerializer(many=True),
+    )
+    def get(self, request):
+        campuses = Campus.objects.all().order_by("name")
+        serializer = CampusSerializer(campuses, many=True)
+        return Response(serializer.data)
+
+
 class IncidentSubmissionView(APIView):
 
     permission_classes = [AllowAny]
+    parser_classes = [JSONParser, FormParser, MultiPartParser]
 
     @extend_schema(
         request=IncidentSerializer,
@@ -124,6 +141,8 @@ class IncidentSubmissionView(APIView):
         )
 
     def get_permissions(self):
+        if self.request.method == "GET":
+            return [IsAdminUser()]
         return [AllowAny()]
 
     def get(self, request):
@@ -170,6 +189,7 @@ def track_ticket(request, ticket_number):
 
 # RETRIEVE INCIDENT DETAILS
 @api_view(["GET"])
+@permission_classes([IsAdminUser])
 def incident_details(request, ticket_number):
     try:
         incident = Incident.objects.select_related(
@@ -189,6 +209,20 @@ def incident_details(request, ticket_number):
             {"error": "Incident not found"},
             status=status.HTTP_404_NOT_FOUND,
         )
+
+
+@api_view(["GET"])
+@permission_classes([IsAdminUser])
+def download_incident_attachment(request, attachment_id):
+    attachment = get_object_or_404(IncidentAttachment, pk=attachment_id)
+    response = FileResponse(
+        attachment.file.open("rb"),
+        as_attachment=True,
+        filename=attachment.original_name,
+        content_type="application/octet-stream",
+    )
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 # REQUEST SERVICE
