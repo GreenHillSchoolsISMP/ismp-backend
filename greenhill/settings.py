@@ -15,6 +15,24 @@ DEBUG = os.environ.get("DJANGO_DEBUG", "True").lower() == "true"
 if not SECRET_KEY:
     raise ValueError("DJANGO_SECRET_KEY must be set in production.")
 
+AWS_STORAGE_BUCKET_NAME = os.environ.get(
+    "AWS_STORAGE_BUCKET_NAME",
+    "",
+).strip()
+AWS_S3_REGION_NAME = os.environ.get("AWS_S3_REGION_NAME", "").strip()
+AWS_S3_SIGNATURE_VERSION = "s3v4"
+if not DEBUG and not AWS_STORAGE_BUCKET_NAME:
+    raise ValueError(
+        "AWS_STORAGE_BUCKET_NAME must be set when DEBUG is disabled."
+    )
+if AWS_STORAGE_BUCKET_NAME and not AWS_S3_REGION_NAME:
+    raise ValueError(
+        "AWS_S3_REGION_NAME must be set when S3 evidence storage is enabled."
+    )
+
+if not DEBUG and not os.environ.get("CLAMD_HOST"):
+    raise ValueError("CLAMD_HOST must be set when DEBUG is disabled.")
+
 ALLOWED_HOSTS = [
     host.strip()
     for host in os.environ.get(
@@ -112,6 +130,38 @@ USE_TZ = True
 
 STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
+MEDIA_ROOT = BASE_DIR / "media"
+DATA_UPLOAD_MAX_MEMORY_SIZE = 1024 * 1024
+FILE_UPLOAD_MAX_MEMORY_SIZE = 2_500_000
+
+CLAMD_HOST = os.environ.get("CLAMD_HOST", "127.0.0.1")
+CLAMD_PORT = int(os.environ.get("CLAMD_PORT", "3310"))
+CLAMD_TIMEOUT = int(os.environ.get("CLAMD_TIMEOUT", "60"))
+
+STORAGES = {
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+    "staticfiles": {
+        "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
+    },
+}
+
+if AWS_STORAGE_BUCKET_NAME:
+    STORAGES["default"] = {
+        "BACKEND": "storages.backends.s3.S3Storage",
+        "OPTIONS": {
+            "bucket_name": AWS_STORAGE_BUCKET_NAME,
+            "region_name": AWS_S3_REGION_NAME,
+            "location": "private",
+            "default_acl": None,
+            "querystring_auth": True,
+            "file_overwrite": False,
+            "object_parameters": {
+                "ServerSideEncryption": "AES256",
+            },
+        },
+    }
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
