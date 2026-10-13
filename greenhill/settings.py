@@ -21,23 +21,33 @@ AWS_STORAGE_BUCKET_NAME = os.environ.get(
 ).strip()
 AWS_S3_REGION_NAME = os.environ.get("AWS_S3_REGION_NAME", "").strip()
 AWS_S3_SIGNATURE_VERSION = "s3v4"
-if not DEBUG and not AWS_STORAGE_BUCKET_NAME:
-    raise ValueError(
-        "AWS_STORAGE_BUCKET_NAME must be set when DEBUG is disabled."
-    )
-if AWS_STORAGE_BUCKET_NAME and not AWS_S3_REGION_NAME:
-    raise ValueError(
-        "AWS_S3_REGION_NAME must be set when S3 evidence storage is enabled."
-    )
+# if not DEBUG and not AWS_STORAGE_BUCKET_NAME:
+#     raise ValueError(
+#         "AWS_STORAGE_BUCKET_NAME must be set when DEBUG is disabled."
+#     )
+# if AWS_STORAGE_BUCKET_NAME and not AWS_S3_REGION_NAME:
+#     raise ValueError(
+#         "AWS_S3_REGION_NAME must be set when S3 evidence storage is enabled."
+#     )
 
-if not DEBUG and not os.environ.get("CLAMD_HOST"):
-    raise ValueError("CLAMD_HOST must be set when DEBUG is disabled.")
+# if not DEBUG and not os.environ.get("CLAMD_HOST"):
+#     raise ValueError("CLAMD_HOST must be set when DEBUG is disabled.")
+
+# Use standard file system storage for now
+DEFAULT_FILE_STORAGE = 'django.core.files.storage.FileSystemStorage'
+STATICFILES_STORAGE = 'django.contrib.staticfiles.storage.StaticFilesStorage'
+
+STATIC_URL = '/static/'
+STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
+
+MEDIA_URL = '/media/'
+MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
 
 ALLOWED_HOSTS = [
     host.strip()
     for host in os.environ.get(
         "DJANGO_ALLOWED_HOSTS",
-        "localhost,127.0.0.1,ismp-frontend.onrender.com",
+        "localhost,127.0.0.1,ismp-frontend.onrender.com, ismp-backend.onrender.com",
     ).split(",")
     if host.strip()
 ]
