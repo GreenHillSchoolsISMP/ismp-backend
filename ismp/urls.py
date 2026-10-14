@@ -77,4 +77,10 @@ urlpatterns = [
         views.help_info,
         name="help-info",
     ),
+
+    path(
+        "faqs/",
+        views.department_faqs,
+        name="department-faqs",
+    ),
 ]

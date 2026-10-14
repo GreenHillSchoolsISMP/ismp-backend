@@ -16,7 +16,7 @@ from rest_framework.permissions import AllowAny, IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ismp.help_content import get_info_content
+from ismp.help_content import get_department_faqs, get_info_content
 from ismp.services import (
     determine_priority_and_sla,
     generate_ticket_number,
@@ -452,3 +452,19 @@ def help_info(request, key):
         )
 
     return Response(content)
+
+
+# DEPARTMENT FAQs
+@extend_schema(
+    operation_id="list_department_faqs",
+    responses={200: OpenApiTypes.OBJECT},
+)
+@api_view(["GET"])
+def department_faqs(request):
+    """Return all department FAQs keyed by department name.
+
+    The frontend resolves a department's FAQs from this single payload so
+    the FAQ content can be maintained in the backend.
+    """
+    return Response(get_department_faqs())
+

@@ -96,3 +96,21 @@ def test_unknown_help_key_returns_404():
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Help content not found."
+
+
+@pytest.mark.django_db
+def test_department_faqs_endpoint_returns_all_departments():
+    client = APIClient()
+
+    response = client.get("/api/v1/faqs/")
+
+    assert response.status_code == 200
+
+    data = response.json()
+    assert set(data.keys()) == set(EXPECTED_DEPARTMENTS)
+
+    for faqs in data.values():
+        assert len(faqs) > 0
+        assert faqs[0]["question"]
+        assert faqs[0]["answer"]
+
