@@ -4,9 +4,11 @@ from django.urls import path
 from ismp.views import (
     CampusListView,
     CategoryListView,
+    DepartmentDetailView,
     DepartmentListView,
     IncidentHistoryView,
     IncidentSubmissionView,
+    ServiceCategoryListView,
     SubcategoryListView,
     download_incident_attachment,
     incident_details,
@@ -19,6 +21,18 @@ urlpatterns = [
         "departments/",
         DepartmentListView.as_view(),
         name="department-list",
+    ),
+
+    path(
+        "departments/<int:pk>/",
+        DepartmentDetailView.as_view(),
+        name="department-detail",
+    ),
+
+    path(
+        "service-categories/",
+        ServiceCategoryListView.as_view(),
+        name="service-category-list",
     ),
 
     path(
@@ -79,8 +93,110 @@ urlpatterns = [
     ),
 
     path(
+        "help/",
+        views.help_content_list,
+        name="help-content-list",
+    ),
+
+    path(
         "faqs/",
         views.department_faqs,
         name="department-faqs",
+    ),
+
+    path(
+        "faqs/popular/",
+        views.GeneralFaqListView.as_view(),
+        name="general-faq-list",
+    ),
+
+    path(
+        "departments/popular/",
+        views.PopularDepartmentListView.as_view(),
+        name="popular-department-list",
+    ),
+
+    path(
+        "departments/<int:pk>/subcategories/",
+        views.DepartmentSubcategoryListView.as_view(),
+        name="department-subcategory-list",
+    ),
+
+    path(
+        "profile/",
+        views.ProfileView.as_view(),
+        name="profile-detail",
+    ),
+
+    path(
+        "profile/settings/",
+        views.ProfileSettingsView.as_view(),
+        name="profile-settings",
+    ),
+
+    path(
+        "profile/password/",
+        views.ProfilePasswordView.as_view(),
+        name="profile-password",
+    ),
+
+    path(
+        "profile/sessions/",
+        views.ProfileSessionListView.as_view(),
+        name="profile-session-list",
+    ),
+
+    path(
+        "profile/sessions/<int:pk>/",
+        views.ProfileSessionRevokeView.as_view(),
+        name="profile-session-revoke",
+    ),
+
+    path(
+        "notifications/",
+        views.NotificationListView.as_view(),
+        name="notification-list",
+    ),
+
+    path(
+        "notifications/read-all/",
+        views.NotificationReadAllView.as_view(),
+        name="notification-read-all",
+    ),
+
+    path(
+        "notifications/clear/",
+        views.NotificationClearView.as_view(),
+        name="notification-clear",
+    ),
+
+    path(
+        "notifications/<int:pk>/read/",
+        views.NotificationReadView.as_view(),
+        name="notification-read",
+    ),
+
+    path(
+        "app-info/",
+        views.AppInfoView.as_view(),
+        name="app-info",
+    ),
+
+    path(
+        "tickets/",
+        views.MyTicketListView.as_view(),
+        name="my-ticket-list",
+    ),
+
+    path(
+        "tickets/bin/",
+        views.BinTicketListView.as_view(),
+        name="bin-ticket-list",
+    ),
+
+    path(
+        "tickets/<str:ticket_number>/<str:action>/",
+        views.TicketBinActionView.as_view(),
+        name="ticket-bin-action",
     ),
 ]

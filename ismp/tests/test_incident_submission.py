@@ -619,8 +619,80 @@ def test_submitted_incident_keeps_selected_category_and_subcategory():
 
 
 @pytest.mark.django_db
-def test_incident_submission_requires_department():
+def test_incident_submission_derives_department_from_subcategory():
+    """The report form only sends a subcategory, so the department is derived.
+
+    The Category field was removed from the frontend form; the department's
+    subcategory dropdown now drives everything, which means the backend has to
+    resolve the parent category and department from the selected subcategory.
+    """
+
+    department, category, subcategory, campus = create_incident_setup()
+
+    client = APIClient()
+
+    payload = incident_payload(
+        None,
+        category,
+        subcategory,
+        campus,
+    )
+
+    response = client.post(
+        "/api/v1/incidents/",
+        payload,
+        format="json",
+    )
+
+    assert response.status_code == 201
+
+    body = response.json()
+
+    assert body["department"] == department.id
+    assert body["category"] == category.id
+    assert body["subcategory"] == subcategory.id
+
+
+@pytest.mark.django_db
+def test_incident_submission_derives_category_from_subcategory():
+    """Sending only a subcategory still resolves the parent category."""
+
     _, category, subcategory, campus = create_incident_setup()
+
+    client = APIClient()
+
+    payload = incident_payload(
+        None,
+        category,
+        subcategory,
+        campus,
+    )
+
+    payload.pop("category")
+
+    response = client.post(
+        "/api/v1/incidents/",
+        payload,
+        format="json",
+    )
+
+    assert response.status_code == 201
+
+    incident = Incident.objects.get(
+        ticket_number=response.json()["ticket_number"],
+    )
+
+    assert incident.category_id == category.id
+
+
+@pytest.mark.django_db
+def test_incident_submission_rejects_subcategory_without_department():
+    """A subcategory whose category has no department cannot be routed."""
+
+    department, category, subcategory, campus = create_incident_setup()
+
+    category.department = None
+    category.save(update_fields=["department"])
 
     client = APIClient()
 
@@ -638,7 +710,7 @@ def test_incident_submission_requires_department():
     )
 
     assert response.status_code == 400
-    assert "department" in response.json()
+    assert "department" in response.json()["detail"]
 
 
 @pytest.mark.django_db

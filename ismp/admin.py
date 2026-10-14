@@ -3,13 +3,21 @@ from django.utils.html import format_html
 from django.urls import reverse
 
 from ismp.models import (
+    AppInfo,
     Category,
+    Department,
+    GeneralFaq,
+    LegalLink,
+    Notification,
+    PopularDepartment,
     Subcategory,
     Campus,
     Incident,
     ServiceCategory,
     Service,
     IncidentAttachment,
+    UserProfile,
+    UserSession,
 )
 
 
@@ -32,6 +40,21 @@ class IncidentAttachmentInline(admin.TabularInline):
             args=[attachment.pk],
         )
         return format_html('<a href="{}">Download evidence</a>', url)
+
+
+@admin.register(Department)
+class DepartmentAdmin(admin.ModelAdmin):
+    list_display = (
+        "name",
+        "short_name",
+        "tagline",
+    )
+
+    search_fields = (
+        "name",
+        "short_name",
+        "tagline",
+    )
 
 
 @admin.register(Category)
@@ -121,3 +144,93 @@ class ServiceAdmin(admin.ModelAdmin):
         "category",
         "department",
     )
+
+# ---------------------------------------------------------------------------
+# Profile, settings, notifications and app content
+# ---------------------------------------------------------------------------
+
+
+@admin.register(UserProfile)
+class UserProfileAdmin(admin.ModelAdmin):
+    list_display = (
+        "full_name",
+        "username",
+        "role",
+        "campus",
+        "department",
+        "two_factor",
+    )
+
+    search_fields = (
+        "full_name",
+        "user__username",
+        "user__email",
+        "phone",
+    )
+
+    list_filter = (
+        "role",
+        "two_factor",
+        "login_alerts",
+        "campus",
+        "department",
+    )
+
+
+@admin.register(UserSession)
+class UserSessionAdmin(admin.ModelAdmin):
+    list_display = (
+        "device",
+        "user",
+        "network",
+        "is_current",
+        "last_active",
+    )
+
+    list_filter = ("is_current",)
+
+
+@admin.register(Notification)
+class NotificationAdmin(admin.ModelAdmin):
+    list_display = (
+        "title",
+        "kind",
+        "user",
+        "read",
+        "ticket_number",
+        "created_at",
+    )
+
+    list_filter = ("kind", "read")
+
+    search_fields = ("title", "message", "ticket_number")
+
+
+class LegalLinkInline(admin.TabularInline):
+    model = LegalLink
+    extra = 0
+
+
+@admin.register(AppInfo)
+class AppInfoAdmin(admin.ModelAdmin):
+    list_display = (
+        "application",
+        "version",
+        "build",
+        "environment",
+        "support_email",
+    )
+
+    inlines = [LegalLinkInline]
+
+
+@admin.register(GeneralFaq)
+class GeneralFaqAdmin(admin.ModelAdmin):
+    list_display = ("question", "position")
+
+    search_fields = ("question", "answer")
+
+
+@admin.register(PopularDepartment)
+class PopularDepartmentAdmin(admin.ModelAdmin):
+    list_display = ("department", "position")
