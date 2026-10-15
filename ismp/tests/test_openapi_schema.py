@@ -165,6 +165,67 @@ def test_openapi_schema_documents_category_response():
 
 
 @pytest.mark.django_db
+def test_openapi_schema_documents_category_write_operations():
+    response = APIClient().get(
+        "/schema/",
+        HTTP_ACCEPT="application/json",
+    )
+
+    assert response.status_code == 200
+    schema = response.json()
+
+    collection_operations = schema["paths"]["/api/v1/categories/"]
+    assert collection_operations["post"]["tags"] == ["Categories"]
+    assert "201" in collection_operations["post"]["responses"]
+
+    detail_operations = schema["paths"]["/api/v1/categories/{id}/"]
+    assert set(detail_operations) == {"put", "patch", "delete"}
+    assert all(
+        operation["tags"] == ["Categories"]
+        for operation in detail_operations.values()
+    )
+
+
+@pytest.mark.django_db
+def test_openapi_schema_documents_incident_and_service_subcategory_writes():
+    response = APIClient().get(
+        "/schema/",
+        HTTP_ACCEPT="application/json",
+    )
+
+    assert response.status_code == 200
+    paths = response.json()["paths"]
+
+    incident_subcategories = paths[
+        "/api/v1/categories/{category_id}/subcategories/"
+    ]
+    assert incident_subcategories["post"]["tags"] == [
+        "Incident Subcategories"
+    ]
+
+    incident_subcategory_detail = paths["/api/v1/subcategories/{id}/"]
+    assert set(incident_subcategory_detail) == {"put", "patch", "delete"}
+    assert all(
+        operation["tags"] == ["Incident Subcategories"]
+        for operation in incident_subcategory_detail.values()
+    )
+
+    service_subcategories = paths["/api/v1/service-categories/"]
+    assert service_subcategories["post"]["tags"] == [
+        "Service Subcategories"
+    ]
+
+    service_subcategory_detail = paths[
+        "/api/v1/service-categories/{id}/"
+    ]
+    assert set(service_subcategory_detail) == {"put", "patch", "delete"}
+    assert all(
+        operation["tags"] == ["Service Subcategories"]
+        for operation in service_subcategory_detail.values()
+    )
+
+
+@pytest.mark.django_db
 def test_openapi_schema_documents_subcategory_response():
 
     client = APIClient()
