@@ -27,6 +27,7 @@ from ismp.models import (
     Subcategory,
     Ticket,
     ServiceCategory,
+    ServiceSubcategory,
     Service,
     UserProfile,
     UserSession,
@@ -126,6 +127,37 @@ class SubcategorySerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Subcategory
+        fields = [
+            "id",
+            "name",
+            "priority",
+            "sla",
+            "description",
+            "category",
+            "category_name",
+            "department",
+            "department_name",
+        ]
+
+
+class ServiceSubcategorySerializer(serializers.ModelSerializer):
+    category_name = serializers.CharField(
+        source="category.name",
+        read_only=True,
+    )
+    department = serializers.IntegerField(
+        source="category.department_id",
+        read_only=True,
+        allow_null=True,
+    )
+    department_name = serializers.CharField(
+        source="category.department.name",
+        read_only=True,
+        allow_null=True,
+    )
+
+    class Meta:
+        model = ServiceSubcategory
         fields = [
             "id",
             "name",

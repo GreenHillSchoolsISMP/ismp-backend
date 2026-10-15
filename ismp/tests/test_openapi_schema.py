@@ -248,13 +248,51 @@ def test_openapi_schema_documents_incident_and_service_subcategory_writes():
         for operation in incident_subcategory_detail.values()
     )
 
-    service_subcategories = paths["/api/v1/service-categories/"]
+    service_categories = paths["/api/v1/service-categories/"]
+    assert service_categories["post"]["tags"] == [
+        "Services"
+    ]
+    assert service_categories["post"].get("security", []) == []
+
+    service_category_detail = paths["/api/v1/service-categories/{id}/"]
+    assert set(service_category_detail) == {"put", "patch", "delete"}
+    assert all(
+        operation["tags"] == ["Services"]
+        for operation in service_category_detail.values()
+    )
+    assert {"basicAuth": []} in service_category_detail["put"]["security"]
+
+    service_subcategories = paths[
+        "/api/v1/categories/{category_id}/service-subcategories/"
+    ]
+    assert service_subcategories["get"]["tags"] == [
+        "Service Subcategories"
+    ]
     assert service_subcategories["post"]["tags"] == [
         "Service Subcategories"
     ]
+    request_schema = service_subcategories["post"]["requestBody"][
+        "content"
+    ]["application/json"]["schema"]
+    assert request_schema["$ref"] == (
+        "#/components/schemas/ServiceSubcategory"
+    )
+    service_subcategory_schema = response.json()["components"]["schemas"][
+        "ServiceSubcategory"
+    ]
+    assert {
+        "name",
+        "priority",
+        "sla",
+        "description",
+        "category",
+    }.issubset(service_subcategory_schema["properties"])
+    assert {"name", "priority", "sla"} <= set(
+        service_subcategory_schema["required"]
+    )
 
     service_subcategory_detail = paths[
-        "/api/v1/service-categories/{id}/"
+        "/api/v1/service-subcategories/{id}/"
     ]
     assert set(service_subcategory_detail) == {"put", "patch", "delete"}
     assert all(

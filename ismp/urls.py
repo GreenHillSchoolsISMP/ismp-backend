@@ -11,6 +11,8 @@ from ismp.views import (
     IncidentSubmissionView,
     ServiceCategoryDetailView,
     ServiceCategoryListView,
+    ServiceSubcategoryDetailView,
+    ServiceSubcategoryListView,
     SubcategoryDetailView,
     SubcategoryListView,
     download_incident_attachment,
@@ -60,6 +62,16 @@ urlpatterns = [
         "categories/<int:category_id>/subcategories/",
         SubcategoryListView.as_view(),
         name="subcategory-list",
+    ),
+    path(
+        "categories/<int:category_id>/service-subcategories/",
+        ServiceSubcategoryListView.as_view(),
+        name="service-subcategory-list",
+    ),
+    path(
+        "service-subcategories/<int:pk>/",
+        ServiceSubcategoryDetailView.as_view(),
+        name="service-subcategory-detail",
     ),
     path(
         "subcategories/<int:pk>/",

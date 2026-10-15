@@ -9,6 +9,7 @@ from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
+from rest_framework.authentication import BasicAuthentication, SessionAuthentication
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
@@ -42,6 +43,7 @@ from .models import (
     PopularDepartment,
     Service,
     ServiceCategory,
+    ServiceSubcategory,
     Subcategory,
     Ticket,
     UserSession,
@@ -58,6 +60,7 @@ from .serializers import (
     PopularDepartmentSerializer,
     PopularDepartmentWriteSerializer,
     ServiceCategorySerializer,
+    ServiceSubcategorySerializer,
     ServiceSerializer,
     SubcategorySerializer,
     TicketSerializer,
@@ -168,13 +171,15 @@ class DepartmentDetailView(APIView):
 class ServiceCategoryListView(APIView):
     """The service catalogue's categories (used to group services)."""
 
+    authentication_classes = [BasicAuthentication, SessionAuthentication]
+
     def get_permissions(self):
-        if self.request.method == "GET":
+        if self.request.method in {"GET", "POST"}:
             return [AllowAny()]
         return [IsAdminUser()]
 
     @extend_schema(
-        tags=["Service Subcategories"],
+        tags=["Services"],
         responses=ServiceCategorySerializer(many=True),
     )
     def get(self, request):
@@ -192,7 +197,8 @@ class ServiceCategoryListView(APIView):
         return Response(serializer.data)
 
     @extend_schema(
-        tags=["Service Subcategories"],
+        tags=["Services"],
+        auth=[],
         request=ServiceCategorySerializer,
         responses={201: ServiceCategorySerializer},
     )
@@ -204,10 +210,11 @@ class ServiceCategoryListView(APIView):
 
 
 class ServiceCategoryDetailView(APIView):
+    authentication_classes = [BasicAuthentication, SessionAuthentication]
     permission_classes = [IsAdminUser]
 
     @extend_schema(
-        tags=["Service Subcategories"],
+        tags=["Services"],
         request=ServiceCategorySerializer,
         responses=ServiceCategorySerializer,
     )
@@ -219,7 +226,7 @@ class ServiceCategoryDetailView(APIView):
         return Response(serializer.data)
 
     @extend_schema(
-        tags=["Service Subcategories"],
+        tags=["Services"],
         request=ServiceCategorySerializer,
         responses=ServiceCategorySerializer,
     )
@@ -235,7 +242,7 @@ class ServiceCategoryDetailView(APIView):
         return Response(serializer.data)
 
     @extend_schema(
-        tags=["Service Subcategories"],
+        tags=["Services"],
         request=None,
         responses={204: None, 404: OpenApiTypes.OBJECT, 409: OpenApiTypes.OBJECT},
     )
@@ -394,6 +401,107 @@ class SubcategoryListView(APIView):
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+
+class ServiceSubcategoryListView(APIView):
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [AllowAny()]
+        return [IsAdminUser()]
+
+    @extend_schema(
+        tags=["Service Subcategories"],
+        responses=ServiceSubcategorySerializer(many=True),
+    )
+    def get(self, request, category_id):
+        subcategories = ServiceSubcategory.objects.filter(
+            category_id=category_id,
+        ).select_related("category", "category__department")
+        serializer = ServiceSubcategorySerializer(subcategories, many=True)
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Service Subcategories"],
+        request=ServiceSubcategorySerializer,
+        responses={201: ServiceSubcategorySerializer},
+    )
+    def post(self, request, category_id):
+        category = get_object_or_404(Category, pk=category_id)
+        data = request.data.copy()
+        body_category_id = data.get("category")
+        if (
+            body_category_id is not None
+            and str(body_category_id) != str(category_id)
+        ):
+            return Response(
+                {"category": ["Category must match the URL."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        data["category"] = category.pk
+        serializer = ServiceSubcategorySerializer(data=data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+
+class ServiceSubcategoryDetailView(APIView):
+    permission_classes = [IsAdminUser]
+
+    @extend_schema(
+        tags=["Service Subcategories"],
+        request=ServiceSubcategorySerializer,
+        responses=ServiceSubcategorySerializer,
+    )
+    def put(self, request, pk):
+        subcategory = get_object_or_404(ServiceSubcategory, pk=pk)
+        serializer = ServiceSubcategorySerializer(
+            subcategory,
+            data=request.data,
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Service Subcategories"],
+        request=ServiceSubcategorySerializer,
+        responses=ServiceSubcategorySerializer,
+    )
+    def patch(self, request, pk):
+        subcategory = get_object_or_404(ServiceSubcategory, pk=pk)
+        serializer = ServiceSubcategorySerializer(
+            subcategory,
+            data=request.data,
+            partial=True,
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Service Subcategories"],
+        request=None,
+        responses={
+            204: None,
+            404: OpenApiTypes.OBJECT,
+            409: OpenApiTypes.OBJECT,
+        },
+    )
+    def delete(self, request, pk):
+        subcategory = get_object_or_404(ServiceSubcategory, pk=pk)
+        try:
+            subcategory.delete()
+        except ProtectedError:
+            return Response(
+                {
+                    "detail": (
+                        "Service subcategory cannot be deleted because "
+                        "it is in use."
+                    )
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class SubcategoryDetailView(APIView):
