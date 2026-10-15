@@ -156,6 +156,85 @@ INITIAL_CAMPUSES = [
 ]
 
 
+# Presentation content shown in the UI for each department: the short label,
+# the tagline and the "about" paragraph. Kept here so the frontend reads this
+# text from the API instead of hardcoding it.
+DEPARTMENT_PRESENTATION = {
+    "ICT": {
+        "short_name": "ICT",
+        "tagline": "Devices, network and classroom technology",
+        "about": (
+            "The ICT team keeps the school running: laptops, projectors, "
+            "Wi-Fi, printers and every account you use."
+        ),
+    },
+    "Facilities Management": {
+        "short_name": "Facilities",
+        "tagline": "Buildings, furniture and repairs",
+        "about": (
+            "Facilities looks after the buildings, furniture, plumbing, "
+            "electrical fittings and general repairs."
+        ),
+    },
+    "Security": {
+        "short_name": "Security",
+        "tagline": "Safety, access control and campus patrols",
+        "about": (
+            "Security handles access badges, visitor control, lockers, "
+            "patrols and any safety concern on campus."
+        ),
+    },
+    "Transport": {
+        "short_name": "Transport",
+        "tagline": "Bus schedules, routes and trips",
+        "about": (
+            "Transport manages school buses, routes, pick-up and drop-off, "
+            "and transport for school trips."
+        ),
+    },
+    "Student Affairs": {
+        "short_name": "Student Life",
+        "tagline": "Student welfare and discipline",
+        "about": (
+            "Student Affairs supports student wellbeing, behaviour, clubs, "
+            "dormitory life and general student enquiries."
+        ),
+    },
+    "Administration": {
+        "short_name": "Administration",
+        "tagline": "Front office, records and general enquiries",
+        "about": (
+            "Administration runs the front office, school records, "
+            "admissions paperwork and general enquiries."
+        ),
+    },
+    "HR": {
+        "short_name": "HR",
+        "tagline": "Staff records, leave and payroll",
+        "about": (
+            "HR looks after staff records, leave, payroll queries, "
+            "contracts and professional development."
+        ),
+    },
+    "Marketing & Communication": {
+        "short_name": "Marketing",
+        "tagline": "Brand, events and public information",
+        "about": (
+            "Marketing manages the school brand, publications, social media, "
+            "events and internal communications."
+        ),
+    },
+    "Boarding & Pastoral": {
+        "short_name": "Pastoral",
+        "tagline": "Wellbeing, guidance and support",
+        "about": (
+            "Pastoral Care offers guidance, counselling and support for "
+            "students, families and staff."
+        ),
+    },
+}
+
+
 class Command(BaseCommand):
     help = (
         "Seed initial Greenhill departments, categories, "
@@ -164,10 +243,16 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         for department_name, categories in INITIAL_CONFIGURATION.items():
+            presentation = DEPARTMENT_PRESENTATION.get(
+                department_name,
+                {},
+            )
+
             department, _ = Department.objects.update_or_create(
                 name=department_name,
                 defaults={
                     "description": "",
+                    **presentation,
                 },
             )
 

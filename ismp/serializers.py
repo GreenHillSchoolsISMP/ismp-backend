@@ -15,15 +15,21 @@ from ismp.malware_scanning import (
     scan_uploaded_file,
 )
 from ismp.models import (
+    AppInfo,
     Campus,
     Category,
     Department,
+    GeneralFaq,
     Incident,
     IncidentAttachment,
+    Notification,
+    PopularDepartment,
     Subcategory,
     Ticket,
     ServiceCategory,
     Service,
+    UserProfile,
+    UserSession,
 )
 
 logger = logging.getLogger(__name__)
@@ -36,7 +42,10 @@ class DepartmentSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "name",
+            "short_name",
+            "tagline",
             "description",
+            "about",
         ]
 
 
@@ -99,6 +108,21 @@ class CategorySerializer(serializers.ModelSerializer):
 
 
 class SubcategorySerializer(serializers.ModelSerializer):
+    category_name = serializers.CharField(
+        source="category.name",
+        read_only=True,
+    )
+
+    department = serializers.IntegerField(
+        source="category.department_id",
+        read_only=True,
+    )
+
+    department_name = serializers.CharField(
+        source="category.department.name",
+        read_only=True,
+        allow_null=True,
+    )
 
     class Meta:
         model = Subcategory
@@ -108,6 +132,10 @@ class SubcategorySerializer(serializers.ModelSerializer):
             "priority",
             "sla",
             "description",
+            "category",
+            "category_name",
+            "department",
+            "department_name",
         ]
 
 
@@ -125,7 +153,12 @@ class CampusSerializer(serializers.ModelSerializer):
 class IncidentSerializer(serializers.ModelSerializer):
     department = serializers.PrimaryKeyRelatedField(
         queryset=Department.objects.all(),
-        required=True,
+        required=False,
+    )
+
+    category = serializers.PrimaryKeyRelatedField(
+        queryset=Category.objects.all(),
+        required=False,
     )
 
     department_name = serializers.CharField(
@@ -276,3 +309,254 @@ class TicketSerializer(serializers.ModelSerializer):
             "createdAt",
             "updatedAt",
         ]
+
+
+# --------------------------------------------------------------------------
+# Profile, settings, notifications and app content
+# --------------------------------------------------------------------------
+
+
+class UserSessionSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = UserSession
+        fields = [
+            "id",
+            "device",
+            "network",
+            "is_current",
+            "last_active",
+        ]
+
+
+class NotificationSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = Notification
+        fields = [
+            "id",
+            "kind",
+            "title",
+            "message",
+            "read",
+            "ticket_number",
+            "created_at",
+        ]
+
+
+class UserProfileSerializer(serializers.ModelSerializer):
+    """Profile detail, flattened for the frontend's `profile` object.
+
+    The username and email live on `auth.User`, everything else on
+    `UserProfile`; this serializer merges the two plus the authentication
+    facts the Profile page shows.
+    """
+
+    username = serializers.CharField(read_only=True)
+    email = serializers.EmailField(read_only=True)
+
+    campus_name = serializers.CharField(
+        source="campus.name",
+        read_only=True,
+        allow_null=True,
+    )
+
+    department_name = serializers.CharField(
+        source="department.name",
+        read_only=True,
+        allow_null=True,
+    )
+
+    initials = serializers.SerializerMethodField()
+
+    class Meta:
+        model = UserProfile
+        fields = [
+            "id",
+            "full_name",
+            "username",
+            "email",
+            "phone",
+            "campus",
+            "campus_name",
+            "department",
+            "department_name",
+            "role",
+            "bio",
+            "avatar",
+            "initials",
+            # authentication facts
+            "two_factor",
+            "login_alerts",
+            "last_login_at",
+            "password_changed_at",
+            # notification preferences
+            "notify_ticket_updates",
+            "notify_reminders",
+            "notify_announcements",
+            "notify_email_digest",
+            # appearance
+            "theme",
+            "reduce_motion",
+        ]
+        read_only_fields = [
+            "username",
+            "email",
+            "campus_name",
+            "department_name",
+            "initials",
+            "last_login_at",
+            "password_changed_at",
+        ]
+
+    def get_initials(self, obj):
+        name = obj.full_name or obj.user.get_username()
+        parts = [part for part in name.split() if part]
+        if not parts:
+            return "GH"
+        if len(parts) == 1:
+            return parts[0][:2].upper()
+        return (parts[0][0] + parts[-1][0]).upper()
+
+
+class UserProfileWriteSerializer(serializers.Serializer):
+    """Validates the editable part of a profile update."""
+
+    full_name = serializers.CharField(
+        max_length=150,
+        required=False,
+        allow_blank=True,
+    )
+    phone = serializers.CharField(
+        max_length=30,
+        required=False,
+        allow_blank=True,
+    )
+    role = serializers.ChoiceField(
+        choices=UserProfile.ROLE_CHOICES,
+        required=False,
+    )
+    bio = serializers.CharField(
+        required=False,
+        allow_blank=True,
+    )
+    avatar = serializers.CharField(
+        required=False,
+        allow_blank=True,
+    )
+    campus = serializers.PrimaryKeyRelatedField(
+        queryset=Campus.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+    department = serializers.PrimaryKeyRelatedField(
+        queryset=Department.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+    username = serializers.CharField(
+        max_length=150,
+        required=False,
+        allow_blank=False,
+    )
+    email = serializers.EmailField(required=False, allow_blank=False)
+
+
+class AppInfoSerializer(serializers.ModelSerializer):
+    links = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AppInfo
+        fields = [
+            "application",
+            "version",
+            "build",
+            "environment",
+            "support_email",
+            "links",
+        ]
+
+    def get_links(self, obj):
+        return [
+            {
+                "label": link.label,
+                "description": link.description,
+                "url": link.url,
+                "icon": link.icon,
+            }
+            for link in obj.links.all()
+        ]
+
+
+class UserSettingsWriteSerializer(serializers.Serializer):
+    """Validates the toggles shown on the Settings page."""
+
+    two_factor = serializers.BooleanField(required=False)
+    login_alerts = serializers.BooleanField(required=False)
+    notify_ticket_updates = serializers.BooleanField(required=False)
+    notify_reminders = serializers.BooleanField(required=False)
+    notify_announcements = serializers.BooleanField(required=False)
+    notify_email_digest = serializers.BooleanField(required=False)
+    reduce_motion = serializers.BooleanField(required=False)
+    theme = serializers.ChoiceField(
+        choices=UserProfile.THEME_CHOICES,
+        required=False,
+    )
+
+
+class PasswordChangeSerializer(serializers.Serializer):
+    """Current + new password for the change-password dialog."""
+
+    current_password = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        write_only=True,
+    )
+    new_password = serializers.CharField(
+        min_length=8,
+        write_only=True,
+    )
+    confirm_password = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        write_only=True,
+    )
+
+    def validate(self, attrs):
+        confirm = attrs.get("confirm_password")
+
+        if confirm and confirm != attrs["new_password"]:
+            raise serializers.ValidationError(
+                {"confirm_password": ["The passwords do not match."]}
+            )
+
+        return attrs
+
+
+class GeneralFaqSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = GeneralFaq
+        fields = ["id", "question", "answer"]
+
+
+class PopularDepartmentSerializer(serializers.ModelSerializer):
+    id = serializers.IntegerField(source="department.id", read_only=True)
+    name = serializers.CharField(source="department.name", read_only=True)
+    short_name = serializers.CharField(
+        source="department.short_name",
+        read_only=True,
+    )
+    tagline = serializers.CharField(
+        source="department.tagline",
+        read_only=True,
+    )
+    description = serializers.CharField(
+        source="department.description",
+        read_only=True,
+    )
+
+    class Meta:
+        model = PopularDepartment
+        fields = ["id", "name", "short_name", "tagline", "description"]
+

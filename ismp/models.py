@@ -1,4 +1,5 @@
 
+from django.conf import settings
 from django.db import models
 import uuid
 
@@ -6,6 +7,12 @@ import uuid
 class Department(models.Model):
     name = models.CharField(max_length=150, unique=True)
     description = models.TextField(blank=True)
+    # Presentation content for the department. These hold the short label,
+    # tagline and "about" copy shown in the UI so the text lives with the
+    # rest of the catalogue in the backend instead of in the frontend.
+    short_name = models.CharField(max_length=50, blank=True)
+    tagline = models.CharField(max_length=200, blank=True)
+    about = models.TextField(blank=True)
 
     class Meta:
         verbose_name = "Department"
@@ -202,6 +209,10 @@ class Incident(models.Model):
         default="OPEN",
     )
 
+    # Soft delete. A non-null timestamp means the incident sits in the bin and
+    # can still be restored; it is never destroyed from the user's side.
+    deleted_at = models.DateTimeField(null=True, blank=True)
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -274,9 +285,22 @@ class Ticket(models.Model):
         blank=True,
     )
 
+    # Who raised the request. Nullable so anonymous submissions still work.
+    requester = models.ForeignKey(
+        "auth.User",
+        on_delete=models.PROTECT,
+        related_name="tickets",
+        null=True,
+        blank=True,
+    )
+
     category = models.CharField(max_length=100)
     description = models.TextField()
     reportedBy = models.CharField(max_length=255)
+
+    # Soft delete, mirroring `Incident.deleted_at`.
+    deleted_at = models.DateTimeField(null=True, blank=True)
+
     createdAt = models.DateTimeField(auto_now_add=True)
     updatedAt = models.DateTimeField(auto_now=True)
 
@@ -294,3 +318,255 @@ class Ticket(models.Model):
 
     def __str__(self):
         return self.ticketNumber
+
+"""Models backing the profile, settings, notification and bin screens.
+
+Everything the frontend used to keep in `localStorage` (the signed-in user's
+profile, their app settings, their notifications and the tickets they moved to
+the bin) lives here instead, so the backend is the single source of truth and
+the UI simply reads it back.
+"""
+
+
+class UserProfile(models.Model):
+    """The signed-in user's profile plus the authentication facts about them.
+
+    Mirrors `UserProfile` in the frontend's `UserContext` and adds the account
+    security details the Profile and Settings pages display (two-factor state,
+    login alerts, when the password was last changed and when they last signed
+    in).
+    """
+
+    ROLE_CHOICES = (
+        ("Staff", "Staff"),
+        ("Teacher", "Teacher"),
+        ("Student", "Student"),
+        ("Parent", "Parent"),
+        ("Administrator", "Administrator"),
+    )
+
+    THEME_CHOICES = (
+        ("light", "Light"),
+        ("dark", "Dark"),
+    )
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="profile",
+    )
+
+    # ---------------------------------------------------------------- identity
+    full_name = models.CharField(max_length=150, blank=True)
+    phone = models.CharField(max_length=30, blank=True)
+    role = models.CharField(
+        max_length=30,
+        choices=ROLE_CHOICES,
+        default="Staff",
+    )
+    bio = models.TextField(blank=True)
+
+    campus = models.ForeignKey(
+        "Campus",
+        on_delete=models.SET_NULL,
+        related_name="profiles",
+        null=True,
+        blank=True,
+    )
+    department = models.ForeignKey(
+        "Department",
+        on_delete=models.SET_NULL,
+        related_name="profiles",
+        null=True,
+        blank=True,
+    )
+
+    # Profile photo. Stored as text so it can hold an uploaded file path or the
+    # data URL the browser produced from the file picker.
+    avatar = models.TextField(blank=True)
+
+    # -------------------------------------------------- authentication details
+    two_factor = models.BooleanField(default=False)
+    login_alerts = models.BooleanField(default=True)
+    last_login_at = models.DateTimeField(null=True, blank=True)
+    password_changed_at = models.DateTimeField(null=True, blank=True)
+
+    # ------------------------------------------------ notification preferences
+    notify_ticket_updates = models.BooleanField(default=True)
+    notify_reminders = models.BooleanField(default=True)
+    notify_announcements = models.BooleanField(default=True)
+    notify_email_digest = models.BooleanField(default=False)
+
+    # -------------------------------------------------------------- appearance
+    theme = models.CharField(
+        max_length=10,
+        choices=THEME_CHOICES,
+        default="light",
+    )
+    reduce_motion = models.BooleanField(default=False)
+
+    class Meta:
+        verbose_name = "User profile"
+        verbose_name_plural = "User profiles"
+
+    def __str__(self):
+        return self.full_name or self.user.get_username()
+
+    @property
+    def username(self):
+        return self.user.get_username()
+
+    @property
+    def email(self):
+        return self.user.email
+
+
+class UserSession(models.Model):
+    """A device/browser the user is signed in on, shown in Settings."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="sessions",
+    )
+    device = models.CharField(max_length=120)
+    network = models.CharField(max_length=150, blank=True)
+    is_current = models.BooleanField(default=False)
+    last_active = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "User session"
+        verbose_name_plural = "User sessions"
+        ordering = ["-is_current", "-last_active"]
+
+    def __str__(self):
+        return f"{self.device} ({self.user.get_username()})"
+
+
+class Notification(models.Model):
+    """A notification shown on the Notifications page.
+
+    A row with no `user` is a broadcast (for example a school announcement)
+    that every user sees.
+    """
+
+    KIND_CHOICES = (
+        ("ticket", "Ticket"),
+        ("reminder", "Reminder"),
+        ("announcement", "Announcement"),
+    )
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="notifications",
+        null=True,
+        blank=True,
+    )
+    kind = models.CharField(
+        max_length=20,
+        choices=KIND_CHOICES,
+        default="ticket",
+    )
+    title = models.CharField(max_length=200)
+    message = models.TextField(blank=True)
+    read = models.BooleanField(default=False)
+    # Optional link back to the ticket that produced the notification.
+    ticket_number = models.CharField(max_length=50, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Notification"
+        verbose_name_plural = "Notifications"
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return self.title
+
+
+class AppInfo(models.Model):
+    """Holds the "About the system" facts shown on the Settings page.
+
+    The version, build, support address and legal links used to be constants
+    inside `Settings.tsx`; they are editable content now.
+    """
+
+    key = models.SlugField(max_length=50, unique=True, default="default")
+    application = models.CharField(max_length=100, default="GreenHill ISMP")
+    version = models.CharField(max_length=20, default="1.4.0")
+    build = models.CharField(max_length=20, default="2026.10.12")
+    environment = models.CharField(max_length=40, default="Production")
+    support_email = models.EmailField(default="support@greenhill.edu")
+
+    class Meta:
+        verbose_name = "App info"
+        verbose_name_plural = "App info"
+
+    def __str__(self):
+        return f"{self.application} {self.version}"
+
+    @classmethod
+    def load(cls):
+        obj, _ = cls.objects.get_or_create(key="default")
+        return obj
+
+
+class LegalLink(models.Model):
+    """A link row in the About / legal section of the Settings page."""
+
+    app_info = models.ForeignKey(
+        AppInfo,
+        on_delete=models.CASCADE,
+        related_name="links",
+    )
+    label = models.CharField(max_length=120)
+    description = models.CharField(max_length=200, blank=True)
+    url = models.CharField(max_length=300)
+    icon = models.CharField(max_length=40, blank=True)
+    position = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        verbose_name = "Legal link"
+        verbose_name_plural = "Legal links"
+        ordering = ["position", "id"]
+
+    def __str__(self):
+        return self.label
+
+
+class GeneralFaq(models.Model):
+    """The "popular"/general FAQs that are not tied to one department."""
+
+    question = models.CharField(max_length=300, unique=True)
+    answer = models.TextField()
+    position = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "General FAQ"
+        verbose_name_plural = "General FAQs"
+        ordering = ["position", "id"]
+
+    def __str__(self):
+        return self.question
+
+
+class PopularDepartment(models.Model):
+    """Departments highlighted in the "Popular Category" row of the UI."""
+
+    department = models.OneToOneField(
+        "Department",
+        on_delete=models.CASCADE,
+        related_name="popular_entry",
+    )
+    position = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        verbose_name = "Popular department"
+        verbose_name_plural = "Popular departments"
+        ordering = ["position", "id"]
+
+    def __str__(self):
+        return self.department.name
+
