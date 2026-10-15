@@ -81,6 +81,23 @@ def test_search_services_by_description(service_catalogue_data):
 
 
 @pytest.mark.django_db
+def test_search_services_by_department_name(service_catalogue_data):
+    response = APIClient().get(
+        "/api/v1/services/",
+        {"search": "ICT"},
+    )
+
+    assert response.status_code == 200
+    assert len(response.data) == 2
+    assert {
+        item["name"] for item in response.data
+    } == {
+        "New staff hardware provisioning",
+        "Software license installation",
+    }
+
+
+@pytest.mark.django_db
 def test_filter_services_by_category(service_catalogue_data):
     _, category = service_catalogue_data
 
