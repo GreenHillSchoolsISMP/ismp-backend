@@ -23,7 +23,7 @@ def test_openapi_schema_contains_incident_submission_endpoint():
 
 
 @pytest.mark.django_db
-def test_openapi_schema_excludes_removed_endpoints():
+def test_openapi_schema_documents_help_and_department_subcategory_endpoints():
     response = APIClient().get(
         "/schema/",
         HTTP_ACCEPT="application/json",
@@ -33,9 +33,9 @@ def test_openapi_schema_excludes_removed_endpoints():
 
     paths = response.json()["paths"]
 
-    assert "/api/v1/help/" not in paths
-    assert "/api/v1/help/{key}/" not in paths
-    assert "/api/v1/departments/{pk}/subcategories/" not in paths
+    assert "/api/v1/help/" in paths
+    assert "/api/v1/help/{key}/" in paths
+    assert "/api/v1/departments/{id}/subcategories/" in paths
 
 
 @pytest.mark.django_db

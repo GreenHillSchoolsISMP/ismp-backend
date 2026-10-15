@@ -2,6 +2,7 @@ import pytest
 from django.core.management import call_command
 from rest_framework.test import APIClient
 
+from ismp.help_content import INFO_CONTENT
 from ismp.models import Department, ServiceCategory
 
 
@@ -102,3 +103,26 @@ def test_service_categories_can_be_searched_by_name():
     data = response.json()
     assert len(data) == 1
     assert data[0]["name"] == "Software & Licensing"
+
+
+@pytest.mark.django_db
+def test_help_content_index_returns_every_entry():
+    response = APIClient().get("/api/v1/help/")
+
+    assert response.status_code == 200
+
+    data = response.json()
+    assert set(data.keys()) == set(INFO_CONTENT.keys())
+
+    for key in INFO_CONTENT:
+        assert "title" in data[key]
+        assert "text" in data[key]
+        assert "sections" in data[key]
+
+
+@pytest.mark.django_db
+def test_help_key_endpoint_still_works_alongside_the_index():
+    response = APIClient().get("/api/v1/help/report-incident/")
+
+    assert response.status_code == 200
+    assert response.json()["title"] == "Report an Incident"

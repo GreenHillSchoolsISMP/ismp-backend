@@ -455,14 +455,44 @@ def test_popular_departments_endpoint(client):
 
 
 @pytest.mark.django_db
-def test_department_subcategories_endpoint_is_removed(client):
-    for path in (
-        "/api/v1/departments/1/subcategories",
-        "/api/v1/departments/1/subcategories/",
-    ):
-        response = client.get(path)
+def test_department_subcategories_endpoint_flattens_categories(client):
+    department = Department.objects.create(name="ICT")
+    other = Department.objects.create(name="Security")
 
-        assert response.status_code == 404
+    category = Category.objects.create(name="Hardware", department=department)
+    Category.objects.create(name="Access", department=department)
+    other_category = Category.objects.create(name="Patrols", department=other)
+
+    Subcategory.objects.create(
+        category=category,
+        name="Laptop",
+        priority="P3",
+        sla="24 hours",
+    )
+    Subcategory.objects.create(
+        category=category,
+        name="Printer",
+        priority="P3",
+        sla="24 hours",
+    )
+    Subcategory.objects.create(
+        category=other_category,
+        name="Gate lock",
+        priority="P2",
+        sla="4 hours",
+    )
+
+    response = client.get(
+        f"/api/v1/departments/{department.id}/subcategories/",
+    )
+
+    assert response.status_code == 200
+
+    body = response.json()
+
+    assert [item["name"] for item in body] == ["Laptop", "Printer"]
+    assert all(item["category"] == category.id for item in body)
+    assert all(item["department"] == department.id for item in body)
 
 
 # ---------------------------------------------------------------------------

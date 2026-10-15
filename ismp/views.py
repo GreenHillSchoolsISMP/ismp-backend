@@ -24,7 +24,7 @@ from ismp.accounts import (
     get_default_user,
     owned_tickets_query,
 )
-from ismp.help_content import get_department_faqs
+from ismp.help_content import get_department_faqs, get_info_content
 from ismp.services import (
     determine_priority_and_sla,
     generate_ticket_number,
@@ -567,6 +567,44 @@ def create_service(request):
     )
 
 
+# HELP CONTENT FOR INFORMATION ICONS
+@extend_schema(
+    tags=["FAQs"],
+    operation_id="get_help_info",
+    responses={
+        200: OpenApiTypes.OBJECT,
+        404: OpenApiTypes.OBJECT,
+    },
+)
+@api_view(["GET"])
+def help_info(request, key):
+    """Return one help/information entry by its content key."""
+    content = get_info_content(key)
+
+    if content is None:
+        return Response(
+            {"detail": "Help content not found."},
+            status=status.HTTP_404_NOT_FOUND,
+        )
+
+    return Response(content)
+
+
+@extend_schema(
+    tags=["FAQs"],
+    operation_id="list_help_content",
+    responses={200: OpenApiTypes.OBJECT},
+)
+@api_view(["GET"])
+def help_content_list(request):
+    """Return every help/information entry keyed by its content key.
+
+    Complements `help/<key>/` so a client can fetch the whole set in one
+    request when it needs more than one entry.
+    """
+    return Response(get_info_content())
+
+
 # DEPARTMENT FAQs
 @extend_schema(
     tags=["FAQs"],
@@ -903,6 +941,28 @@ class PopularDepartmentListView(APIView):
     def get(self, request):
         popular = PopularDepartment.objects.select_related("department")
         return Response(PopularDepartmentSerializer(popular, many=True).data)
+
+
+class DepartmentSubcategoryListView(APIView):
+    """Every subcategory that belongs to a department.
+
+    The report form offers a single dropdown of a department's subcategories,
+    so this flattens the department -> categories -> subcategories tree into
+    one list. `category` on each row lets the client send the parent category
+    alongside the subcategory when submitting.
+    """
+
+    @extend_schema(
+        tags=["Incident Subcategories"],
+        responses=SubcategorySerializer(many=True),
+    )
+    def get(self, request, pk):
+        subcategories = (
+            Subcategory.objects.select_related("category", "category__department")
+            .filter(category__department_id=pk)
+            .order_by("category__name", "name")
+        )
+        return Response(SubcategorySerializer(subcategories, many=True).data)
 
 
 class BinTicketListView(APIView):
