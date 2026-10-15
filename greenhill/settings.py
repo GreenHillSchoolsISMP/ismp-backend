@@ -196,4 +196,18 @@ SPECTACULAR_SETTINGS = {
     "TITLE": "Greenhill ISMP API",
     "DESCRIPTION": "A platform to report incidents and request services for Greenhill Schools.",
     "VERSION": "1.0.0",
+    "TAGS": [
+        {"name": "Categories"},
+        {"name": "Incident Subcategories"},
+        {"name": "Departments"},
+        {"name": "Incidents"},
+        {"name": "Notifications"},
+        {"name": "Profile"},
+        {"name": "Services"},
+        {"name": "Service Subcategories"},
+        {"name": "Campuses"},
+        {"name": "FAQs"},
+        {"name": "Settings"},
+        {"name": "Tickets"},
+    ],
 }

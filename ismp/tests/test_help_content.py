@@ -61,41 +61,16 @@ def test_request_service_help_content_exists():
 
 
 @pytest.mark.django_db
-def test_report_incident_help_endpoint_returns_content():
+def test_help_endpoints_are_removed():
     client = APIClient()
 
-    response = client.get("/api/v1/help/report-incident/")
+    for path in (
+        "/api/v1/help/",
+        "/api/v1/help/report-incident/",
+    ):
+        response = client.get(path)
 
-    assert response.status_code == 200
-
-    data = response.json()
-    assert data["title"] == "Report an Incident"
-    assert "text" in data
-    assert "sections" in data
-
-
-@pytest.mark.django_db
-def test_request_service_help_endpoint_returns_content():
-    client = APIClient()
-
-    response = client.get("/api/v1/help/request-service/")
-
-    assert response.status_code == 200
-
-    data = response.json()
-    assert data["title"] == "Request a Service"
-    assert "text" in data
-    assert "sections" in data
-
-
-@pytest.mark.django_db
-def test_unknown_help_key_returns_404():
-    client = APIClient()
-
-    response = client.get("/api/v1/help/unknown/")
-
-    assert response.status_code == 404
-    assert response.json()["detail"] == "Help content not found."
+        assert response.status_code == 404
 
 
 @pytest.mark.django_db
@@ -113,4 +88,3 @@ def test_department_faqs_endpoint_returns_all_departments():
         assert len(faqs) > 0
         assert faqs[0]["question"]
         assert faqs[0]["answer"]
-

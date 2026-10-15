@@ -14,6 +14,7 @@ from ismp.models import (
     Campus,
     Incident,
     ServiceCategory,
+    ServiceSubcategory,
     Service,
     IncidentAttachment,
     UserProfile,
@@ -72,6 +73,18 @@ class SubcategoryAdmin(admin.ModelAdmin):
         "category",
         "priority",
         "sla",
+    )
+
+
+@admin.register(ServiceSubcategory)
+class ServiceSubcategoryAdmin(admin.ModelAdmin):
+    list_display = (
+        "name",
+        "category",
+    )
+    search_fields = (
+        "name",
+        "category__name",
     )
 
 
