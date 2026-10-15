@@ -1,3 +1,4 @@
+
 import pytest
 from rest_framework.test import APIClient
 
@@ -133,7 +134,7 @@ def test_invalid_service_filters_return_400(
 def test_service_response_includes_department_and_details(
     service_catalogue_data,
 ):
-    APIClient().get("/api/v1/services/")
+    department, category = service_catalogue_data
 
     response = APIClient().get(
         "/api/v1/services/",
@@ -144,7 +145,6 @@ def test_service_response_includes_department_and_details(
     assert len(response.data) == 1
 
     result = response.data[0]
-    department, category = service_catalogue_data
 
     assert result["department"] == department.id
     assert result["department_name"] == "ICT Services"
@@ -154,6 +154,7 @@ def test_service_response_includes_department_and_details(
     assert result["fulfilment_target"] == "2-5 business days"
     assert result["requirements"] == "Provide the staff member's details."
     assert result["eligibility"] == "School staff"
+
 
 @pytest.mark.django_db
 def test_service_response_includes_requires_purchase(
@@ -168,6 +169,7 @@ def test_service_response_includes_requires_purchase(
         assert "requires_purchase" in service
         assert service["requires_purchase"] is False
 
+
 @pytest.mark.django_db
 def test_search_services_with_no_matches_returns_empty_list(
     service_catalogue_data,
@@ -179,7 +181,8 @@ def test_search_services_with_no_matches_returns_empty_list(
 
     assert response.status_code == 200
     assert response.data == []
-    
+
+
 @pytest.mark.django_db
 def test_filter_services_by_search_category_and_department(
     service_catalogue_data,
@@ -202,3 +205,35 @@ def test_filter_services_by_search_category_and_department(
     assert response.data[0]["department"] == department.id
 
 
+@pytest.mark.django_db
+def test_filter_services_by_category_with_no_matches_returns_empty_list(
+    service_catalogue_data,
+):
+    empty_category = ServiceCategory.objects.create(
+        name="Unused Category",
+        description="A category with no services",
+    )
+
+    response = APIClient().get(
+        "/api/v1/services/",
+        {"category": str(empty_category.id)},
+    )
+
+    assert response.status_code == 200
+    assert response.data == []
+@pytest.mark.django_db
+def test_filter_services_by_category_with_no_matches_returns_empty_list(
+    service_catalogue_data,
+):
+    empty_category = ServiceCategory.objects.create(
+        name="Unused Category",
+        description="A category with no services",
+    )
+
+    response = APIClient().get(
+        "/api/v1/services/",
+        {"category": str(empty_category.id)},
+    )
+
+    assert response.status_code == 200
+    assert response.data == []
