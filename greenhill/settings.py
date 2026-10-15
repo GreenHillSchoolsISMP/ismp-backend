@@ -47,10 +47,27 @@ ALLOWED_HOSTS = [
     host.strip()
     for host in os.environ.get(
         "DJANGO_ALLOWED_HOSTS",
-        "localhost,127.0.0.1,ismp-frontend.onrender.com, ismp-backend.onrender.com",
+        "localhost,127.0.0.1,.onrender.com",  # '.onrender.com' matches ANY Render subdomain!
     ).split(",")
     if host.strip()
 ]
+
+# Automatically add Render's exact hostname if running on Render
+RENDER_EXTERNAL_HOSTNAME = os.environ.get("RENDER_EXTERNAL_HOSTNAME")
+if RENDER_EXTERNAL_HOSTNAME:
+    ALLOWED_HOSTS.append(RENDER_EXTERNAL_HOSTNAME)
+
+
+# 2. CORS: Which frontends (PCs or Render) are allowed to fetch data from this backend
+CORS_ALLOWED_ORIGINS = [
+    "http://localhost:5173",              # Local Vite frontend
+    "http://127.0.0.1:5173",
+    "http://localhost:3000",
+    "https://ismp-frontend.onrender.com", # Live Render frontend (must include https://)
+]
+
+# Optional: Set to True if you want ANY PC on any port to connect without CORS issues during testing
+CORS_ALLOW_ALL_ORIGINS = True
 
 
 INSTALLED_APPS = [
