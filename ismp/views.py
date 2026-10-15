@@ -56,6 +56,7 @@ from .serializers import (
     NotificationSerializer,
     PasswordChangeSerializer,
     PopularDepartmentSerializer,
+    PopularDepartmentWriteSerializer,
     ServiceCategorySerializer,
     ServiceSerializer,
     SubcategorySerializer,
@@ -97,7 +98,10 @@ class DepartmentListView(APIView):
 class DepartmentDetailView(APIView):
     """A single department, including its presentation content."""
 
-    permission_classes = [IsAdminUser]
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [AllowAny()]
+        return [IsAdminUser()]
 
     @extend_schema(
         tags=["Departments"],
@@ -1184,6 +1188,11 @@ class GeneralFaqListView(APIView):
 class PopularDepartmentListView(APIView):
     """Departments highlighted in the "Popular Category" row."""
 
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [AllowAny()]
+        return [IsAdminUser()]
+
     @extend_schema(
         tags=["Departments"],
         responses=PopularDepartmentSerializer(many=True),
@@ -1191,6 +1200,20 @@ class PopularDepartmentListView(APIView):
     def get(self, request):
         popular = PopularDepartment.objects.select_related("department")
         return Response(PopularDepartmentSerializer(popular, many=True).data)
+
+    @extend_schema(
+        tags=["Departments"],
+        request=PopularDepartmentWriteSerializer,
+        responses={201: PopularDepartmentSerializer},
+    )
+    def post(self, request):
+        serializer = PopularDepartmentWriteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        popular_department = serializer.save()
+        return Response(
+            PopularDepartmentSerializer(popular_department).data,
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class BinTicketListView(APIView):

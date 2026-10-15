@@ -560,3 +560,23 @@ class PopularDepartmentSerializer(serializers.ModelSerializer):
         model = PopularDepartment
         fields = ["id", "name", "short_name", "tagline", "description"]
 
+
+class PopularDepartmentWriteSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PopularDepartment
+        fields = ["department", "position"]
+        extra_kwargs = {
+            "position": {"required": False},
+        }
+
+    def validate_department(self, department):
+        popular_entries = PopularDepartment.objects.filter(
+            department=department,
+        )
+        if self.instance is not None:
+            popular_entries = popular_entries.exclude(pk=self.instance.pk)
+        if popular_entries.exists():
+            raise serializers.ValidationError(
+                "This department is already marked as popular."
+            )
+        return department

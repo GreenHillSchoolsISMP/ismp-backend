@@ -187,6 +187,44 @@ def test_openapi_schema_documents_category_write_operations():
 
 
 @pytest.mark.django_db
+def test_openapi_schema_documents_department_write_operations():
+    response = APIClient().get(
+        "/schema/",
+        HTTP_ACCEPT="application/json",
+    )
+
+    assert response.status_code == 200
+    paths = response.json()["paths"]
+
+    department_collection = paths["/api/v1/departments/"]
+    assert department_collection["post"]["tags"] == ["Departments"]
+    assert "201" in department_collection["post"]["responses"]
+
+    department_detail = paths["/api/v1/departments/{id}/"]
+    assert {"get", "put", "patch", "delete"} == set(department_detail)
+    assert all(
+        operation["tags"] == ["Departments"]
+        for operation in department_detail.values()
+    )
+
+
+@pytest.mark.django_db
+def test_openapi_schema_documents_popular_department_post():
+    response = APIClient().get(
+        "/schema/",
+        HTTP_ACCEPT="application/json",
+    )
+
+    assert response.status_code == 200
+    popular_department_operations = response.json()["paths"][
+        "/api/v1/departments/popular/"
+    ]
+    assert popular_department_operations["post"]["tags"] == ["Departments"]
+    assert "requestBody" in popular_department_operations["post"]
+    assert "201" in popular_department_operations["post"]["responses"]
+
+
+@pytest.mark.django_db
 def test_openapi_schema_documents_incident_and_service_subcategory_writes():
     response = APIClient().get(
         "/schema/",
