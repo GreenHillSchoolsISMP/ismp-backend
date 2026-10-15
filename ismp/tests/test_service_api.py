@@ -1,3 +1,4 @@
+
 import pytest
 from rest_framework.test import APIClient
 
@@ -79,3 +80,20 @@ def test_create_service_ticket_links_selected_catalogue_service():
 
     assert ticket.service == service
     assert response.data["service"] == service.id
+
+
+@pytest.mark.django_db
+def test_create_service_rejects_nonexistent_catalogue_service():
+    response = APIClient().post(
+        "/api/v1/services/",
+        {
+            "service": 999999,
+            "category": "ICT",
+            "description": "Request hardware for a new staff member",
+            "reportedBy": "Test User",
+        },
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert "service" in response.data

@@ -912,6 +912,7 @@ def create_service(request):
             services = services.filter(
                 Q(name__icontains=search_query)
                 | Q(description__icontains=search_query)
+                | Q(department__name__icontains=search_query)
             )
 
         if category_id:
