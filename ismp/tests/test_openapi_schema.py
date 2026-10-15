@@ -23,6 +23,58 @@ def test_openapi_schema_contains_incident_submission_endpoint():
 
 
 @pytest.mark.django_db
+def test_openapi_schema_excludes_removed_endpoints():
+    response = APIClient().get(
+        "/schema/",
+        HTTP_ACCEPT="application/json",
+    )
+
+    assert response.status_code == 200
+
+    paths = response.json()["paths"]
+
+    assert "/api/v1/help/" not in paths
+    assert "/api/v1/help/{key}/" not in paths
+    assert "/api/v1/departments/{pk}/subcategories/" not in paths
+
+
+@pytest.mark.django_db
+def test_openapi_schema_groups_endpoints_by_resource():
+    response = APIClient().get(
+        "/schema/",
+        HTTP_ACCEPT="application/json",
+    )
+
+    assert response.status_code == 200
+
+    schema = response.json()
+    expected_tags = [
+        "Categories",
+        "Incident Subcategories",
+        "Departments",
+        "Incidents",
+        "Notifications",
+        "Profile",
+        "Services",
+        "Service Subcategories",
+        "Campuses",
+        "FAQs",
+        "Settings",
+        "Tickets",
+    ]
+
+    assert [tag["name"] for tag in schema["tags"]] == expected_tags
+    assert {
+        tag
+        for path, operations in schema["paths"].items()
+        if path.startswith("/api/v1/")
+        for operation in operations.values()
+        if isinstance(operation, dict) and "operationId" in operation
+        for tag in operation.get("tags", [])
+    } == set(expected_tags)
+
+
+@pytest.mark.django_db
 def test_openapi_schema_documents_incident_request_body():
 
     client = APIClient()

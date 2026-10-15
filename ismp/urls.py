@@ -87,18 +87,6 @@ urlpatterns = [
     ),
 
     path(
-        "help/<str:key>/",
-        views.help_info,
-        name="help-info",
-    ),
-
-    path(
-        "help/",
-        views.help_content_list,
-        name="help-content-list",
-    ),
-
-    path(
         "faqs/",
         views.department_faqs,
         name="department-faqs",
@@ -114,12 +102,6 @@ urlpatterns = [
         "departments/popular/",
         views.PopularDepartmentListView.as_view(),
         name="popular-department-list",
-    ),
-
-    path(
-        "departments/<int:pk>/subcategories/",
-        views.DepartmentSubcategoryListView.as_view(),
-        name="department-subcategory-list",
     ),
 
     path(
