@@ -167,3 +167,38 @@ def test_service_response_includes_requires_purchase(
     for service in response.data:
         assert "requires_purchase" in service
         assert service["requires_purchase"] is False
+
+@pytest.mark.django_db
+def test_search_services_with_no_matches_returns_empty_list(
+    service_catalogue_data,
+):
+    response = APIClient().get(
+        "/api/v1/services/",
+        {"search": "service-that-does-not-exist"},
+    )
+
+    assert response.status_code == 200
+    assert response.data == []
+    
+@pytest.mark.django_db
+def test_filter_services_by_search_category_and_department(
+    service_catalogue_data,
+):
+    department, category = service_catalogue_data
+
+    response = APIClient().get(
+        "/api/v1/services/",
+        {
+            "search": "hardware",
+            "category": str(category.id),
+            "department": str(department.id),
+        },
+    )
+
+    assert response.status_code == 200
+    assert len(response.data) == 1
+    assert response.data[0]["name"] == "New staff hardware provisioning"
+    assert response.data[0]["category"] == category.id
+    assert response.data[0]["department"] == department.id
+
+
