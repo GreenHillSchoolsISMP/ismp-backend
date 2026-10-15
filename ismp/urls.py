@@ -3,12 +3,17 @@ from django.urls import path
 
 from ismp.views import (
     CampusListView,
+    CategoryDetailView,
     CategoryListView,
     DepartmentDetailView,
     DepartmentListView,
     IncidentHistoryView,
     IncidentSubmissionView,
+    ServiceCategoryDetailView,
     ServiceCategoryListView,
+    ServiceSubcategoryDetailView,
+    ServiceSubcategoryListView,
+    SubcategoryDetailView,
     SubcategoryListView,
     download_incident_attachment,
     incident_details,
@@ -36,15 +41,42 @@ urlpatterns = [
     ),
 
     path(
+        "service-categories/<int:pk>/",
+        ServiceCategoryDetailView.as_view(),
+        name="service-category-detail",
+    ),
+
+    path(
         "categories/",
         CategoryListView.as_view(),
         name="category-list",
     ),
 
     path(
+        "categories/<int:pk>/",
+        CategoryDetailView.as_view(),
+        name="category-detail",
+    ),
+
+    path(
         "categories/<int:category_id>/subcategories/",
         SubcategoryListView.as_view(),
         name="subcategory-list",
+    ),
+    path(
+        "categories/<int:category_id>/service-subcategories/",
+        ServiceSubcategoryListView.as_view(),
+        name="service-subcategory-list",
+    ),
+    path(
+        "service-subcategories/<int:pk>/",
+        ServiceSubcategoryDetailView.as_view(),
+        name="service-subcategory-detail",
+    ),
+    path(
+        "subcategories/<int:pk>/",
+        SubcategoryDetailView.as_view(),
+        name="subcategory-detail",
     ),
     path(
         "campuses/",

@@ -455,6 +455,75 @@ def test_popular_departments_endpoint(client):
 
 
 @pytest.mark.django_db
+def test_popular_departments_endpoint_creates_entry_for_staff(client):
+    from django.contrib.auth.models import User
+
+    department = Department.objects.create(
+        name="ICT",
+        short_name="ICT",
+        tagline="Technology support",
+        description="ICT services",
+    )
+    staff_user = User.objects.create_user(
+        username="popular-departments-admin",
+        is_staff=True,
+    )
+    client.force_authenticate(user=staff_user)
+
+    response = client.post(
+        "/api/v1/departments/popular/",
+        {"department": department.pk, "position": 1},
+        format="json",
+    )
+
+    assert response.status_code == 201
+    assert response.json() == {
+        "id": department.pk,
+        "name": "ICT",
+        "short_name": "ICT",
+        "tagline": "Technology support",
+        "description": "ICT services",
+    }
+    assert PopularDepartment.objects.get(department=department).position == 1
+
+
+@pytest.mark.django_db
+def test_popular_departments_post_requires_staff_access(client):
+    department = Department.objects.create(name="ICT")
+
+    response = client.post(
+        "/api/v1/departments/popular/",
+        {"department": department.pk},
+        format="json",
+    )
+
+    assert response.status_code in (401, 403)
+    assert not PopularDepartment.objects.filter(department=department).exists()
+
+
+@pytest.mark.django_db
+def test_popular_departments_post_rejects_duplicate_department(client):
+    from django.contrib.auth.models import User
+
+    department = Department.objects.create(name="ICT")
+    PopularDepartment.objects.create(department=department)
+    staff_user = User.objects.create_user(
+        username="popular-departments-duplicate-admin",
+        is_staff=True,
+    )
+    client.force_authenticate(user=staff_user)
+
+    response = client.post(
+        "/api/v1/departments/popular/",
+        {"department": department.pk},
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert "department" in response.json()
+
+
+@pytest.mark.django_db
 def test_department_subcategories_endpoint_flattens_categories(client):
     department = Department.objects.create(name="ICT")
     other = Department.objects.create(name="Security")

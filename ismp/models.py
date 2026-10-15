@@ -85,6 +85,35 @@ class Subcategory(models.Model):
         return f"{self.category.name} - {self.name}"
 
 
+class ServiceSubcategory(models.Model):
+    category = models.ForeignKey(
+        Category,
+        on_delete=models.PROTECT,
+        related_name="service_subcategories",
+    )
+    name = models.CharField(max_length=150)
+    priority = models.CharField(
+        max_length=2,
+        choices=Subcategory.PRIORITY_CHOICES,
+    )
+    sla = models.CharField(max_length=100)
+    description = models.TextField(blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["category", "name"],
+                name="unique_service_subcategory_per_category",
+            )
+        ]
+        ordering = ["category__name", "name"]
+        verbose_name = "Service subcategory"
+        verbose_name_plural = "Service subcategories"
+
+    def __str__(self):
+        return f"{self.category.name} - {self.name}"
+
+
 class ServiceCategory(models.Model):
     name = models.CharField(max_length=100, unique=True)
     description = models.TextField(blank=True)
@@ -569,4 +598,3 @@ class PopularDepartment(models.Model):
 
     def __str__(self):
         return self.department.name
-

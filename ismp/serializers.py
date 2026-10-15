@@ -27,6 +27,7 @@ from ismp.models import (
     Subcategory,
     Ticket,
     ServiceCategory,
+    ServiceSubcategory,
     Service,
     UserProfile,
     UserSession,
@@ -126,6 +127,37 @@ class SubcategorySerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Subcategory
+        fields = [
+            "id",
+            "name",
+            "priority",
+            "sla",
+            "description",
+            "category",
+            "category_name",
+            "department",
+            "department_name",
+        ]
+
+
+class ServiceSubcategorySerializer(serializers.ModelSerializer):
+    category_name = serializers.CharField(
+        source="category.name",
+        read_only=True,
+    )
+    department = serializers.IntegerField(
+        source="category.department_id",
+        read_only=True,
+        allow_null=True,
+    )
+    department_name = serializers.CharField(
+        source="category.department.name",
+        read_only=True,
+        allow_null=True,
+    )
+
+    class Meta:
+        model = ServiceSubcategory
         fields = [
             "id",
             "name",
@@ -560,3 +592,23 @@ class PopularDepartmentSerializer(serializers.ModelSerializer):
         model = PopularDepartment
         fields = ["id", "name", "short_name", "tagline", "description"]
 
+
+class PopularDepartmentWriteSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PopularDepartment
+        fields = ["department", "position"]
+        extra_kwargs = {
+            "position": {"required": False},
+        }
+
+    def validate_department(self, department):
+        popular_entries = PopularDepartment.objects.filter(
+            department=department,
+        )
+        if self.instance is not None:
+            popular_entries = popular_entries.exclude(pk=self.instance.pk)
+        if popular_entries.exists():
+            raise serializers.ValidationError(
+                "This department is already marked as popular."
+            )
+        return department
