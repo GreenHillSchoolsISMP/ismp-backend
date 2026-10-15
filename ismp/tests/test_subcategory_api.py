@@ -2,7 +2,15 @@ import pytest
 from django.contrib.auth.models import User
 from rest_framework.test import APIClient
 
-from ismp.models import Category, Department, Incident, ServiceCategory, Subcategory
+from ismp.models import (
+    Campus,
+    Category,
+    Department,
+    Incident,
+    Service,
+    ServiceCategory,
+    Subcategory,
+)
 
 
 @pytest.fixture
@@ -210,6 +218,7 @@ def test_delete_incident_subcategory(admin_client):
 @pytest.mark.django_db
 def test_delete_incident_subcategory_in_use_returns_conflict(admin_client):
     department = Department.objects.create(name="ICT Department")
+    campus = Campus.objects.create(name="Main Campus")
     category = Category.objects.create(
         name="ICT",
         department=department,
@@ -224,6 +233,7 @@ def test_delete_incident_subcategory_in_use_returns_conflict(admin_client):
         category=category,
         subcategory=subcategory,
         department=department,
+        campus=campus,
         title="Damaged laptop",
         location="Library",
         description="Screen is damaged",
@@ -323,8 +333,6 @@ def test_delete_service_subcategory(admin_client):
 
 @pytest.mark.django_db
 def test_service_subcategory_delete_in_use_returns_conflict(admin_client):
-    from ismp.models import Service
-
     department = Department.objects.create(name="ICT")
     service_category = ServiceCategory.objects.create(name="Software")
     Service.objects.create(

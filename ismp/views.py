@@ -68,27 +68,97 @@ from .serializers import (
 
 
 class DepartmentListView(APIView):
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [AllowAny()]
+        return [IsAdminUser()]
+
     @extend_schema(
-             tags=["Departments"],
-            responses=DepartmentSerializer(many=True),
-            )
+        tags=["Departments"],
+        responses=DepartmentSerializer(many=True),
+    )
     def get(self, request):
         departments = Department.objects.all()
         serializer = DepartmentSerializer(departments, many=True)
         return Response(serializer.data)
 
+    @extend_schema(
+        tags=["Departments"],
+        request=DepartmentSerializer,
+        responses={201: DepartmentSerializer},
+    )
+    def post(self, request):
+        serializer = DepartmentSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
 
 class DepartmentDetailView(APIView):
     """A single department, including its presentation content."""
 
+    permission_classes = [IsAdminUser]
+
     @extend_schema(
-            tags=["Departments"],
-            responses=DepartmentSerializer,
-            )
+        tags=["Departments"],
+        responses=DepartmentSerializer,
+    )
     def get(self, request, pk):
         department = get_object_or_404(Department, pk=pk)
         serializer = DepartmentSerializer(department)
         return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Departments"],
+        request=DepartmentSerializer,
+        responses=DepartmentSerializer,
+    )
+    def put(self, request, pk):
+        department = get_object_or_404(Department, pk=pk)
+        serializer = DepartmentSerializer(department, data=request.data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Departments"],
+        request=DepartmentSerializer,
+        responses=DepartmentSerializer,
+    )
+    def patch(self, request, pk):
+        department = get_object_or_404(Department, pk=pk)
+        serializer = DepartmentSerializer(
+            department,
+            data=request.data,
+            partial=True,
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Departments"],
+        request=None,
+        responses={
+            204: None,
+            404: OpenApiTypes.OBJECT,
+            409: OpenApiTypes.OBJECT,
+        },
+    )
+    def delete(self, request, pk):
+        department = get_object_or_404(Department, pk=pk)
+        try:
+            department.delete()
+        except ProtectedError:
+            return Response(
+                {
+                    "detail": (
+                        "Department cannot be deleted because it is in use."
+                    )
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class ServiceCategoryListView(APIView):
