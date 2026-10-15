@@ -314,6 +314,26 @@ class Ticket(models.Model):
         blank=True,
     )
 
+    # Department responsible for the request.
+    # Nullable to preserve existing tickets and workflows.
+    department = models.ForeignKey(
+        Department,
+        on_delete=models.PROTECT,
+        related_name="tickets",
+        null=True,
+        blank=True,
+    )
+
+    # Campus associated with the request.
+    # Nullable until service-request validation is implemented.
+    campus = models.ForeignKey(
+        Campus,
+        on_delete=models.PROTECT,
+        related_name="tickets",
+        null=True,
+        blank=True,
+    )
+
     # Who raised the request. Nullable so anonymous submissions still work.
     requester = models.ForeignKey(
         "auth.User",
@@ -326,6 +346,12 @@ class Ticket(models.Model):
     category = models.CharField(max_length=100)
     description = models.TextField()
     reportedBy = models.CharField(max_length=255)
+
+    # Service-specific answers supplied for this request.
+    service_details = models.JSONField(
+        default=dict,
+        blank=True,
+    )
 
     # Soft delete, mirroring `Incident.deleted_at`.
     deleted_at = models.DateTimeField(null=True, blank=True)
@@ -347,6 +373,7 @@ class Ticket(models.Model):
 
     def __str__(self):
         return self.ticketNumber
+
 
 """Models backing the profile, settings, notification and bin screens.
 
