@@ -221,19 +221,31 @@ def test_filter_services_by_category_with_no_matches_returns_empty_list(
 
     assert response.status_code == 200
     assert response.data == []
+
+
 @pytest.mark.django_db
-def test_filter_services_by_category_with_no_matches_returns_empty_list(
+def test_service_with_empty_requirements_and_eligibility(
     service_catalogue_data,
 ):
-    empty_category = ServiceCategory.objects.create(
-        name="Unused Category",
-        description="A category with no services",
+    department, category = service_catalogue_data
+
+    Service.objects.create(
+        name="General staff support",
+        description="General support service.",
+        category=category,
+        department=department,
+        approval_person="Line Manager",
+        fulfilment_target="3 business days",
+        requirements="",
+        eligibility="",
     )
 
     response = APIClient().get(
         "/api/v1/services/",
-        {"category": str(empty_category.id)},
+        {"search": "General staff support"},
     )
 
     assert response.status_code == 200
-    assert response.data == []
+    assert len(response.data) == 1
+    assert response.data[0]["requirements"] == ""
+    assert response.data[0]["eligibility"] == ""
