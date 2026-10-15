@@ -4,10 +4,8 @@ from typing import ClassVar
 from django.db.models import Q
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
-
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
-
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.pagination import PageNumberPagination
@@ -32,7 +30,6 @@ from .models import (
     Service,
     Subcategory,
 )
-
 from .serializers import (
     CampusSerializer,
     CategorySerializer,
