@@ -1,3 +1,4 @@
+
 import logging
 
 from django.core.exceptions import ValidationError
@@ -24,11 +25,12 @@ from ismp.models import (
     IncidentAttachment,
     Notification,
     PopularDepartment,
+    Service,
+    ServiceCategory,
+    ServiceRequestAttachment,
+    ServiceSubcategory,
     Subcategory,
     Ticket,
-    ServiceCategory,
-    ServiceSubcategory,
-    Service,
     UserProfile,
     UserSession,
 )
@@ -297,25 +299,30 @@ class IncidentSerializer(serializers.ModelSerializer):
         try:
             with transaction.atomic():
                 incident = Incident.objects.create(**validated_data)
+
                 for uploaded_file in uploaded_files:
                     original_name = (
                         uploaded_file.name.replace("\\", "/").rsplit("/", 1)[-1]
                     )[:255]
+
                     attachment = IncidentAttachment(
                         incident=incident,
                         original_name=original_name,
                         content_type=uploaded_file.content_type,
                         size=uploaded_file.size,
                     )
+
                     attachment.file.save(
                         uploaded_file.name,
                         uploaded_file,
                         save=False,
                     )
+
                     stored_files.append(
                         (attachment.file.storage, attachment.file.name)
                     )
                     attachment.save()
+
         except Exception:
             for storage, name in stored_files:
                 try:
@@ -331,6 +338,16 @@ class IncidentSerializer(serializers.ModelSerializer):
 
 
 class TicketSerializer(serializers.ModelSerializer):
+    attachments = serializers.ListField(
+        child=serializers.FileField(allow_empty_file=False),
+        required=False,
+        write_only=True,
+    )
+
+    attachment_count = serializers.IntegerField(
+        source="attachments.count",
+        read_only=True,
+    )
 
     class Meta:
         model = Ticket
@@ -341,7 +358,91 @@ class TicketSerializer(serializers.ModelSerializer):
             "status",
             "createdAt",
             "updatedAt",
+            "attachment_count",
         ]
+
+    def validate_attachments(self, files):
+        try:
+            validate_attachment_count(files)
+            validate_total_attachment_size(files)
+        except ValidationError as error:
+            raise serializers.ValidationError(error.messages) from error
+
+        for uploaded_file in files:
+            try:
+                validate_file(uploaded_file)
+            except ValidationError as error:
+                raise serializers.ValidationError(error.messages) from error
+
+            try:
+                scan_uploaded_file(uploaded_file)
+            except MalwareDetected as error:
+                raise serializers.ValidationError(
+                    "An uploaded file was identified as malware."
+                ) from error
+            except MalwareScannerUnavailable:
+                raise
+
+        return files
+
+    def create(self, validated_data):
+        uploaded_files = validated_data.pop("attachments", [])
+
+        # Supporting documents are only accepted for service requests.
+        ticket_type = validated_data.get("ticket_type")
+        if uploaded_files and ticket_type != "SERVICE":
+            raise serializers.ValidationError(
+                {
+                    "attachments": [
+                        "Supporting documents can only be uploaded "
+                        "with service requests."
+                    ]
+                }
+            )
+
+        stored_files = []
+
+        try:
+            with transaction.atomic():
+                ticket = Ticket.objects.create(**validated_data)
+
+                for uploaded_file in uploaded_files:
+                    original_name = (
+                        uploaded_file.name.replace("\\", "/").rsplit("/", 1)[-1]
+                    )[:255]
+
+                    attachment = ServiceRequestAttachment(
+                        ticket=ticket,
+                        original_name=original_name,
+                        content_type=uploaded_file.content_type,
+                        size=uploaded_file.size,
+                    )
+
+                    # The model's upload_to function generates a unique
+                    # storage path rather than trusting the original filename.
+                    attachment.file.save(
+                        uploaded_file.name,
+                        uploaded_file,
+                        save=False,
+                    )
+
+                    stored_files.append(
+                        (attachment.file.storage, attachment.file.name)
+                    )
+                    attachment.save()
+
+        except Exception:
+            for storage, name in stored_files:
+                try:
+                    storage.delete(name)
+                except Exception:
+                    logger.exception(
+                        "Failed to remove orphaned service-request attachment %s",
+                        name,
+                    )
+            raise
+
+        return ticket
 
 
 # --------------------------------------------------------------------------
@@ -378,15 +479,10 @@ class NotificationSerializer(serializers.ModelSerializer):
 
 
 class UserProfileSerializer(serializers.ModelSerializer):
-    """Profile detail, flattened for the frontend's `profile` object.
-
-    The username and email live on `auth.User`, everything else on
-    `UserProfile`; this serializer merges the two plus the authentication
-    facts the Profile page shows.
-    """
+    """Profile detail, flattened for the frontend's profile object."""
 
     username = serializers.CharField(read_only=True)
-    email = serializers.EmailField(read_only=True)
+    email = serializers.CharField(read_only=True)
 
     campus_name = serializers.CharField(
         source="campus.name",
@@ -418,17 +514,14 @@ class UserProfileSerializer(serializers.ModelSerializer):
             "bio",
             "avatar",
             "initials",
-            # authentication facts
             "two_factor",
             "login_alerts",
             "last_login_at",
             "password_changed_at",
-            # notification preferences
             "notify_ticket_updates",
             "notify_reminders",
             "notify_announcements",
             "notify_email_digest",
-            # appearance
             "theme",
             "reduce_motion",
         ]
@@ -538,7 +631,7 @@ class UserSettingsWriteSerializer(serializers.Serializer):
 
 
 class PasswordChangeSerializer(serializers.Serializer):
-    """Current + new password for the change-password dialog."""
+    """Current and new password for the change-password dialog."""
 
     current_password = serializers.CharField(
         required=False,

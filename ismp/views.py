@@ -10,7 +10,11 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.authentication import BasicAuthentication, SessionAuthentication
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import (
+    api_view,
+    parser_classes,
+    permission_classes,
+)
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAdminUser, IsAuthenticated
@@ -26,6 +30,7 @@ from ismp.accounts import (
     owned_tickets_query,
 )
 from ismp.help_content import get_department_faqs, get_info_content
+from ismp.malware_scanning import MalwareScannerUnavailable
 from ismp.services import (
     determine_priority_and_sla,
     generate_ticket_number,
@@ -43,6 +48,7 @@ from .models import (
     PopularDepartment,
     Service,
     ServiceCategory,
+    ServiceRequestAttachment,
     ServiceSubcategory,
     Subcategory,
     Ticket,
@@ -77,10 +83,7 @@ class DepartmentListView(APIView):
             return [AllowAny()]
         return [IsAdminUser()]
 
-    @extend_schema(
-        tags=["Departments"],
-        responses=DepartmentSerializer(many=True),
-    )
+    @extend_schema(tags=["Departments"], responses=DepartmentSerializer(many=True))
     def get(self, request):
         departments = Department.objects.all()
         serializer = DepartmentSerializer(departments, many=True)
@@ -106,10 +109,7 @@ class DepartmentDetailView(APIView):
             return [AllowAny()]
         return [IsAdminUser()]
 
-    @extend_schema(
-        tags=["Departments"],
-        responses=DepartmentSerializer,
-    )
+    @extend_schema(tags=["Departments"], responses=DepartmentSerializer)
     def get(self, request, pk):
         department = get_object_or_404(Department, pk=pk)
         serializer = DepartmentSerializer(department)
@@ -135,9 +135,7 @@ class DepartmentDetailView(APIView):
     def patch(self, request, pk):
         department = get_object_or_404(Department, pk=pk)
         serializer = DepartmentSerializer(
-            department,
-            data=request.data,
-            partial=True,
+            department, data=request.data, partial=True
         )
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -146,11 +144,7 @@ class DepartmentDetailView(APIView):
     @extend_schema(
         tags=["Departments"],
         request=None,
-        responses={
-            204: None,
-            404: OpenApiTypes.OBJECT,
-            409: OpenApiTypes.OBJECT,
-        },
+        responses={204: None, 404: OpenApiTypes.OBJECT, 409: OpenApiTypes.OBJECT},
     )
     def delete(self, request, pk):
         department = get_object_or_404(Department, pk=pk)
@@ -158,11 +152,7 @@ class DepartmentDetailView(APIView):
             department.delete()
         except ProtectedError:
             return Response(
-                {
-                    "detail": (
-                        "Department cannot be deleted because it is in use."
-                    )
-                },
+                {"detail": "Department cannot be deleted because it is in use."},
                 status=status.HTTP_409_CONFLICT,
             )
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -179,12 +169,10 @@ class ServiceCategoryListView(APIView):
         return [IsAdminUser()]
 
     @extend_schema(
-        tags=["Services"],
-        responses=ServiceCategorySerializer(many=True),
+        tags=["Services"], responses=ServiceCategorySerializer(many=True)
     )
     def get(self, request):
         categories = ServiceCategory.objects.all()
-
         search_query = request.query_params.get("search", "").strip()
 
         if search_query:
@@ -233,9 +221,7 @@ class ServiceCategoryDetailView(APIView):
     def patch(self, request, pk):
         category = get_object_or_404(ServiceCategory, pk=pk)
         serializer = ServiceCategorySerializer(
-            category,
-            data=request.data,
-            partial=True,
+            category, data=request.data, partial=True
         )
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -269,20 +255,14 @@ class CategoryListView(APIView):
             return [AllowAny()]
         return [IsAdminUser()]
 
-    @extend_schema(
-        tags=["Categories"],
-        responses=CategorySerializer(many=True),
-    )
+    @extend_schema(tags=["Categories"], responses=CategorySerializer(many=True))
     def get(self, request):
         categories = Category.objects.select_related("department").all()
-
         search_query = request.query_params.get("search", "").strip()
         department_id = request.query_params.get("department")
 
         if search_query:
-            categories = categories.filter(
-                name__icontains=search_query,
-            )
+            categories = categories.filter(name__icontains=search_query)
 
         if department_id:
             if not department_id.isdigit():
@@ -290,10 +270,7 @@ class CategoryListView(APIView):
                     {"detail": "Department must be a valid ID."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-
-            categories = categories.filter(
-                department_id=int(department_id),
-            )
+            categories = categories.filter(department_id=int(department_id))
 
         serializer = CategorySerializer(categories, many=True)
         return Response(serializer.data)
@@ -307,19 +284,14 @@ class CategoryListView(APIView):
         serializer = CategorySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         serializer.save()
-        return Response(
-            serializer.data,
-            status=status.HTTP_201_CREATED,
-        )
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
 
 
 class CategoryDetailView(APIView):
     permission_classes = [IsAdminUser]
 
     @extend_schema(
-        tags=["Categories"],
-        request=CategorySerializer,
-        responses=CategorySerializer,
+        tags=["Categories"], request=CategorySerializer, responses=CategorySerializer
     )
     def put(self, request, pk):
         category = get_object_or_404(Category, pk=pk)
@@ -329,16 +301,12 @@ class CategoryDetailView(APIView):
         return Response(serializer.data)
 
     @extend_schema(
-        tags=["Categories"],
-        request=CategorySerializer,
-        responses=CategorySerializer,
+        tags=["Categories"], request=CategorySerializer, responses=CategorySerializer
     )
     def patch(self, request, pk):
         category = get_object_or_404(Category, pk=pk)
         serializer = CategorySerializer(
-            category,
-            data=request.data,
-            partial=True,
+            category, data=request.data, partial=True
         )
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -372,9 +340,7 @@ class SubcategoryListView(APIView):
         responses=SubcategorySerializer(many=True),
     )
     def get(self, request, category_id):
-        subcategories = Subcategory.objects.filter(
-            category_id=category_id,
-        )
+        subcategories = Subcategory.objects.filter(category_id=category_id)
         serializer = SubcategorySerializer(subcategories, many=True)
         return Response(serializer.data)
 
@@ -384,19 +350,17 @@ class SubcategoryListView(APIView):
         responses={201: SubcategorySerializer},
     )
     def post(self, request, category_id):
-        category = get_object_or_404(Category, pk=category_id)
+        get_object_or_404(Category, pk=category_id)
         data = request.data.copy()
         body_category_id = data.get("category")
-        if (
-            body_category_id is not None
-            and str(body_category_id) != str(category_id)
-        ):
+
+        if body_category_id is not None and str(body_category_id) != str(category_id):
             return Response(
                 {"category": ["Category must match the URL."]},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        data["category"] = category.pk
 
+        data["category"] = category_id
         serializer = SubcategorySerializer(data=data)
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -415,7 +379,7 @@ class ServiceSubcategoryListView(APIView):
     )
     def get(self, request, category_id):
         subcategories = ServiceSubcategory.objects.filter(
-            category_id=category_id,
+            category_id=category_id
         ).select_related("category", "category__department")
         serializer = ServiceSubcategorySerializer(subcategories, many=True)
         return Response(serializer.data)
@@ -426,18 +390,17 @@ class ServiceSubcategoryListView(APIView):
         responses={201: ServiceSubcategorySerializer},
     )
     def post(self, request, category_id):
-        category = get_object_or_404(Category, pk=category_id)
+        get_object_or_404(Category, pk=category_id)
         data = request.data.copy()
         body_category_id = data.get("category")
-        if (
-            body_category_id is not None
-            and str(body_category_id) != str(category_id)
-        ):
+
+        if body_category_id is not None and str(body_category_id) != str(category_id):
             return Response(
                 {"category": ["Category must match the URL."]},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        data["category"] = category.pk
+
+        data["category"] = category_id
         serializer = ServiceSubcategorySerializer(data=data)
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -455,8 +418,7 @@ class ServiceSubcategoryDetailView(APIView):
     def put(self, request, pk):
         subcategory = get_object_or_404(ServiceSubcategory, pk=pk)
         serializer = ServiceSubcategorySerializer(
-            subcategory,
-            data=request.data,
+            subcategory, data=request.data
         )
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -470,9 +432,7 @@ class ServiceSubcategoryDetailView(APIView):
     def patch(self, request, pk):
         subcategory = get_object_or_404(ServiceSubcategory, pk=pk)
         serializer = ServiceSubcategorySerializer(
-            subcategory,
-            data=request.data,
-            partial=True,
+            subcategory, data=request.data, partial=True
         )
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -481,11 +441,7 @@ class ServiceSubcategoryDetailView(APIView):
     @extend_schema(
         tags=["Service Subcategories"],
         request=None,
-        responses={
-            204: None,
-            404: OpenApiTypes.OBJECT,
-            409: OpenApiTypes.OBJECT,
-        },
+        responses={204: None, 404: OpenApiTypes.OBJECT, 409: OpenApiTypes.OBJECT},
     )
     def delete(self, request, pk):
         subcategory = get_object_or_404(ServiceSubcategory, pk=pk)
@@ -527,9 +483,7 @@ class SubcategoryDetailView(APIView):
     def patch(self, request, pk):
         subcategory = get_object_or_404(Subcategory, pk=pk)
         serializer = SubcategorySerializer(
-            subcategory,
-            data=request.data,
-            partial=True,
+            subcategory, data=request.data, partial=True
         )
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -558,10 +512,7 @@ class SubcategoryDetailView(APIView):
 
 
 class CampusListView(APIView):
-    @extend_schema(
-        tags=["Campuses"],
-        responses=CampusSerializer(many=True),
-    )
+    @extend_schema(tags=["Campuses"], responses=CampusSerializer(many=True))
     def get(self, request):
         campuses = Campus.objects.all().order_by("name")
         serializer = CampusSerializer(campuses, many=True)
@@ -577,33 +528,23 @@ class IncidentHistoryPagination(PageNumberPagination):
 class IncidentHistoryView(APIView):
     permission_classes = (IsAuthenticated,)
 
-    @extend_schema(
-        tags=["Incidents"],
-    )
+    @extend_schema(tags=["Incidents"])
     def get(self, request):
-        # Administrators can see every incident.
-        # Other authenticated users see only their own incidents.
         if request.user.is_superuser:
             incidents = Incident.objects.all()
         else:
-            incidents = Incident.objects.filter(
-                requester=request.user,
-            )
+            incidents = Incident.objects.filter(requester=request.user)
 
         incidents = incidents.select_related(
-            "category",
-            "subcategory",
-            "campus",
+            "category", "subcategory", "campus"
         ).order_by("-created_at", "-id")
 
         status_filter = request.query_params.get("status", "").strip()
-
         if status_filter:
             valid_statuses = {
                 choice[0]
                 for choice in Incident._meta.get_field("status").choices
             }
-
             if status_filter not in valid_statuses:
                 return Response(
                     {
@@ -614,50 +555,31 @@ class IncidentHistoryView(APIView):
                     },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-
             incidents = incidents.filter(status=status_filter)
 
-        category_filter = request.query_params.get(
-            "category", "",
-        ).strip()
-
+        category_filter = request.query_params.get("category", "").strip()
         if category_filter:
             if not category_filter.isdigit():
                 return Response(
                     {"detail": "Category must be a valid category ID."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-
-            if not Category.objects.filter(
-                id=int(category_filter),
-            ).exists():
+            if not Category.objects.filter(id=int(category_filter)).exists():
                 return Response(
                     {"detail": "Category not found."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-
-            incidents = incidents.filter(
-                category_id=int(category_filter),
-            )
+            incidents = incidents.filter(category_id=int(category_filter))
 
         paginator = IncidentHistoryPagination()
-        page = paginator.paginate_queryset(
-            incidents,
-            request,
-            view=self,
-        )
-
+        page = paginator.paginate_queryset(incidents, request, view=self)
         serializer = IncidentSerializer(page, many=True)
         return paginator.get_paginated_response(serializer.data)
 
 
 class IncidentSubmissionView(APIView):
     permission_classes: ClassVar[list] = [AllowAny]
-    parser_classes: ClassVar[list] = [
-        JSONParser,
-        FormParser,
-        MultiPartParser,
-    ]
+    parser_classes: ClassVar[list] = [JSONParser, FormParser, MultiPartParser]
 
     @extend_schema(
         tags=["Incidents"],
@@ -667,13 +589,8 @@ class IncidentSubmissionView(APIView):
     def post(self, request):
         serializer = IncidentSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-
         subcategory = serializer.validated_data["subcategory"]
 
-        # The form now offers a single dropdown listing every subcategory of
-        # the chosen department, so the category (and department) are derived
-        # from the selected subcategory. Explicit values are still honoured so
-        # older clients keep working.
         category = serializer.validated_data.get("category")
         if category is None:
             category = subcategory.category
@@ -684,7 +601,11 @@ class IncidentSubmissionView(APIView):
 
         if department is None:
             return Response(
-                {"detail": "The selected subcategory is not linked to a department."},
+                {
+                    "detail": (
+                        "The selected subcategory is not linked to a department."
+                    )
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -711,13 +632,8 @@ class IncidentSubmissionView(APIView):
             )
 
         priority, sla = determine_priority_and_sla(subcategory)
-
         incident = serializer.save(
-            requester=(
-                request.user
-                if request.user.is_authenticated
-                else None
-            ),
+            requester=request.user if request.user.is_authenticated else None,
             department=department,
             category=category,
             priority=priority,
@@ -725,8 +641,6 @@ class IncidentSubmissionView(APIView):
             ticket_number=generate_ticket_number(),
         )
 
-        # Notify the user in the backend so the Notifications page has real
-        # rows to read back instead of frontend-invented ones.
         notification_owner = (
             request.user if request.user.is_authenticated else get_default_user()
         )
@@ -737,9 +651,8 @@ class IncidentSubmissionView(APIView):
             category_name=category.name,
         )
 
-        response_serializer = IncidentSerializer(incident)
         return Response(
-            response_serializer.data,
+            IncidentSerializer(incident).data,
             status=status.HTTP_201_CREATED,
         )
 
@@ -754,70 +667,50 @@ class IncidentSubmissionView(APIView):
     )
     def get(self, request):
         incidents = Incident.objects.select_related(
-            "department",
-            "category",
-            "subcategory",
-            "campus",
+            "department", "category", "subcategory", "campus"
         ).order_by("-created_at")
-
-        serializer = IncidentSerializer(incidents, many=True)
-        return Response(serializer.data)
+        return Response(IncidentSerializer(incidents, many=True).data)
 
 
-# PUBLIC TICKET TRACKING
 @extend_schema(
     operation_id="track_ticket",
     tags=["Tickets"],
-    responses={
-        200: OpenApiTypes.OBJECT,
-        404: OpenApiTypes.OBJECT,
-    },
+    responses={200: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT},
 )
 @api_view(["GET"])
 def track_ticket(request, ticket_number):
     try:
         incident = Incident.objects.select_related(
-            "department",
-            "category",
-            "campus",
+            "department", "category", "campus"
         ).get(ticket_number=ticket_number)
 
         progress_messages = {
-            "OPEN": (
-                "Your incident has been received and is awaiting action."
-            ),
-            "IN_PROGRESS": (
-                "Your incident is being worked on by the service team."
-            ),
-            "PENDING": (
-                "Your incident is pending further action or information."
-            ),
+            "OPEN": "Your incident has been received and is awaiting action.",
+            "IN_PROGRESS": "Your incident is being worked on by the service team.",
+            "PENDING": "Your incident is pending further action or information.",
             "RESOLVED": "Your incident has been resolved.",
             "CLOSED": "Your incident has been closed.",
         }
 
-        response_data = {
-            "ticket_number": incident.ticket_number,
-            "title": incident.title,
-            "status": incident.status,
-            "progress_message": progress_messages.get(
-                incident.status,
-                "Please contact the service team for an update.",
-            ),
-            "priority": incident.priority,
-            "sla": incident.sla,
-            "department_name": (
-                incident.department.name
-                if incident.department
-                else None
-            ),
-            "category_name": incident.category.name,
-            "campus_name": incident.campus.name,
-            "last_updated": incident.updated_at,
-        }
-
-        return Response(response_data)
-
+        return Response(
+            {
+                "ticket_number": incident.ticket_number,
+                "title": incident.title,
+                "status": incident.status,
+                "progress_message": progress_messages.get(
+                    incident.status,
+                    "Please contact the service team for an update.",
+                ),
+                "priority": incident.priority,
+                "sla": incident.sla,
+                "department_name": (
+                    incident.department.name if incident.department else None
+                ),
+                "category_name": incident.category.name,
+                "campus_name": incident.campus.name,
+                "last_updated": incident.updated_at,
+            }
+        )
     except Incident.DoesNotExist:
         return Response(
             {"error": "Ticket not found"},
@@ -825,25 +718,15 @@ def track_ticket(request, ticket_number):
         )
 
 
-# ADMIN INCIDENT DETAILS
-@extend_schema(
-    tags=["Incidents"],
-    responses=IncidentSerializer,
-)
+@extend_schema(tags=["Incidents"], responses=IncidentSerializer)
 @api_view(["GET"])
 @permission_classes([IsAdminUser])
 def incident_details(request, ticket_number):
     try:
         incident = Incident.objects.select_related(
-            "department",
-            "category",
-            "subcategory",
-            "campus",
+            "department", "category", "subcategory", "campus"
         ).get(ticket_number=ticket_number)
-
-        serializer = IncidentSerializer(incident)
-        return Response(serializer.data)
-
+        return Response(IncidentSerializer(incident).data)
     except Incident.DoesNotExist:
         return Response(
             {"error": "Incident not found"},
@@ -851,22 +734,14 @@ def incident_details(request, ticket_number):
         )
 
 
-# DOWNLOAD INCIDENT ATTACHMENTS
 @extend_schema(
     tags=["Incidents"],
-    responses={
-        200: OpenApiTypes.OBJECT,
-        404: OpenApiTypes.OBJECT,
-    },
+    responses={200: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT},
 )
 @api_view(["GET"])
 @permission_classes([IsAdminUser])
 def download_incident_attachment(request, attachment_id):
-    attachment = get_object_or_404(
-        IncidentAttachment,
-        pk=attachment_id,
-    )
-
+    attachment = get_object_or_404(IncidentAttachment, pk=attachment_id)
     response = FileResponse(
         attachment.file.open("rb"),
         as_attachment=True,
@@ -877,7 +752,25 @@ def download_incident_attachment(request, attachment_id):
     return response
 
 
-# SERVICE CATALOGUE AND SERVICE REQUEST TICKETS
+@extend_schema(
+    tags=["Services"],
+    responses={200: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT},
+)
+@api_view(["GET"])
+@permission_classes([IsAdminUser])
+def download_service_request_attachment(request, attachment_id):
+    """Allow administrators to download supporting service-request files."""
+    attachment = get_object_or_404(ServiceRequestAttachment, pk=attachment_id)
+    response = FileResponse(
+        attachment.file.open("rb"),
+        as_attachment=True,
+        filename=attachment.original_name,
+        content_type="application/octet-stream",
+    )
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
 @extend_schema(
     tags=["Services"],
     methods=["GET"],
@@ -892,19 +785,18 @@ def download_incident_attachment(request, attachment_id):
     responses={
         201: TicketSerializer,
         400: OpenApiTypes.OBJECT,
+        503: OpenApiTypes.OBJECT,
     },
 )
 @api_view(["GET", "POST"])
+@parser_classes([JSONParser, FormParser, MultiPartParser])
 def create_service(request):
     if request.method == "GET":
         services = Service.objects.select_related(
-            "category",
-            "department",
+            "category", "department"
         ).all()
 
-        search_query = request.query_params.get(
-            "search", "",
-        ).strip()
+        search_query = request.query_params.get("search", "").strip()
         category_id = request.query_params.get("category")
         department_id = request.query_params.get("department")
 
@@ -921,10 +813,7 @@ def create_service(request):
                     {"detail": "Category must be a valid ID."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-
-            services = services.filter(
-                category_id=int(category_id),
-            )
+            services = services.filter(category_id=int(category_id))
 
         if department_id:
             if not department_id.isdigit():
@@ -932,62 +821,54 @@ def create_service(request):
                     {"detail": "Department must be a valid ID."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+            services = services.filter(department_id=int(department_id))
 
-            services = services.filter(
-                department_id=int(department_id),
-            )
-
-        serializer = ServiceSerializer(services, many=True)
-        return Response(serializer.data)
+        return Response(ServiceSerializer(services, many=True).data)
 
     serializer = TicketSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    user = current_user(request)
 
-    if serializer.is_valid():
-        user = current_user(request)
-        ticket = serializer.save(
-            ticket_type="SERVICE",
-            requester=user,
-        )
-
-        # Every submitted request announces itself on the Notifications page.
-        create_ticket_notification(
-            user=user,
-            ticket_number=ticket.ticketNumber,
-            title=ticket.category or "Service request",
-            category_name=ticket.category or "Service desk",
-        )
-
+    try:
+        ticket = serializer.save(ticket_type="SERVICE", requester=user)
+    except MalwareScannerUnavailable:
         return Response(
-            TicketSerializer(ticket).data,
-            status=status.HTTP_201_CREATED,
+            {
+                "detail": (
+                    "File scanning is temporarily unavailable. "
+                    "Please try again later."
+                )
+            },
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
+
+    create_ticket_notification(
+        user=user,
+        ticket_number=ticket.ticketNumber,
+        title=ticket.category or "Service request",
+        category_name=ticket.category or "Service desk",
+    )
 
     return Response(
-        serializer.errors,
-        status=status.HTTP_400_BAD_REQUEST,
+        TicketSerializer(ticket).data,
+        status=status.HTTP_201_CREATED,
     )
 
 
-# HELP CONTENT FOR INFORMATION ICONS
 @extend_schema(
     tags=["FAQs"],
     operation_id="get_help_info",
-    responses={
-        200: OpenApiTypes.OBJECT,
-        404: OpenApiTypes.OBJECT,
-    },
+    responses={200: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT},
 )
 @api_view(["GET"])
 def help_info(request, key):
     """Return one help/information entry by its content key."""
     content = get_info_content(key)
-
     if content is None:
         return Response(
             {"detail": "Help content not found."},
             status=status.HTTP_404_NOT_FOUND,
         )
-
     return Response(content)
 
 
@@ -998,15 +879,10 @@ def help_info(request, key):
 )
 @api_view(["GET"])
 def help_content_list(request):
-    """Return every help/information entry keyed by its content key.
-
-    Complements `help/<key>/` so a client can fetch the whole set in one
-    request when it needs more than one entry.
-    """
+    """Return every help/information entry keyed by its content key."""
     return Response(get_info_content())
 
 
-# DEPARTMENT FAQs
 @extend_schema(
     tags=["FAQs"],
     operation_id="list_department_faqs",
@@ -1014,31 +890,14 @@ def help_content_list(request):
 )
 @api_view(["GET"])
 def department_faqs(request):
-    """Return all department FAQs keyed by department name.
-
-    The frontend resolves a department's FAQs from this single payload so
-    the FAQ content can be maintained in the backend.
-    """
+    """Return all department FAQs keyed by department name."""
     return Response(get_department_faqs())
 
 
-# ---------------------------------------------------------------------------
-# PROFILE, SETTINGS, NOTIFICATIONS, APP INFO AND THE BIN
-# ---------------------------------------------------------------------------
-
-
 class ProfileView(APIView):
-    """The signed-in user's profile together with their account facts.
+    """The signed-in user's profile together with their account facts."""
 
-    The frontend used to keep this in `localStorage`; it now reads and writes
-    it here so the profile, settings and security screens all share one source
-    of truth.
-    """
-
-    @extend_schema(
-        tags=["Profile"],
-        responses=UserProfileSerializer
-    )
+    @extend_schema(tags=["Profile"], responses=UserProfileSerializer)
     def get(self, request):
         user = current_user(request)
         profile = ensure_profile(user)
@@ -1052,12 +911,10 @@ class ProfileView(APIView):
     def patch(self, request):
         user = current_user(request)
         profile = ensure_profile(user)
-
         serializer = UserProfileWriteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
-        # Username and email live on the auth user.
         user_fields = []
         if "username" in data and data["username"] != user.get_username():
             username = data["username"].strip()
@@ -1082,13 +939,7 @@ class ProfileView(APIView):
             user.save(update_fields=user_fields)
 
         profile_fields = [
-            "full_name",
-            "phone",
-            "role",
-            "bio",
-            "avatar",
-            "campus",
-            "department",
+            "full_name", "phone", "role", "bio", "avatar", "campus", "department"
         ]
         update_fields = []
         for field in profile_fields:
@@ -1105,10 +956,7 @@ class ProfileView(APIView):
 class ProfileSettingsView(APIView):
     """Notification, security and appearance preferences for the user."""
 
-    @extend_schema(
-        tags=["Settings"],
-        responses=UserProfileSerializer
-    )
+    @extend_schema(tags=["Settings"], responses=UserProfileSerializer)
     def get(self, request):
         user = current_user(request)
         profile = ensure_profile(user)
@@ -1122,7 +970,6 @@ class ProfileSettingsView(APIView):
     def patch(self, request):
         user = current_user(request)
         profile = ensure_profile(user)
-
         editable = {
             "two_factor": "two_factor",
             "login_alerts": "login_alerts",
@@ -1133,31 +980,23 @@ class ProfileSettingsView(APIView):
             "reduce_motion": "reduce_motion",
             "theme": "theme",
         }
-
         serializer = UserSettingsWriteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
-
         update_fields = []
-        for key, value in data.items():
+        for key, value in serializer.validated_data.items():
             field = editable.get(key)
             if field and getattr(profile, field) != value:
                 setattr(profile, field, value)
                 update_fields.append(field)
-
         if update_fields:
             profile.save(update_fields=update_fields)
-
         return Response(UserProfileSerializer(profile).data)
 
 
 class ProfileSessionListView(APIView):
     """The devices the user is currently signed in on."""
 
-    @extend_schema(
-        tags=["Profile"],
-        responses=UserSessionSerializer(many=True)
-    )
+    @extend_schema(tags=["Profile"], responses=UserSessionSerializer(many=True))
     def get(self, request):
         user = current_user(request)
         ensure_profile(user)
@@ -1168,21 +1007,15 @@ class ProfileSessionListView(APIView):
 class ProfileSessionRevokeView(APIView):
     """Sign a device out. The user's own device cannot be revoked."""
 
-    @extend_schema(
-        tags=["Profile"],
-        request=None,
-        responses={204: None}
-    )
+    @extend_schema(tags=["Profile"], request=None, responses={204: None})
     def delete(self, request, pk):
         user = current_user(request)
         session = get_object_or_404(UserSession, pk=pk, user=user)
-
         if session.is_current:
             return Response(
                 {"detail": "You cannot sign out of this device."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-
         session.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -1198,18 +1031,12 @@ class ProfilePasswordView(APIView):
     def post(self, request):
         user = current_user(request)
         profile = ensure_profile(user)
-
         serializer = PasswordChangeSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-
         current_password = serializer.validated_data["current_password"]
         new_password = serializer.validated_data["new_password"]
 
-        # The seeded demo account has no usable password, so the "current"
-        # password is only verified when one is actually set.
-        if user.has_usable_password() and not user.check_password(
-            current_password
-        ):
+        if user.has_usable_password() and not user.check_password(current_password):
             return Response(
                 {"current_password": ["That password is not correct."]},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -1217,10 +1044,8 @@ class ProfilePasswordView(APIView):
 
         user.set_password(new_password)
         user.save(update_fields=["password"])
-
         profile.password_changed_at = timezone.now()
         profile.save(update_fields=["password_changed_at"])
-
         return Response(
             {
                 "detail": "Password updated.",
@@ -1234,23 +1059,16 @@ class NotificationListView(APIView):
 
     @extend_schema(
         tags=["Notifications"],
-        responses=NotificationSerializer(many=True)
+        responses=NotificationSerializer(many=True),
     )
     def get(self, request):
         user = current_user(request)
         ensure_profile(user)
-        notifications = Notification.objects.filter(
-            Q(user=user) | Q(user__isnull=True)
-        )
+        notifications = Notification.objects.filter(Q(user=user) | Q(user__isnull=True))
         return Response(NotificationSerializer(notifications, many=True).data)
 
-    @extend_schema(
-        tags=["Notifications"],
-        request=None,
-        responses={204: None}
-    )
+    @extend_schema(tags=["Notifications"], request=None, responses={204: None})
     def delete(self, request):
-        """Clear every notification for this user."""
         user = current_user(request)
         Notification.objects.filter(user=user).delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -1267,9 +1085,7 @@ class NotificationReadView(APIView):
     def post(self, request, pk):
         user = current_user(request)
         notification = get_object_or_404(
-            Notification,
-            Q(user=user) | Q(user__isnull=True),
-            pk=pk,
+            Notification, Q(user=user) | Q(user__isnull=True), pk=pk
         )
         if not notification.read:
             notification.read = True
@@ -1287,21 +1103,14 @@ class NotificationReadAllView(APIView):
     )
     def post(self, request):
         user = current_user(request)
-        updated = Notification.objects.filter(
-            Q(user=user),
-            read=False,
-        ).update(read=True)
+        updated = Notification.objects.filter(user=user, read=False).update(read=True)
         return Response({"updated": updated})
 
 
 class NotificationClearView(APIView):
     """Remove every notification for this user."""
 
-    @extend_schema(
-        tags=["Notifications"],
-        request=None,
-        responses={204: None},
-    )
+    @extend_schema(tags=["Notifications"], request=None, responses={204: None})
     def post(self, request):
         user = current_user(request)
         Notification.objects.filter(user=user).delete()
@@ -1311,13 +1120,9 @@ class NotificationClearView(APIView):
 class AppInfoView(APIView):
     """Version, build, support address and legal links for Settings."""
 
-    @extend_schema(
-        tags=["Settings"],
-        responses=AppInfoSerializer,
-    )
+    @extend_schema(tags=["Settings"], responses=AppInfoSerializer)
     def get(self, request):
-        app_info = ensure_app_info()
-        return Response(AppInfoSerializer(app_info).data)
+        return Response(AppInfoSerializer(ensure_app_info()).data)
 
 
 class GeneralFaqListView(APIView):
@@ -1364,13 +1169,7 @@ class PopularDepartmentListView(APIView):
 
 
 class DepartmentSubcategoryListView(APIView):
-    """Every subcategory that belongs to a department.
-
-    The report form offers a single dropdown of a department's subcategories,
-    so this flattens the department -> categories -> subcategories tree into
-    one list. `category` on each row lets the client send the parent category
-    alongside the subcategory when submitting.
-    """
+    """Every subcategory that belongs to a department."""
 
     @extend_schema(
         tags=["Incident Subcategories"],
@@ -1388,46 +1187,25 @@ class DepartmentSubcategoryListView(APIView):
 class BinTicketListView(APIView):
     """Tickets the user moved to the bin. They can only be restored."""
 
-    @extend_schema(
-        tags=["Tickets"],
-        responses={200: OpenApiTypes.OBJECT},
-    )
+    @extend_schema(tags=["Tickets"], responses={200: OpenApiTypes.OBJECT})
     def get(self, request):
         user = current_user(request)
         ensure_profile(user)
-
         incidents = Incident.objects.select_related(
-            "department",
-            "category",
-            "subcategory",
-            "campus",
-        ).filter(
-            owned_tickets_query(request, user),
-            deleted_at__isnull=False,
-        )
-
+            "department", "category", "subcategory", "campus"
+        ).filter(owned_tickets_query(request, user), deleted_at__isnull=False)
         service_tickets = Ticket.objects.select_related("service").filter(
-            owned_tickets_query(request, user),
-            deleted_at__isnull=False,
+            owned_tickets_query(request, user), deleted_at__isnull=False
         )
-
-        items = [
-            serialize_bin_incident(incident) for incident in incidents
-        ] + [
-            serialize_bin_ticket(ticket) for ticket in service_tickets
+        items = [serialize_bin_incident(item) for item in incidents] + [
+            serialize_bin_ticket(item) for item in service_tickets
         ]
-
         items.sort(key=lambda item: item["deletedAt"] or "", reverse=True)
-
         return Response({"count": len(items), "results": items})
 
 
 class TicketBinActionView(APIView):
-    """Move a ticket to the bin, or restore it from the bin.
-
-    There is deliberately no endpoint that permanently deletes a ticket: once
-    it is in the bin it can always be restored.
-    """
+    """Move a ticket to the bin, or restore it from the bin."""
 
     @extend_schema(
         tags=["Tickets"],
@@ -1443,10 +1221,7 @@ class TicketBinActionView(APIView):
 
         user = current_user(request)
         ensure_profile(user)
-
-        incident = Incident.objects.filter(
-            ticket_number=ticket_number,
-        ).first()
+        incident = Incident.objects.filter(ticket_number=ticket_number).first()
         ticket = Ticket.objects.filter(ticketNumber=ticket_number).first()
 
         if incident is None and ticket is None:
@@ -1457,72 +1232,48 @@ class TicketBinActionView(APIView):
 
         target = incident if incident is not None else ticket
         target.deleted_at = timezone.now() if action == "delete" else None
-
         if incident is not None:
             incident.save(update_fields=["deleted_at"])
             payload = serialize_bin_incident(incident)
         else:
             ticket.save(update_fields=["deleted_at"])
             payload = serialize_bin_ticket(ticket)
-
         return Response(payload)
 
 
 class MyTicketListView(APIView):
     """Every live (not binned) ticket the user has raised."""
 
-    @extend_schema(
-        tags=["Tickets"],
-        responses={200: OpenApiTypes.OBJECT},
-    )
+    @extend_schema(tags=["Tickets"], responses={200: OpenApiTypes.OBJECT})
     def get(self, request):
         user = current_user(request)
         ensure_profile(user)
-
         include_binned = request.query_params.get("bin") in {"1", "true"}
-
         incidents = Incident.objects.select_related(
-            "department",
-            "category",
-            "subcategory",
-            "campus",
+            "department", "category", "subcategory", "campus"
         ).filter(owned_tickets_query(request, user))
-
         service_tickets = Ticket.objects.select_related("service").filter(
-            owned_tickets_query(request, user),
+            owned_tickets_query(request, user)
         )
-
         if not include_binned:
             incidents = incidents.filter(deleted_at__isnull=True)
             service_tickets = service_tickets.filter(deleted_at__isnull=True)
-
-        items = [
-            serialize_bin_incident(incident) for incident in incidents
-        ] + [
-            serialize_bin_ticket(ticket) for ticket in service_tickets
+        items = [serialize_bin_incident(item) for item in incidents] + [
+            serialize_bin_ticket(item) for item in service_tickets
         ]
-
         items.sort(key=lambda item: item["createdAt"] or "", reverse=True)
-
         return Response({"count": len(items), "results": items})
 
 
 def serialize_bin_incident(incident):
     """Shared shape for incidents in the ticket list and the bin."""
-
     return {
         "id": incident.ticket_number,
         "kind": "incident",
-        "categoryId": str(
-            incident.department_id or incident.category_id or ""
-        ),
-        "categoryName": (
-            incident.category.name if incident.category_id else ""
-        ),
+        "categoryId": str(incident.department_id or incident.category_id or ""),
+        "categoryName": incident.category.name if incident.category_id else "",
         "title": incident.title,
-        "subcategory": (
-            incident.subcategory.name if incident.subcategory_id else ""
-        ),
+        "subcategory": incident.subcategory.name if incident.subcategory_id else "",
         "location": incident.location,
         "description": incident.description,
         "campus": incident.campus.name if incident.campus_id else "",
@@ -1534,13 +1285,10 @@ def serialize_bin_incident(incident):
 
 def serialize_bin_ticket(ticket):
     """Shared shape for service tickets in the ticket list and the bin."""
-
     return {
         "id": ticket.ticketNumber,
         "kind": "service",
-        "categoryId": str(ticket.service.department_id)
-        if ticket.service_id
-        else "",
+        "categoryId": str(ticket.service.department_id) if ticket.service_id else "",
         "categoryName": ticket.category,
         "title": ticket.category,
         "subcategory": ticket.service.name if ticket.service_id else "",
@@ -1551,6 +1299,7 @@ def serialize_bin_ticket(ticket):
         "createdAt": ticket.createdAt,
         "deletedAt": ticket.deleted_at,
     }
+
 
 @extend_schema(
     tags=["Services"],

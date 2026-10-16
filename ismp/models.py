@@ -7,9 +7,7 @@ import uuid
 class Department(models.Model):
     name = models.CharField(max_length=150, unique=True)
     description = models.TextField(blank=True)
-    # Presentation content for the department. These hold the short label,
-    # tagline and "about" copy shown in the UI so the text lives with the
-    # rest of the catalogue in the backend instead of in the frontend.
+    # Presentation content for the department.
     short_name = models.CharField(max_length=50, blank=True)
     tagline = models.CharField(max_length=200, blank=True)
     about = models.TextField(blank=True)
@@ -255,8 +253,7 @@ class Incident(models.Model):
         default="OPEN",
     )
 
-    # Soft delete. A non-null timestamp means the incident sits in the bin and
-    # can still be restored; it is never destroyed from the user's side.
+    # Soft delete: incidents can be restored from the bin.
     deleted_at = models.DateTimeField(null=True, blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
@@ -332,7 +329,6 @@ class Ticket(models.Model):
     )
 
     # Department responsible for the request.
-    # Nullable to preserve existing tickets and workflows.
     department = models.ForeignKey(
         Department,
         on_delete=models.PROTECT,
@@ -342,7 +338,6 @@ class Ticket(models.Model):
     )
 
     # Campus associated with the request.
-    # Nullable until service-request validation is implemented.
     campus = models.ForeignKey(
         Campus,
         on_delete=models.PROTECT,
@@ -351,7 +346,7 @@ class Ticket(models.Model):
         blank=True,
     )
 
-    # Who raised the request. Nullable so anonymous submissions still work.
+    # Who raised the request.
     requester = models.ForeignKey(
         "auth.User",
         on_delete=models.PROTECT,
@@ -370,7 +365,7 @@ class Ticket(models.Model):
         blank=True,
     )
 
-    # Soft delete, mirroring `Incident.deleted_at`.
+    # Soft delete.
     deleted_at = models.DateTimeField(null=True, blank=True)
 
     createdAt = models.DateTimeField(auto_now_add=True)
@@ -392,23 +387,41 @@ class Ticket(models.Model):
         return self.ticketNumber
 
 
-"""Models backing the profile, settings, notification and bin screens.
+def service_request_attachment_upload_to(instance, filename):
+    """Store service-request evidence under a separate, generated filename."""
+    extension = filename.rsplit(".", 1)[-1].lower()
+    return f"service-request-evidence/{uuid.uuid4().hex}.{extension}"
 
-Everything the frontend used to keep in `localStorage` (the signed-in user's
-profile, their app settings, their notifications and the tickets they moved to
-the bin) lives here instead, so the backend is the single source of truth and
-the UI simply reads it back.
-"""
+
+class ServiceRequestAttachment(models.Model):
+    """A supporting document attached to a service-request ticket."""
+
+    ticket = models.ForeignKey(
+        Ticket,
+        on_delete=models.CASCADE,
+        related_name="attachments",
+    )
+    file = models.FileField(
+        upload_to=service_request_attachment_upload_to,
+    )
+    original_name = models.CharField(max_length=255)
+    content_type = models.CharField(max_length=100)
+    size = models.PositiveBigIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Service request attachment"
+        verbose_name_plural = "Service request attachments"
+
+    def __str__(self):
+        return self.original_name
+
+
+"""Models backing the profile, settings, notification and bin screens."""
 
 
 class UserProfile(models.Model):
-    """The signed-in user's profile plus the authentication facts about them.
-
-    Mirrors `UserProfile` in the frontend's `UserContext` and adds the account
-    security details the Profile and Settings pages display (two-factor state,
-    login alerts, when the password was last changed and when they last signed
-    in).
-    """
+    """The signed-in user's profile and account details."""
 
     ROLE_CHOICES = (
         ("Staff", "Staff"),
@@ -429,7 +442,7 @@ class UserProfile(models.Model):
         related_name="profile",
     )
 
-    # ---------------------------------------------------------------- identity
+    # Identity
     full_name = models.CharField(max_length=150, blank=True)
     phone = models.CharField(max_length=30, blank=True)
     role = models.CharField(
@@ -454,23 +467,22 @@ class UserProfile(models.Model):
         blank=True,
     )
 
-    # Profile photo. Stored as text so it can hold an uploaded file path or the
-    # data URL the browser produced from the file picker.
+    # Profile photo path or data URL.
     avatar = models.TextField(blank=True)
 
-    # -------------------------------------------------- authentication details
+    # Authentication details
     two_factor = models.BooleanField(default=False)
     login_alerts = models.BooleanField(default=True)
     last_login_at = models.DateTimeField(null=True, blank=True)
     password_changed_at = models.DateTimeField(null=True, blank=True)
 
-    # ------------------------------------------------ notification preferences
+    # Notification preferences
     notify_ticket_updates = models.BooleanField(default=True)
     notify_reminders = models.BooleanField(default=True)
     notify_announcements = models.BooleanField(default=True)
     notify_email_digest = models.BooleanField(default=False)
 
-    # -------------------------------------------------------------- appearance
+    # Appearance
     theme = models.CharField(
         max_length=10,
         choices=THEME_CHOICES,
@@ -518,11 +530,7 @@ class UserSession(models.Model):
 
 
 class Notification(models.Model):
-    """A notification shown on the Notifications page.
-
-    A row with no `user` is a broadcast (for example a school announcement)
-    that every user sees.
-    """
+    """A notification shown on the Notifications page."""
 
     KIND_CHOICES = (
         ("ticket", "Ticket"),
@@ -545,7 +553,6 @@ class Notification(models.Model):
     title = models.CharField(max_length=200)
     message = models.TextField(blank=True)
     read = models.BooleanField(default=False)
-    # Optional link back to the ticket that produced the notification.
     ticket_number = models.CharField(max_length=50, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -559,11 +566,7 @@ class Notification(models.Model):
 
 
 class AppInfo(models.Model):
-    """Holds the "About the system" facts shown on the Settings page.
-
-    The version, build, support address and legal links used to be constants
-    inside `Settings.tsx`; they are editable content now.
-    """
+    """Holds the system information shown on the Settings page."""
 
     key = models.SlugField(max_length=50, unique=True, default="default")
     application = models.CharField(max_length=100, default="GreenHill ISMP")
@@ -609,7 +612,7 @@ class LegalLink(models.Model):
 
 
 class GeneralFaq(models.Model):
-    """The "popular"/general FAQs that are not tied to one department."""
+    """The general FAQs not tied to one department."""
 
     question = models.CharField(max_length=300, unique=True)
     answer = models.TextField()
@@ -626,7 +629,7 @@ class GeneralFaq(models.Model):
 
 
 class PopularDepartment(models.Model):
-    """Departments highlighted in the "Popular Category" row of the UI."""
+    """Departments highlighted in the Popular Category row."""
 
     department = models.OneToOneField(
         "Department",
