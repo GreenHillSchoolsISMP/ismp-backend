@@ -97,3 +97,58 @@ def test_create_service_rejects_nonexistent_catalogue_service():
 
     assert response.status_code == 400
     assert "service" in response.data
+
+@pytest.mark.django_db
+def test_get_service_details_returns_requirements_and_form_fields():
+    from ismp.models import Department, ServiceCategory, Service
+
+    department = Department.objects.create(
+        name="ICT Services",
+        description="Technology support",
+    )
+
+    category = ServiceCategory.objects.create(
+        name="Hardware Support",
+        description="Hardware-related services",
+    )
+
+    form_fields = [
+        {
+            "name": "staff_name",
+            "label": "Staff name",
+            "type": "text",
+            "required": True,
+        }
+    ]
+
+    service = Service.objects.create(
+        name="New staff hardware provisioning",
+        description="Request hardware for a new staff member.",
+        category=category,
+        department=department,
+        approval_person="Line Manager",
+        fulfilment_target="2-5 business days",
+        requirements="Provide the staff member's name and role.",
+        eligibility="Available to newly appointed staff.",
+        form_fields=form_fields,
+    )
+
+    response = APIClient().get(
+        f"/api/v1/services/{service.id}/"
+    )
+
+    assert response.status_code == 200, response.data
+    assert response.data["requirements"] == (
+        "Provide the staff member's name and role."
+    )
+    assert response.data["eligibility"] == (
+        "Available to newly appointed staff."
+    )
+    assert response.data["form_fields"] == form_fields
+
+
+@pytest.mark.django_db
+def test_get_service_details_returns_404_for_missing_service():
+    response = APIClient().get("/api/v1/services/999999/")
+
+    assert response.status_code == 404

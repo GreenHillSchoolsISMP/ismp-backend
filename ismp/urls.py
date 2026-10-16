@@ -117,6 +117,12 @@ urlpatterns = [
         views.create_service,
         name="create-service",
     ),
+    path(
+        "services/<int:pk>/",
+        views.service_details,
+        name="service-details",
+    ),
+
 
     path(
         "help/<str:key>/",

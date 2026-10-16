@@ -150,6 +150,23 @@ class Service(models.Model):
     eligibility = models.TextField(blank=True)
     requires_purchase = models.BooleanField(default=False)
 
+    # Defines the service-specific form fields shown to the user.
+    # Each field can include a key, label, type, required flag and options.
+    # Example:
+    # [
+    #     {
+    #         "key": "equipment_needed",
+    #         "label": "Equipment needed",
+    #         "type": "select",
+    #         "required": True,
+    #         "options": ["Laptop", "Monitor", "Keyboard"],
+    #     }
+    # ]
+    form_fields = models.JSONField(
+        default=list,
+        blank=True,
+    )
+
     class Meta:
         verbose_name = "Service"
         verbose_name_plural = "Services"

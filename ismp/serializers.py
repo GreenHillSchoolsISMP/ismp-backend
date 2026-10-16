@@ -87,6 +87,7 @@ class ServiceSerializer(serializers.ModelSerializer):
             "requirements",
             "eligibility",
             "requires_purchase",
+            "form_fields",
         ]
 
 

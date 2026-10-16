@@ -1551,3 +1551,17 @@ def serialize_bin_ticket(ticket):
         "createdAt": ticket.createdAt,
         "deletedAt": ticket.deleted_at,
     }
+
+@extend_schema(
+    tags=["Services"],
+    operation_id="get_service_details",
+    responses={200: ServiceSerializer, 404: OpenApiTypes.OBJECT},
+)
+@api_view(["GET"])
+def service_details(request, pk):
+    """Return details and form fields for one catalogue service."""
+    service = get_object_or_404(
+        Service.objects.select_related("category", "department"),
+        pk=pk,
+    )
+    return Response(ServiceSerializer(service).data)
