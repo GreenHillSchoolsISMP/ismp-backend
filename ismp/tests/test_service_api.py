@@ -1,5 +1,4 @@
 
-
 import pytest
 from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
@@ -101,6 +100,22 @@ def test_create_service_rejects_nonexistent_catalogue_service():
 
     assert response.status_code == 400
     assert "service" in response.data
+
+
+@pytest.mark.django_db
+def test_create_service_returns_validation_errors_for_missing_required_fields():
+    response = APIClient().post(
+        "/api/v1/services/",
+        {
+            "category": "ICT",
+            "reportedBy": "Test User",
+        },
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert "description" in response.data
+    assert isinstance(response.data["description"], list)
 
 
 @pytest.mark.django_db
@@ -230,4 +245,3 @@ def test_service_request_persists_details_and_all_relationships():
     assert response.data["department"] == department.id
     assert response.data["campus"] == campus.id
     assert response.data["service_details"] == service_details
-
