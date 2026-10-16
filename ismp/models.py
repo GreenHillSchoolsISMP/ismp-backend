@@ -314,6 +314,19 @@ class Ticket(models.Model):
         blank=True,
     )
 
+    campus = models.ForeignKey(
+        Campus,
+        on_delete=models.PROTECT,
+        related_name="tickets",
+        null=True,
+        blank=True,
+    )
+
+    required_by = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+
     # Who raised the request. Nullable so anonymous submissions still work.
     requester = models.ForeignKey(
         "auth.User",
