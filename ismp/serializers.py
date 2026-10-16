@@ -3,6 +3,7 @@ import logging
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from rest_framework import serializers
+from drf_spectacular.utils import extend_schema_field
 
 from ismp.filevalidation import (
     validate_attachment_count,
@@ -440,7 +441,7 @@ class UserProfileSerializer(serializers.ModelSerializer):
             "last_login_at",
             "password_changed_at",
         ]
-
+    @extend_schema_field(serializers.CharField())
     def get_initials(self, obj):
         name = obj.full_name or obj.user.get_username()
         parts = [part for part in name.split() if part]
@@ -508,6 +509,13 @@ class AppInfoSerializer(serializers.ModelSerializer):
             "links",
         ]
 
+    @extend_schema_field(
+    serializers.ListField(
+        child=serializers.DictField(
+            child=serializers.CharField(allow_blank=True)
+        )
+      )
+    )
     def get_links(self, obj):
         return [
             {

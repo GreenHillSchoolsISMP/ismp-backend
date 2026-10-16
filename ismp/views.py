@@ -8,7 +8,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.authentication import BasicAuthentication, SessionAuthentication
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.pagination import PageNumberPagination
@@ -574,11 +574,19 @@ class IncidentHistoryPagination(PageNumberPagination):
     max_page_size = 100
 
 
+class IncidentHistoryResponseSerializer(serializers.Serializer):
+    count = serializers.IntegerField()
+    next = serializers.URLField(allow_null=True)
+    previous = serializers.URLField(allow_null=True)
+    results = IncidentSerializer(many=True)
+
+
 class IncidentHistoryView(APIView):
     permission_classes = (IsAuthenticated,)
 
     @extend_schema(
         tags=["Incidents"],
+        responses=IncidentHistoryResponseSerializer,
     )
     def get(self, request):
         # Administrators can see every incident.
@@ -966,8 +974,6 @@ def create_service(request):
         status=status.HTTP_400_BAD_REQUEST,
     )
 
-
-
 @extend_schema(
     operation_id="get_service_request_details",
     tags=["Services"],
@@ -976,7 +982,6 @@ def create_service(request):
         404: OpenApiTypes.OBJECT,
     },
 )
-
 @api_view(["GET"])
 def service_request_details(request, ticket_number):
     """Retrieve a service request if it belongs to the acting user."""
