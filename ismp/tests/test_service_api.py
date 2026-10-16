@@ -25,7 +25,7 @@ def test_create_service_returns_generated_service_ticket():
         f"Response: {response.data}"
     )
 
-    assert response.data["ticketNumber"].startswith("SRV-")
+    assert response.data["ticketNumber"].startswith("REQ-")
     assert response.data["ticket_type"] == "SERVICE"
 
     ticket = Ticket.objects.get(

@@ -330,6 +330,7 @@ class Ticket(models.Model):
     # Soft delete, mirroring `Incident.deleted_at`.
     deleted_at = models.DateTimeField(null=True, blank=True)
 
+    
     createdAt = models.DateTimeField(auto_now_add=True)
     updatedAt = models.DateTimeField(auto_now=True)
 
@@ -338,7 +339,7 @@ class Ticket(models.Model):
             prefix = (
                 "INC"
                 if self.ticket_type == "INCIDENT"
-                else "SRV"
+                else "REQ"
             )
             unique_id = uuid.uuid4().hex.upper()
             self.ticketNumber = f"{prefix}-{unique_id}"

@@ -19,8 +19,8 @@ def test_service_tickets_receive_unique_ticket_numbers():
         reportedBy="Test User",
     )
 
-    assert first_ticket.ticketNumber.startswith("SRV-")
-    assert second_ticket.ticketNumber.startswith("SRV-")
+    assert first_ticket.ticketNumber.startswith("REQ-")
+    assert second_ticket.ticketNumber.startswith("REQ-")
 
     assert first_ticket.ticketNumber != second_ticket.ticketNumber
 
