@@ -330,25 +330,90 @@ class IncidentSerializer(serializers.ModelSerializer):
         return incident
 
 
-class TicketSerializer(serializers.ModelSerializer):
+class ServiceRequestHistorySerializer(serializers.ModelSerializer):
+    service_name = serializers.CharField(
+        source="service.name",
+        read_only=True,
+        allow_null=True,
+    )
+    campus_name = serializers.CharField(
+        source="campus.name",
+        read_only=True,
+        allow_null=True,
+    )
 
     class Meta:
         model = Ticket
-        fields = "__all__"
-        read_only_fields = [
+        fields = [
+            "ticketNumber",
+            "service_name",
+            "createdAt",
+            "campus_name",
+            "status",
+        ]
+
+class TicketSerializer(serializers.ModelSerializer):
+    service_name = serializers.CharField(
+        source="service.name",
+        read_only=True,
+        allow_null=True,
+    )
+
+    campus_name = serializers.CharField(
+        source="campus.name",
+        read_only=True,
+        allow_null=True,
+    )
+
+    class Meta:
+        model = Ticket
+        fields = [
+            "id",
             "ticketNumber",
             "ticket_type",
             "status",
+            "service",
+            "service_name",
+            "requester",
+            "campus",
+            "campus_name",
+            "required_by",
+            "category",
+            "description",
+            "reportedBy",
+            "deleted_at",
+            "createdAt",
+            "updatedAt",
+        ]
+        read_only_fields = [
+            "id",
+            "ticketNumber",
+            "ticket_type",
+            "status",
+            "requester",
+            "service_name",
+            "campus_name",
+            "deleted_at",
             "createdAt",
             "updatedAt",
         ]
 
+    def validate(self, attrs):
+        # Apply these checks when creating a service request.
+        if self.context.get("ticket_type") == "SERVICE":
+            if not attrs.get("service"):
+                raise serializers.ValidationError({
+                    "service": "Select a service."
+                })
 
-# --------------------------------------------------------------------------
+            if not attrs.get("campus"):
+                raise serializers.ValidationError({
+                    "campus": "Select the campus for this request."
+                })
+
+        return attrs
+
 # Profile, settings, notifications and app content
-# --------------------------------------------------------------------------
-
-
 class UserSessionSerializer(serializers.ModelSerializer):
 
     class Meta:

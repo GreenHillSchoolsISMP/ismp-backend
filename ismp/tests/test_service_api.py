@@ -2,16 +2,46 @@ import pytest
 from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
 
-from ismp.models import Department, Service, ServiceCategory, Ticket
+from ismp.models import Department, Service, ServiceCategory, Ticket,  Campus
+
+def create_service_request_dependencies():
+    department = Department.objects.create(
+        name="ICT Services",
+        description="Technology support",
+    )
+
+    service_category = ServiceCategory.objects.create(
+        name="Hardware Support",
+        description="Hardware-related services",
+    )
+
+    service = Service.objects.create(
+        name="Replacement Mouse",
+        description="Request replacement computer accessories.",
+        category=service_category,
+        department=department,
+        approval_person="Line Manager",
+        fulfilment_target="2-5 business days",
+    )
+
+    campus = Campus.objects.create(
+        name="Service Test Campus",
+        location="Kampala",
+    )
+
+    return service, campus
 
 
 @pytest.mark.django_db
 def test_create_service_returns_generated_service_ticket():
     client = APIClient()
+    service, campus = create_service_request_dependencies()
 
     response = client.post(
         "/api/v1/services/",
-        {
+{   
+            "service": service.id,
+            "campus": campus.id,
             "category": "ICT",
             "description": "Request a replacement mouse",
             "reportedBy": "Test User",
@@ -47,6 +77,11 @@ def test_create_service_ticket_links_selected_catalogue_service():
         description="Technology support",
     )
 
+    campus = Campus.objects.create(
+    name="Selected Service Test Campus",
+    location="Kampala",
+    )
+
     category = ServiceCategory.objects.create(
         name="Hardware Support",
         description="Hardware-related services",
@@ -64,6 +99,7 @@ def test_create_service_ticket_links_selected_catalogue_service():
     response = APIClient().post(
         "/api/v1/services/",
         {
+            "campus": campus.id,
             "service": service.id,
             "category": "ICT",
             "description": "Request hardware for a new staff member",
@@ -86,9 +122,13 @@ def test_create_service_ticket_links_selected_catalogue_service():
 def test_service_request_details_returns_saved_request():
     client = APIClient()
 
+    service, campus = create_service_request_dependencies()
+
     create_response = client.post(
         "/api/v1/services/",
         {
+            "service": service.id,
+            "campus": campus.id,
             "category": "ICT",
             "description": "Request a replacement mouse",
             "reportedBy": "Test User",
@@ -129,6 +169,8 @@ def test_service_request_details_returns_404_for_unknown_request():
 def test_user_cannot_retrieve_another_users_service_request():
     User = get_user_model()
 
+    service, campus = create_service_request_dependencies()
+
     owner = User.objects.create_user(
         username="service_owner",
         password="test-password",
@@ -144,6 +186,8 @@ def test_user_cannot_retrieve_another_users_service_request():
     create_response = owner_client.post(
         "/api/v1/services/",
         {
+            "service": service.id,
+            "campus": campus.id,
             "category": "ICT",
             "description": "Private service request",
             "reportedBy": "Service Owner",

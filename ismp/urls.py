@@ -122,7 +122,19 @@ urlpatterns = [
     "services/<str:ticket_number>/",
     views.service_request_details,
     name="service-request-details",
-),
+    ),
+
+    path(
+        "service-requests/",
+        views.ServiceRequestHistoryView.as_view(),
+        name="service-request-history",
+    ),
+
+    path(
+        "service-requests/<str:ticket_number>/",
+        views.service_request_history_details,
+        name="service-request-history-details",
+    ),
 
     path(
         "faqs/",
