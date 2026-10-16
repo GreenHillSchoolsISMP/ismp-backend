@@ -28,6 +28,8 @@ def test_create_service_returns_generated_service_ticket():
 
     assert response.data["ticketNumber"].startswith("REQ-")
     assert response.data["ticket_type"] == "SERVICE"
+    assert response.data["status"] == "OPEN"
+    assert response.data["createdAt"] is not None
 
     ticket = Ticket.objects.get(
         ticketNumber=response.data["ticketNumber"]
@@ -161,3 +163,22 @@ def test_user_cannot_retrieve_another_users_service_request():
     )
 
     assert response.status_code == 404
+
+@pytest.mark.django_db
+def test_create_service_rejects_invalid_submission():
+    client = APIClient()
+
+    response = client.post(
+        "/api/v1/services/",
+        {
+            "category": "ICT",
+            "reportedBy": "Test User",
+        },
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert "description" in response.data
+    assert not Ticket.objects.filter(
+        ticket_type="SERVICE"
+    ).exists()
