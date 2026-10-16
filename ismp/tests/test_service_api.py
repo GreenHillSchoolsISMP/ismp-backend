@@ -1,8 +1,16 @@
 
+
 import pytest
+from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
 
-from ismp.models import Ticket
+from ismp.models import (
+    Campus,
+    Department,
+    Service,
+    ServiceCategory,
+    Ticket,
+)
 
 
 @pytest.mark.django_db
@@ -18,8 +26,6 @@ def test_create_service_returns_generated_service_ticket():
         },
         format="json",
     )
-
-    print("Service API response:", response.data)
 
     assert response.status_code == 201, (
         f"Expected HTTP 201, got {response.status_code}. "
@@ -40,8 +46,6 @@ def test_create_service_returns_generated_service_ticket():
 
 @pytest.mark.django_db
 def test_create_service_ticket_links_selected_catalogue_service():
-    from ismp.models import Department, ServiceCategory, Service
-
     department = Department.objects.create(
         name="ICT Services",
         description="Technology support",
@@ -98,10 +102,9 @@ def test_create_service_rejects_nonexistent_catalogue_service():
     assert response.status_code == 400
     assert "service" in response.data
 
+
 @pytest.mark.django_db
 def test_get_service_details_returns_requirements_and_form_fields():
-    from ismp.models import Department, ServiceCategory, Service
-
     department = Department.objects.create(
         name="ICT Services",
         description="Technology support",
@@ -152,3 +155,79 @@ def test_get_service_details_returns_404_for_missing_service():
     response = APIClient().get("/api/v1/services/999999/")
 
     assert response.status_code == 404
+
+
+@pytest.mark.django_db
+def test_service_request_persists_details_and_all_relationships():
+    User = get_user_model()
+    user = User.objects.create_user(
+        username="service_request_test_user",
+        password="test-password-123",
+    )
+
+    department = Department.objects.create(
+        name="ICT Services",
+        description="Technology support",
+    )
+
+    category = ServiceCategory.objects.create(
+        name="Hardware Support",
+        description="Hardware-related services",
+    )
+
+    service = Service.objects.create(
+        name="New staff hardware provisioning",
+        description="Request hardware for a new staff member.",
+        category=category,
+        department=department,
+        approval_person="Line Manager",
+        fulfilment_target="2-5 business days",
+    )
+
+    campus = Campus.objects.create(
+        name="Main Campus",
+        location="Test location",
+    )
+
+    service_details = {
+        "staff_name": "Alex Test",
+        "equipment": "Laptop",
+        "business_reason": "New staff member",
+    }
+
+    client = APIClient()
+    client.force_authenticate(user=user)
+
+    response = client.post(
+        "/api/v1/services/",
+        {
+            "service": service.id,
+            "department": department.id,
+            "campus": campus.id,
+            "category": "ICT",
+            "description": "Request a laptop for a new staff member.",
+            "reportedBy": "Alex Test",
+            "service_details": service_details,
+        },
+        format="json",
+    )
+
+    assert response.status_code == 201, response.data
+
+    ticket = Ticket.objects.get(
+        ticketNumber=response.data["ticketNumber"],
+    )
+
+    ticket.refresh_from_db()
+
+    assert ticket.service == service
+    assert ticket.department == department
+    assert ticket.campus == campus
+    assert ticket.requester == user
+    assert ticket.service_details == service_details
+
+    assert response.data["service"] == service.id
+    assert response.data["department"] == department.id
+    assert response.data["campus"] == campus.id
+    assert response.data["service_details"] == service_details
+
