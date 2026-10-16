@@ -244,3 +244,40 @@ def test_service_request_history_details_returns_404_for_unknown_request(
     response = client.get(f"{HISTORY_URL}REQ-NOT-FOUND/")
 
     assert response.status_code == 404
+
+
+@pytest.mark.django_db
+def test_history_and_details_return_latest_saved_status(
+    service_request_data,
+):
+    client = APIClient()
+    client.force_authenticate(user=service_request_data["user"])
+
+    # Start with a saved request whose status is OPEN.
+    ticket = service_request_data["user_requests"][0]
+    assert ticket.status == "OPEN"
+
+    # Simulate the status being updated and saved in the database.
+    Ticket.objects.filter(pk=ticket.pk).update(
+        status="RESOLVED",
+    )
+
+    # Confirm the history endpoint returns the latest saved status.
+    history_response = client.get(HISTORY_URL)
+
+    assert history_response.status_code == 200
+
+    history_item = next(
+        item
+        for item in history_response.data["results"]
+        if item["ticketNumber"] == ticket.ticketNumber
+    )
+    assert history_item["status"] == "RESOLVED"
+
+    # Confirm the individual detail endpoint returns the same status.
+    detail_response = client.get(
+        f"{HISTORY_URL}{ticket.ticketNumber}/"
+    )
+
+    assert detail_response.status_code == 200
+    assert detail_response.data["status"] == "RESOLVED"
