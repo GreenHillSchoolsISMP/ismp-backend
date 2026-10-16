@@ -119,6 +119,12 @@ urlpatterns = [
     ),
 
     path(
+    "services/<str:ticket_number>/",
+    views.service_request_details,
+    name="service-request-details",
+),
+
+    path(
         "faqs/",
         views.department_faqs,
         name="department-faqs",

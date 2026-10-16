@@ -967,6 +967,37 @@ def create_service(request):
     )
 
 
+
+@extend_schema(
+    operation_id="get_service_request_details",
+    tags=["Services"],
+    responses={
+        200: TicketSerializer,
+        404: OpenApiTypes.OBJECT,
+    },
+)
+
+@api_view(["GET"])
+def service_request_details(request, ticket_number):
+    """Retrieve a service request if it belongs to the acting user."""
+    user = current_user(request)
+    ensure_profile(user)
+
+    try:
+        ticket = Ticket.objects.select_related("service").filter(
+            owned_tickets_query(request, user),
+            ticket_type="SERVICE",
+            deleted_at__isnull=True,
+        ).get(ticketNumber=ticket_number)
+    except Ticket.DoesNotExist:
+        return Response(
+            {"detail": "Service request not found."},
+            status=status.HTTP_404_NOT_FOUND,
+        )
+
+    return Response(TicketSerializer(ticket).data)
+
+
 # DEPARTMENT FAQs
 @extend_schema(
     tags=["FAQs"],

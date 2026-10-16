@@ -1,7 +1,8 @@
 import pytest
+from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
 
-from ismp.models import Ticket
+from ismp.models import Department, Service, ServiceCategory, Ticket
 
 
 @pytest.mark.django_db
@@ -39,8 +40,6 @@ def test_create_service_returns_generated_service_ticket():
 
 @pytest.mark.django_db
 def test_create_service_ticket_links_selected_catalogue_service():
-    from ismp.models import Department, ServiceCategory, Service
-
     department = Department.objects.create(
         name="ICT Services",
         description="Technology support",
@@ -79,3 +78,86 @@ def test_create_service_ticket_links_selected_catalogue_service():
 
     assert ticket.service == service
     assert response.data["service"] == service.id
+
+
+@pytest.mark.django_db
+def test_service_request_details_returns_saved_request():
+    client = APIClient()
+
+    create_response = client.post(
+        "/api/v1/services/",
+        {
+            "category": "ICT",
+            "description": "Request a replacement mouse",
+            "reportedBy": "Test User",
+        },
+        format="json",
+    )
+
+    assert create_response.status_code == 201
+
+    ticket_number = create_response.data["ticketNumber"]
+
+    response = client.get(
+        f"/api/v1/services/{ticket_number}/"
+    )
+
+    assert response.status_code == 200
+    assert response.data["ticketNumber"] == ticket_number
+    assert response.data["ticket_type"] == "SERVICE"
+    assert response.data["status"] == "OPEN"
+    assert response.data["category"] == "ICT"
+    assert response.data["description"] == (
+        "Request a replacement mouse"
+    )
+    assert response.data["reportedBy"] == "Test User"
+    assert response.data["createdAt"] is not None
+
+
+@pytest.mark.django_db
+def test_service_request_details_returns_404_for_unknown_request():
+    response = APIClient().get(
+        "/api/v1/services/REQ-NOT-FOUND/"
+    )
+
+    assert response.status_code == 404
+
+
+@pytest.mark.django_db
+def test_user_cannot_retrieve_another_users_service_request():
+    User = get_user_model()
+
+    owner = User.objects.create_user(
+        username="service_owner",
+        password="test-password",
+    )
+    other_user = User.objects.create_user(
+        username="other_service_user",
+        password="test-password",
+    )
+
+    owner_client = APIClient()
+    owner_client.force_authenticate(user=owner)
+
+    create_response = owner_client.post(
+        "/api/v1/services/",
+        {
+            "category": "ICT",
+            "description": "Private service request",
+            "reportedBy": "Service Owner",
+        },
+        format="json",
+    )
+
+    assert create_response.status_code == 201
+
+    ticket_number = create_response.data["ticketNumber"]
+
+    other_client = APIClient()
+    other_client.force_authenticate(user=other_user)
+
+    response = other_client.get(
+        f"/api/v1/services/{ticket_number}/"
+    )
+
+    assert response.status_code == 404
