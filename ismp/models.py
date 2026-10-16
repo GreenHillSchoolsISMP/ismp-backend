@@ -346,7 +346,12 @@ class Ticket(models.Model):
         blank=True,
     )
 
-    # Who raised the request.
+    required_by = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+
+    # Who raised the request. Nullable so anonymous submissions still work.
     requester = models.ForeignKey(
         "auth.User",
         on_delete=models.PROTECT,
@@ -368,6 +373,7 @@ class Ticket(models.Model):
     # Soft delete.
     deleted_at = models.DateTimeField(null=True, blank=True)
 
+    
     createdAt = models.DateTimeField(auto_now_add=True)
     updatedAt = models.DateTimeField(auto_now=True)
 
@@ -376,7 +382,7 @@ class Ticket(models.Model):
             prefix = (
                 "INC"
                 if self.ticket_type == "INCIDENT"
-                else "SRV"
+                else "REQ"
             )
             unique_id = uuid.uuid4().hex.upper()
             self.ticketNumber = f"{prefix}-{unique_id}"

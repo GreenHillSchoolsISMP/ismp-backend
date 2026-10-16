@@ -8,7 +8,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.authentication import BasicAuthentication, SessionAuthentication
 from rest_framework.decorators import (
     api_view,
@@ -66,6 +66,7 @@ from .serializers import (
     PopularDepartmentSerializer,
     PopularDepartmentWriteSerializer,
     ServiceCategorySerializer,
+    ServiceRequestHistorySerializer,
     ServiceSubcategorySerializer,
     ServiceSerializer,
     SubcategorySerializer,
@@ -525,10 +526,20 @@ class IncidentHistoryPagination(PageNumberPagination):
     max_page_size = 100
 
 
+class IncidentHistoryResponseSerializer(serializers.Serializer):
+    count = serializers.IntegerField()
+    next = serializers.URLField(allow_null=True)
+    previous = serializers.URLField(allow_null=True)
+    results = IncidentSerializer(many=True)
+
+
 class IncidentHistoryView(APIView):
     permission_classes = (IsAuthenticated,)
 
-    @extend_schema(tags=["Incidents"])
+    @extend_schema(
+        tags=["Incidents"],
+        responses=IncidentHistoryResponseSerializer,
+    )
     def get(self, request):
         if request.user.is_superuser:
             incidents = Incident.objects.all()
@@ -576,6 +587,65 @@ class IncidentHistoryView(APIView):
         serializer = IncidentSerializer(page, many=True)
         return paginator.get_paginated_response(serializer.data)
 
+
+class ServiceRequestHistoryView(APIView):
+    """List the authenticated user's service requests."""
+
+    permission_classes = (IsAuthenticated,)
+
+    @extend_schema(
+        tags=["Services"],
+        responses={200: ServiceRequestHistorySerializer(many=True)},
+    )
+    def get(self, request):
+        service_requests = Ticket.objects.filter(
+            requester=request.user,
+            ticket_type="SERVICE",
+            deleted_at__isnull=True,
+        ).select_related(
+            "service",
+            "campus",
+        ).order_by("-createdAt", "-id")
+
+        status_filter = request.query_params.get(
+            "status", ""
+        ).strip().upper()
+
+        if status_filter:
+            valid_statuses = {
+                choice[0]
+                for choice in Ticket._meta.get_field(
+                    "status"
+                ).choices
+            }
+
+            if status_filter not in valid_statuses:
+                return Response(
+                    {
+                        "detail": (
+                            "Invalid status. Choose from: "
+                            f"{', '.join(sorted(valid_statuses))}."
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            service_requests = service_requests.filter(
+                status=status_filter
+            )
+
+        paginator = IncidentHistoryPagination()
+        page = paginator.paginate_queryset(
+            service_requests,
+            request,
+            view=self,
+        )
+
+        serializer = ServiceRequestHistorySerializer(
+            page,
+            many=True,
+        )
+        return paginator.get_paginated_response(serializer.data)
 
 class IncidentSubmissionView(APIView):
     permission_classes: ClassVar[list] = [AllowAny]
@@ -825,7 +895,10 @@ def create_service(request):
 
         return Response(ServiceSerializer(services, many=True).data)
 
-    serializer = TicketSerializer(data=request.data)
+    serializer = TicketSerializer(
+        data=request.data,
+        context={"ticket_type": "SERVICE"},
+    )
     serializer.is_valid(raise_exception=True)
     user = current_user(request)
 
@@ -854,6 +927,65 @@ def create_service(request):
         status=status.HTTP_201_CREATED,
     )
 
+@extend_schema(
+    operation_id="get_service_request_details",
+    tags=["Services"],
+    responses={
+        200: TicketSerializer,
+        404: OpenApiTypes.OBJECT,
+    },
+)
+@api_view(["GET"])
+def service_request_details(request, ticket_number):
+    """Retrieve a service request if it belongs to the acting user."""
+    user = current_user(request)
+    ensure_profile(user)
+
+    try:
+        ticket = Ticket.objects.select_related("service").filter(
+            owned_tickets_query(request, user),
+            ticket_type="SERVICE",
+            deleted_at__isnull=True,
+        ).get(ticketNumber=ticket_number)
+    except Ticket.DoesNotExist:
+        return Response(
+            {"detail": "Service request not found."},
+            status=status.HTTP_404_NOT_FOUND,
+        )
+
+    return Response(TicketSerializer(ticket).data)
+
+
+@extend_schema(
+    tags=["Services"],
+    operation_id="get_my_service_request_details",
+    responses={
+        200: TicketSerializer,
+        404: OpenApiTypes.OBJECT,
+    },
+)
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def service_request_history_details(request, ticket_number):
+    """Retrieve one service request owned by the authenticated user."""
+
+    try:
+        ticket = Ticket.objects.select_related(
+            "service",
+            "campus",
+        ).get(
+            ticketNumber=ticket_number,
+            requester=request.user,
+            ticket_type="SERVICE",
+            deleted_at__isnull=True,
+        )
+    except Ticket.DoesNotExist:
+        return Response(
+            {"detail": "Service request not found."},
+            status=status.HTTP_404_NOT_FOUND,
+        )
+
+    return Response(TicketSerializer(ticket).data)
 
 @extend_schema(
     tags=["FAQs"],

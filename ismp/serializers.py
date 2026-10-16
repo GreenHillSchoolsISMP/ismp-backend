@@ -1,9 +1,9 @@
-
 import logging
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from rest_framework import serializers
+from drf_spectacular.utils import extend_schema_field
 
 from ismp.filevalidation import (
     validate_attachment_count,
@@ -39,7 +39,6 @@ logger = logging.getLogger(__name__)
 
 
 class DepartmentSerializer(serializers.ModelSerializer):
-
     class Meta:
         model = Department
         fields = [
@@ -53,7 +52,6 @@ class DepartmentSerializer(serializers.ModelSerializer):
 
 
 class ServiceCategorySerializer(serializers.ModelSerializer):
-
     class Meta:
         model = ServiceCategory
         fields = [
@@ -175,7 +173,6 @@ class ServiceSubcategorySerializer(serializers.ModelSerializer):
 
 
 class CampusSerializer(serializers.ModelSerializer):
-
     class Meta:
         model = Campus
         fields = [
@@ -318,9 +315,7 @@ class IncidentSerializer(serializers.ModelSerializer):
                         save=False,
                     )
 
-                    stored_files.append(
-                        (attachment.file.storage, attachment.file.name)
-                    )
+                    stored_files.append((attachment.file.storage, attachment.file.name))
                     attachment.save()
 
         except Exception:
@@ -337,7 +332,53 @@ class IncidentSerializer(serializers.ModelSerializer):
         return incident
 
 
+class ServiceRequestHistorySerializer(serializers.ModelSerializer):
+    service_name = serializers.CharField(
+        source="service.name",
+        read_only=True,
+        allow_null=True,
+    )
+    campus_name = serializers.CharField(
+        source="campus.name",
+        read_only=True,
+        allow_null=True,
+    )
+
+    class Meta:
+        model = Ticket
+        fields = [
+            "ticketNumber",
+            "service_name",
+            "createdAt",
+            "campus_name",
+            "status",
+        ]
+
+
+
 class TicketSerializer(serializers.ModelSerializer):
+    service_name = serializers.CharField(
+        source="service.name",
+        read_only=True,
+        allow_null=True,
+    )
+
+    campus_name = serializers.CharField(
+        source="campus.name",
+        read_only=True,
+        allow_null=True,
+    )
+
+    department = serializers.PrimaryKeyRelatedField(
+        queryset=Department.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+
+    service_details = serializers.JSONField(
+        required=False,
+    )
+
     attachments = serializers.ListField(
         child=serializers.FileField(allow_empty_file=False),
         required=False,
@@ -351,11 +392,37 @@ class TicketSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Ticket
-        fields = "__all__"
-        read_only_fields = [
+        fields = [
+            "id",
             "ticketNumber",
             "ticket_type",
             "status",
+            "service",
+            "service_name",
+            "requester",
+            "department",
+            "campus",
+            "campus_name",
+            "required_by",
+            "category",
+            "description",
+            "reportedBy",
+            "service_details",
+            "attachments",
+            "attachment_count",
+            "deleted_at",
+            "createdAt",
+            "updatedAt",
+        ]
+        read_only_fields = [
+            "id",
+            "ticketNumber",
+            "ticket_type",
+            "status",
+            "requester",
+            "service_name",
+            "campus_name",
+            "deleted_at",
             "createdAt",
             "updatedAt",
             "attachment_count",
@@ -418,8 +485,7 @@ class TicketSerializer(serializers.ModelSerializer):
                         size=uploaded_file.size,
                     )
 
-                    # The model's upload_to function generates a unique
-                    # storage path rather than trusting the original filename.
+                    # The model generates a unique storage path.
                     attachment.file.save(
                         uploaded_file.name,
                         uploaded_file,
@@ -444,14 +510,23 @@ class TicketSerializer(serializers.ModelSerializer):
 
         return ticket
 
+    def validate(self, attrs):
+        # Require a service and campus when creating a service request.
+        if self.context.get("ticket_type") == "SERVICE":
+            if not attrs.get("service"):
+                raise serializers.ValidationError(
+                    {"service": "Select a service."}
+                )
 
-# --------------------------------------------------------------------------
+            if not attrs.get("campus"):
+                raise serializers.ValidationError(
+                    {"campus": "Select the campus for this request."}
+                )
+
+        return attrs
+
 # Profile, settings, notifications and app content
-# --------------------------------------------------------------------------
-
-
 class UserSessionSerializer(serializers.ModelSerializer):
-
     class Meta:
         model = UserSession
         fields = [
@@ -464,7 +539,6 @@ class UserSessionSerializer(serializers.ModelSerializer):
 
 
 class NotificationSerializer(serializers.ModelSerializer):
-
     class Meta:
         model = Notification
         fields = [
@@ -535,6 +609,7 @@ class UserProfileSerializer(serializers.ModelSerializer):
             "password_changed_at",
         ]
 
+    @extend_schema_field(serializers.CharField())
     def get_initials(self, obj):
         name = obj.full_name or obj.user.get_username()
         parts = [part for part in name.split() if part]
@@ -602,6 +677,11 @@ class AppInfoSerializer(serializers.ModelSerializer):
             "links",
         ]
 
+    @extend_schema_field(
+        serializers.ListField(
+            child=serializers.DictField(child=serializers.CharField(allow_blank=True))
+        )
+    )
     def get_links(self, obj):
         return [
             {
@@ -660,7 +740,6 @@ class PasswordChangeSerializer(serializers.Serializer):
 
 
 class GeneralFaqSerializer(serializers.ModelSerializer):
-
     class Meta:
         model = GeneralFaq
         fields = ["id", "question", "answer"]

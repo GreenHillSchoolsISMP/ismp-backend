@@ -12,13 +12,45 @@ from ismp.models import (
 )
 
 
+def create_service_request_dependencies():
+    """Create the service catalogue records required by service tests."""
+    department = Department.objects.create(
+        name="ICT Services",
+        description="Technology support",
+    )
+
+    service_category = ServiceCategory.objects.create(
+        name="Hardware Support",
+        description="Hardware-related services",
+    )
+
+    service = Service.objects.create(
+        name="Replacement Mouse",
+        description="Request replacement computer accessories.",
+        category=service_category,
+        department=department,
+        approval_person="Line Manager",
+        fulfilment_target="2-5 business days",
+    )
+
+    campus = Campus.objects.create(
+        name="Service Test Campus",
+        location="Kampala",
+    )
+
+    return service, campus
+
+
 @pytest.mark.django_db
 def test_create_service_returns_generated_service_ticket():
     client = APIClient()
+    service, campus = create_service_request_dependencies()
 
     response = client.post(
         "/api/v1/services/",
         {
+            "service": service.id,
+            "campus": campus.id,
             "category": "ICT",
             "description": "Request a replacement mouse",
             "reportedBy": "Test User",
@@ -31,11 +63,13 @@ def test_create_service_returns_generated_service_ticket():
         f"Response: {response.data}"
     )
 
-    assert response.data["ticketNumber"].startswith("SRV-")
+    assert response.data["ticketNumber"].startswith("REQ-")
     assert response.data["ticket_type"] == "SERVICE"
+    assert response.data["status"] == "OPEN"
+    assert response.data["createdAt"] is not None
 
     ticket = Ticket.objects.get(
-        ticketNumber=response.data["ticketNumber"]
+        ticketNumber=response.data["ticketNumber"],
     )
 
     assert ticket.category == "ICT"
@@ -48,6 +82,11 @@ def test_create_service_ticket_links_selected_catalogue_service():
     department = Department.objects.create(
         name="ICT Services",
         description="Technology support",
+    )
+
+    campus = Campus.objects.create(
+        name="Selected Service Test Campus",
+        location="Kampala",
     )
 
     category = ServiceCategory.objects.create(
@@ -67,6 +106,7 @@ def test_create_service_ticket_links_selected_catalogue_service():
     response = APIClient().post(
         "/api/v1/services/",
         {
+            "campus": campus.id,
             "service": service.id,
             "category": "ICT",
             "description": "Request hardware for a new staff member",
@@ -87,10 +127,13 @@ def test_create_service_ticket_links_selected_catalogue_service():
 
 @pytest.mark.django_db
 def test_create_service_rejects_nonexistent_catalogue_service():
+    _, campus = create_service_request_dependencies()
+
     response = APIClient().post(
         "/api/v1/services/",
         {
             "service": 999999,
+            "campus": campus.id,
             "category": "ICT",
             "description": "Request hardware for a new staff member",
             "reportedBy": "Test User",
@@ -116,6 +159,117 @@ def test_create_service_returns_validation_errors_for_missing_required_fields():
     assert response.status_code == 400
     assert "description" in response.data
     assert isinstance(response.data["description"], list)
+
+
+@pytest.mark.django_db
+def test_service_request_details_returns_saved_request():
+    client = APIClient()
+    service, campus = create_service_request_dependencies()
+
+    create_response = client.post(
+        "/api/v1/services/",
+        {
+            "service": service.id,
+            "campus": campus.id,
+            "category": "ICT",
+            "description": "Request a replacement mouse",
+            "reportedBy": "Test User",
+        },
+        format="json",
+    )
+
+    assert create_response.status_code == 201, create_response.data
+
+    ticket_number = create_response.data["ticketNumber"]
+
+    response = client.get(
+        f"/api/v1/services/{ticket_number}/",
+    )
+
+    assert response.status_code == 200
+    assert response.data["ticketNumber"] == ticket_number
+    assert response.data["ticket_type"] == "SERVICE"
+    assert response.data["status"] == "OPEN"
+    assert response.data["category"] == "ICT"
+    assert response.data["description"] == (
+        "Request a replacement mouse"
+    )
+    assert response.data["reportedBy"] == "Test User"
+    assert response.data["createdAt"] is not None
+
+
+@pytest.mark.django_db
+def test_service_request_details_returns_404_for_unknown_request():
+    response = APIClient().get(
+        "/api/v1/services/REQ-NOT-FOUND/",
+    )
+
+    assert response.status_code == 404
+
+
+@pytest.mark.django_db
+def test_user_cannot_retrieve_another_users_service_request():
+    User = get_user_model()
+    service, campus = create_service_request_dependencies()
+
+    owner = User.objects.create_user(
+        username="service_owner",
+        password="test-password",
+    )
+    other_user = User.objects.create_user(
+        username="other_service_user",
+        password="test-password",
+    )
+
+    owner_client = APIClient()
+    owner_client.force_authenticate(user=owner)
+
+    create_response = owner_client.post(
+        "/api/v1/services/",
+        {
+            "service": service.id,
+            "campus": campus.id,
+            "category": "ICT",
+            "description": "Private service request",
+            "reportedBy": "Service Owner",
+        },
+        format="json",
+    )
+
+    assert create_response.status_code == 201, create_response.data
+
+    ticket_number = create_response.data["ticketNumber"]
+
+    other_client = APIClient()
+    other_client.force_authenticate(user=other_user)
+
+    response = other_client.get(
+        f"/api/v1/services/{ticket_number}/",
+    )
+
+    assert response.status_code == 404
+
+
+@pytest.mark.django_db
+def test_create_service_rejects_invalid_submission():
+    client = APIClient()
+
+    response = client.post(
+        "/api/v1/services/",
+        {
+            "category": "ICT",
+            "reportedBy": "Test User",
+        },
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert "description" in response.data
+    assert isinstance(response.data["description"], list)
+
+    assert not Ticket.objects.filter(
+        ticket_type="SERVICE",
+    ).exists()
 
 
 @pytest.mark.django_db
@@ -152,7 +306,7 @@ def test_get_service_details_returns_requirements_and_form_fields():
     )
 
     response = APIClient().get(
-        f"/api/v1/services/{service.id}/"
+        f"/api/v1/services/{service.id}/",
     )
 
     assert response.status_code == 200, response.data
@@ -245,6 +399,8 @@ def test_service_request_persists_details_and_all_relationships():
     assert response.data["department"] == department.id
     assert response.data["campus"] == campus.id
     assert response.data["service_details"] == service_details
+
+
 @pytest.mark.django_db
 def test_available_catalogue_service_can_be_submitted():
     department = Department.objects.create(
@@ -255,6 +411,11 @@ def test_available_catalogue_service_can_be_submitted():
     category = ServiceCategory.objects.create(
         name="Hardware Support",
         description="Hardware-related services",
+    )
+
+    campus = Campus.objects.create(
+        name="Main Campus",
+        location="Test location",
     )
 
     service = Service.objects.create(
@@ -270,6 +431,7 @@ def test_available_catalogue_service_can_be_submitted():
         "/api/v1/services/",
         {
             "service": service.id,
+            "campus": campus.id,
             "category": "ICT",
             "description": "Request hardware for a new staff member.",
             "reportedBy": "Test User",

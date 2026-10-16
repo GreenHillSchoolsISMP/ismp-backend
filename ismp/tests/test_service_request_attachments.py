@@ -6,10 +6,13 @@ from django.test import override_settings
 from rest_framework.test import APIClient
 
 from ismp.models import (
+    Campus,
+    Department,
+    Service,
+    ServiceCategory,
     ServiceRequestAttachment,
     Ticket,
 )
-
 
 def make_pdf(name="evidence.pdf", content=b"%PDF-1.7\nTest document"):
     return SimpleUploadedFile(
@@ -17,6 +20,34 @@ def make_pdf(name="evidence.pdf", content=b"%PDF-1.7\nTest document"):
         content,
         content_type="application/pdf",
     )
+
+def create_service_and_campus():
+    """Create the service and campus required for a service request."""
+    department = Department.objects.create(
+        name="ICT Services",
+        description="Technology support",
+    )
+
+    category = ServiceCategory.objects.create(
+        name="Hardware Support",
+        description="Hardware-related services",
+    )
+
+    service = Service.objects.create(
+        name="New staff hardware provisioning",
+        description="Request hardware for a new staff member.",
+        category=category,
+        department=department,
+        approval_person="Line Manager",
+        fulfilment_target="2-5 business days",
+    )
+
+    campus = Campus.objects.create(
+        name="Main Campus",
+        location="Test location",
+    )
+
+    return service, campus
 
 
 @pytest.mark.django_db
@@ -28,11 +59,14 @@ def test_service_request_upload_stores_attachment(monkeypatch):
         lambda uploaded_file: None,
     )
 
+    service, campus = create_service_and_campus()
     client = APIClient()
 
     response = client.post(
         "/api/v1/services/",
         {
+            "service": service.id,
+            "campus": campus.id,
             "category": "ICT",
             "description": "Request a replacement laptop",
             "reportedBy": "Test User",
@@ -98,9 +132,13 @@ def test_service_request_rejects_upload_when_scanner_unavailable(monkeypatch):
         unavailable_scanner,
     )
 
+    service, campus = create_service_and_campus()
+
     response = APIClient().post(
         "/api/v1/services/",
-        {
+        {   
+            "service": service.id,
+            "campus": campus.id,
             "category": "ICT",
             "description": "Request a replacement laptop",
             "reportedBy": "Test User",
@@ -119,6 +157,7 @@ def test_service_request_rejects_upload_when_scanner_unavailable(monkeypatch):
     assert ServiceRequestAttachment.objects.count() == 0
 
 
+
 def create_service_attachment(monkeypatch):
     """Create a service request with one safe test attachment."""
     monkeypatch.setattr(
@@ -126,9 +165,14 @@ def create_service_attachment(monkeypatch):
         lambda uploaded_file: None,
     )
 
+    # Create the service and campus before using their IDs.
+    service, campus = create_service_and_campus()
+
     response = APIClient().post(
         "/api/v1/services/",
         {
+            "service": service.id,
+            "campus": campus.id,
             "category": "ICT",
             "description": "Request a replacement laptop",
             "reportedBy": "Test User",
@@ -144,6 +188,7 @@ def create_service_attachment(monkeypatch):
     )
 
     return ServiceRequestAttachment.objects.get(ticket=ticket)
+
 
 
 @pytest.mark.django_db
