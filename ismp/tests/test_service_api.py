@@ -11,6 +11,13 @@ from ismp.models import (
     Ticket,
 )
 
+VALID_REQUEST_FORM = {
+    "title": "New staff hardware request",
+    "service_location": "ICT Office, Main Campus",
+    "urgency": "MEDIUM",
+    "business_justification": "Required for a newly appointed staff member.",
+}
+
 
 def create_service_request_dependencies():
     """Create the service catalogue records required by service tests."""
@@ -54,6 +61,7 @@ def test_create_service_returns_generated_service_ticket():
             "category": "ICT",
             "description": "Request a replacement mouse",
             "reportedBy": "Test User",
+            **VALID_REQUEST_FORM,
         },
         format="json",
     )
@@ -111,6 +119,7 @@ def test_create_service_ticket_links_selected_catalogue_service():
             "category": "ICT",
             "description": "Request hardware for a new staff member",
             "reportedBy": "Test User",
+            **VALID_REQUEST_FORM,
         },
         format="json",
     )
@@ -137,6 +146,7 @@ def test_create_service_rejects_nonexistent_catalogue_service():
             "category": "ICT",
             "description": "Request hardware for a new staff member",
             "reportedBy": "Test User",
+            **VALID_REQUEST_FORM,
         },
         format="json",
     )
@@ -152,6 +162,7 @@ def test_create_service_returns_validation_errors_for_missing_required_fields():
         {
             "category": "ICT",
             "reportedBy": "Test User",
+            **VALID_REQUEST_FORM,
         },
         format="json",
     )
@@ -174,6 +185,7 @@ def test_service_request_details_returns_saved_request():
             "category": "ICT",
             "description": "Request a replacement mouse",
             "reportedBy": "Test User",
+            **VALID_REQUEST_FORM,
         },
         format="json",
     )
@@ -232,6 +244,7 @@ def test_user_cannot_retrieve_another_users_service_request():
             "category": "ICT",
             "description": "Private service request",
             "reportedBy": "Service Owner",
+            **VALID_REQUEST_FORM,
         },
         format="json",
     )
@@ -259,6 +272,7 @@ def test_create_service_rejects_invalid_submission():
         {
             "category": "ICT",
             "reportedBy": "Test User",
+            **VALID_REQUEST_FORM,
         },
         format="json",
     )
@@ -376,6 +390,7 @@ def test_service_request_persists_details_and_all_relationships():
             "category": "ICT",
             "description": "Request a laptop for a new staff member.",
             "reportedBy": "Alex Test",
+            **VALID_REQUEST_FORM,
             "service_details": service_details,
         },
         format="json",
@@ -435,6 +450,7 @@ def test_available_catalogue_service_can_be_submitted():
             "category": "ICT",
             "description": "Request hardware for a new staff member.",
             "reportedBy": "Test User",
+            **VALID_REQUEST_FORM,
         },
         format="json",
     )

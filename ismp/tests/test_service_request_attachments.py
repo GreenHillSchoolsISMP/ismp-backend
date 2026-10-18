@@ -14,6 +14,14 @@ from ismp.models import (
     Ticket,
 )
 
+VALID_REQUEST_FORM = {
+    "title": "New staff hardware request",
+    "service_location": "ICT Office, Main Campus",
+    "urgency": "MEDIUM",
+    "business_justification": "Required for a newly appointed staff member.",
+}
+
+
 def make_pdf(name="evidence.pdf", content=b"%PDF-1.7\nTest document"):
     return SimpleUploadedFile(
         name,
@@ -70,6 +78,7 @@ def test_service_request_upload_stores_attachment(monkeypatch):
             "category": "ICT",
             "description": "Request a replacement laptop",
             "reportedBy": "Test User",
+            **VALID_REQUEST_FORM,
             "attachments": [make_pdf()],
         },
         format="multipart",
@@ -105,6 +114,7 @@ def test_service_request_rejects_spoofed_attachment():
             "category": "ICT",
             "description": "Request a replacement laptop",
             "reportedBy": "Test User",
+            **VALID_REQUEST_FORM,
             "attachments": [fake_pdf],
         },
         format="multipart",
@@ -142,6 +152,7 @@ def test_service_request_rejects_upload_when_scanner_unavailable(monkeypatch):
             "category": "ICT",
             "description": "Request a replacement laptop",
             "reportedBy": "Test User",
+            **VALID_REQUEST_FORM,
             "attachments": [make_pdf()],
         },
         format="multipart",
@@ -176,6 +187,7 @@ def create_service_attachment(monkeypatch):
             "category": "ICT",
             "description": "Request a replacement laptop",
             "reportedBy": "Test User",
+            **VALID_REQUEST_FORM,
             "attachments": [make_pdf()],
         },
         format="multipart",
