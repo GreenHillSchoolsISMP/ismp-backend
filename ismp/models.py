@@ -304,6 +304,13 @@ class Ticket(models.Model):
         ("RESOLVED", "Resolved"),
     )
 
+    URGENCY_CHOICES = (
+        ("LOW", "Low"),
+        ("MEDIUM", "Medium"),
+        ("HIGH", "High"),
+        ("CRITICAL", "Critical"),
+    )
+
     ticketNumber = models.CharField(
         max_length=50,
         unique=True,
@@ -363,6 +370,17 @@ class Ticket(models.Model):
     category = models.CharField(max_length=100)
     description = models.TextField()
     reportedBy = models.CharField(max_length=255)
+
+    # Service request form fields. Blank so incident tickets and requests
+    # created before this form existed stay valid.
+    title = models.CharField(max_length=200, blank=True)
+    service_location = models.CharField(max_length=255, blank=True)
+    urgency = models.CharField(
+        max_length=20,
+        choices=URGENCY_CHOICES,
+        blank=True,
+    )
+    business_justification = models.TextField(blank=True)
 
     # Service-specific answers supplied for this request.
     service_details = models.JSONField(
