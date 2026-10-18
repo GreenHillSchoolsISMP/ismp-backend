@@ -15,6 +15,7 @@ from ismp.malware_scanning import (
     MalwareScannerUnavailable,
     scan_uploaded_file,
 )
+from ismp.serviceformvalidation import collect_service_detail_errors
 from ismp.models import (
     AppInfo,
     Campus,
@@ -407,6 +408,10 @@ class TicketSerializer(serializers.ModelSerializer):
             "category",
             "description",
             "reportedBy",
+            "title",
+            "service_location",
+            "urgency",
+            "business_justification",
             "service_details",
             "attachments",
             "attachment_count",
@@ -521,6 +526,58 @@ class TicketSerializer(serializers.ModelSerializer):
             if not attrs.get("campus"):
                 raise serializers.ValidationError(
                     {"campus": "Select the campus for this request."}
+                )
+
+            service = attrs["service"]
+            errors = {}
+
+            required_text = {
+                "title": "Enter a title for this request.",
+                "service_location": (
+                    "Enter the location where the service is needed."
+                ),
+                "business_justification": (
+                    "Explain why this service is needed."
+                ),
+            }
+
+            for field, message in required_text.items():
+                value = attrs.get(field)
+
+                if not isinstance(value, str) or not value.strip():
+                    errors[field] = [message]
+
+            if not attrs.get("urgency"):
+                errors["urgency"] = [
+                    "Select the urgency of this request."
+                ]
+
+            if errors:
+                raise serializers.ValidationError(errors)
+
+            # The responsible department always follows the service.
+            department = attrs.get("department")
+
+            if department is None:
+                attrs["department"] = service.department
+            elif department.pk != service.department_id:
+                raise serializers.ValidationError(
+                    {
+                        "department": [
+                            "The responsible department is determined by "
+                            "the selected service."
+                        ]
+                    }
+                )
+
+            detail_errors = collect_service_detail_errors(
+                service,
+                attrs.get("service_details") or {},
+            )
+
+            if detail_errors:
+                raise serializers.ValidationError(
+                    {"service_details": detail_errors}
                 )
 
         return attrs

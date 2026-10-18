@@ -918,7 +918,7 @@ def create_service(request):
     create_ticket_notification(
         user=user,
         ticket_number=ticket.ticketNumber,
-        title=ticket.category or "Service request",
+        title=ticket.title or ticket.category or "Service request",
         category_name=ticket.category or "Service desk",
     )
 
