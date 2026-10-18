@@ -17,6 +17,8 @@ from ismp.models import (
     ServiceSubcategory,
     Service,
     IncidentAttachment,
+    ServiceRequestAttachment,
+    Ticket,
     UserProfile,
     UserSession,
 )
@@ -122,6 +124,100 @@ class IncidentAdmin(admin.ModelAdmin):
         "category",
         "campus",
     )
+
+
+class ServiceRequestAttachmentInline(admin.TabularInline):
+    model = ServiceRequestAttachment
+    extra = 0
+    can_delete = False
+    fields = (
+        "original_name",
+        "content_type",
+        "size",
+        "created_at",
+        "download_link",
+    )
+    readonly_fields = fields
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    @admin.display(description="Evidence")
+    def download_link(self, attachment):
+        if not attachment.pk:
+            return "-"
+        url = reverse(
+            "service-request-attachment-download",
+            args=[attachment.pk],
+        )
+        return format_html('<a href="{}">Download evidence</a>', url)
+
+
+@admin.register(Ticket)
+class TicketAdmin(admin.ModelAdmin):
+    inlines = [ServiceRequestAttachmentInline]
+
+    list_display = (
+        "ticketNumber",
+        "ticket_type",
+        "title",
+        "category",
+        "service",
+        "department",
+        "campus",
+        "urgency",
+        "status",
+        "createdAt",
+    )
+
+    list_filter = (
+        "ticket_type",
+        "status",
+        "urgency",
+        "department",
+        "campus",
+        "createdAt",
+    )
+
+    search_fields = (
+        "ticketNumber",
+        "title",
+        "description",
+        "reportedBy",
+    )
+
+    # The API owns ticket numbers, timestamps and triage state, so the admin
+    # is view-only to keep the two sources of truth from drifting.
+    readonly_fields = (
+        "ticketNumber",
+        "ticket_type",
+        "status",
+        "service",
+        "department",
+        "campus",
+        "required_by",
+        "requester",
+        "category",
+        "description",
+        "reportedBy",
+        "title",
+        "service_location",
+        "urgency",
+        "business_justification",
+        "service_details",
+        "deleted_at",
+        "createdAt",
+        "updatedAt",
+    )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(ServiceCategory)
