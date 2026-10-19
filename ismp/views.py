@@ -77,8 +77,8 @@ from .serializers import (
     PopularDepartmentWriteSerializer,
     ServiceCategorySerializer,
     ServiceRequestHistorySerializer,
-    ServiceSubcategorySerializer,
     ServiceSerializer,
+    ServiceSubcategorySerializer,
     SubcategorySerializer,
     TicketSerializer,
     UserProfileSerializer,
@@ -87,9 +87,12 @@ from .serializers import (
     UserSettingsWriteSerializer,
 )
 
+'''
+Department views that allow listing, creating, updating, and deleting departments.
+These views are accessible to both admin users and the public, with appropriate permissions enforced for each action.
+'''
+
 logger = logging.getLogger(__name__)
-
-
 class DepartmentListView(APIView):
     def get_permissions(self):
         if self.request.method == "GET":
@@ -114,6 +117,10 @@ class DepartmentListView(APIView):
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
 
+'''
+department detail view that allows retrieving, updating, and deleting a single department.
+This view is accessible to both admin users and the public, with appropriate permissions enforced for each action
+'''
 class DepartmentDetailView(APIView):
     """A single department, including its presentation content."""
 
@@ -170,7 +177,9 @@ class DepartmentDetailView(APIView):
             )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
-
+'''
+service category views that allow listing, creating, updating, and deleting service categories.
+'''
 class ServiceCategoryListView(APIView):
     """The service catalogue's categories (used to group services)."""
 
@@ -209,7 +218,10 @@ class ServiceCategoryListView(APIView):
         serializer.save()
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
-
+'''
+service category detail view that allows retrieving, updating, and deleting a single service category.
+This view is accessible to both admin users and the public, with appropriate permissions enforced for each action.
+'''
 class ServiceCategoryDetailView(APIView):
     authentication_classes = [BasicAuthentication, SessionAuthentication]
     permission_classes = [IsAdminUser]
@@ -261,7 +273,10 @@ class ServiceCategoryDetailView(APIView):
             )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
-
+'''
+category views that allow listing, creating, updating, and deleting categories.
+these views are accessible to both admin users and the public, with appropriate permissions enforced for each action.
+'''
 class CategoryListView(APIView):
     def get_permissions(self):
         if self.request.method == "GET":
@@ -271,8 +286,11 @@ class CategoryListView(APIView):
     @extend_schema(tags=["Categories"], responses=CategorySerializer(many=True))
     def get(self, request):
         categories = Category.objects.select_related("department").all()
+
+# Filter categories based on search query and department ID if provided
         search_query = request.query_params.get("search", "").strip()
         department_id = request.query_params.get("department")
+
 
         if search_query:
             categories = categories.filter(name__icontains=search_query)
@@ -299,7 +317,9 @@ class CategoryListView(APIView):
         serializer.save()
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
-
+'''
+Category detail view that allows retrieving, updating, and deleting a single category.
+'''
 class CategoryDetailView(APIView):
     permission_classes = [IsAdminUser]
 
@@ -341,7 +361,7 @@ class CategoryDetailView(APIView):
             )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
-
+# subcategory views that allow listing, creating, updating, and deleting subcategories.
 class SubcategoryListView(APIView):
     def get_permissions(self):
         if self.request.method == "GET":
@@ -380,6 +400,7 @@ class SubcategoryListView(APIView):
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
 
+# service subcategory views that allow listing, creating, updating, and deleting service subcategories. 
 class ServiceSubcategoryListView(APIView):
     def get_permissions(self):
         if self.request.method == "GET":
@@ -420,6 +441,7 @@ class ServiceSubcategoryListView(APIView):
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
 
+# Service subcategory detail view that allows retrieving, updating, and deleting a single service subcategory.
 class ServiceSubcategoryDetailView(APIView):
     permission_classes = [IsAdminUser]
 
@@ -473,6 +495,7 @@ class ServiceSubcategoryDetailView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+# Subcategory detail view that allows retrieving, updating, and deleting a single subcategory.
 class SubcategoryDetailView(APIView):
     permission_classes = [IsAdminUser]
 
@@ -523,7 +546,7 @@ class SubcategoryDetailView(APIView):
             )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
-
+# Campus list view that allows listing all campuses.
 class CampusListView(APIView):
     @extend_schema(tags=["Campuses"], responses=CampusSerializer(many=True))
     def get(self, request):
@@ -531,13 +554,19 @@ class CampusListView(APIView):
         serializer = CampusSerializer(campuses, many=True)
         return Response(serializer.data)
 
-
+'''
+Incident history pagination class. 
+This class defines the pagination settings for incident history views, including page size and maximum page size.
+'''
 class IncidentHistoryPagination(PageNumberPagination):
     page_size = 10
     page_size_query_param = "page_size"
     max_page_size = 100
 
-
+'''
+Serializer for the response of the incident history view. 
+This serializer defines the structure of the response, including the count of incidents, next and previous page URLs, and the list of incident results.
+'''
 class IncidentHistoryResponseSerializer(serializers.Serializer):
     count = serializers.IntegerField()
     next = serializers.URLField(allow_null=True)
@@ -545,6 +574,10 @@ class IncidentHistoryResponseSerializer(serializers.Serializer):
     results = IncidentSerializer(many=True)
 
 
+'''
+Incident history view.
+This view allows authenticated users to retrieve a paginated list of their incident history.
+'''
 class IncidentHistoryView(APIView):
     permission_classes = (IsAuthenticated,)
 
@@ -600,8 +633,11 @@ class IncidentHistoryView(APIView):
         return paginator.get_paginated_response(serializer.data)
 
 
+'''
+Service request history view.
+This view allows authenticated users to retrieve a paginated list of their service requests.
+'''
 class ServiceRequestHistoryView(APIView):
-    """List the authenticated user's service requests."""
 
     permission_classes = (IsAuthenticated,)
 
@@ -659,6 +695,10 @@ class ServiceRequestHistoryView(APIView):
         )
         return paginator.get_paginated_response(serializer.data)
 
+'''
+Incident submission view. This view allows users to submit new incidents. 
+It handles both authenticated and unauthenticated users, validates the submitted data, generates a unique ticket number, and creates a notification for the user.
+'''
 class IncidentSubmissionView(APIView):
     permission_classes: ClassVar[list] = [AllowAny]
     parser_classes: ClassVar[list] = [JSONParser, FormParser, MultiPartParser]
@@ -673,6 +713,10 @@ class IncidentSubmissionView(APIView):
         serializer.is_valid(raise_exception=True)
         subcategory = serializer.validated_data["subcategory"]
 
+        '''
+        The form now offers a single dropdown listing every subcategory of the chosen department.
+        This ensures that the category and department are always consistent with the selected subcategory.
+        '''
         category = serializer.validated_data.get("category")
         if category is None:
             category = subcategory.category
@@ -723,6 +767,10 @@ class IncidentSubmissionView(APIView):
             ticket_number=generate_ticket_number(),
         )
 
+        '''
+        Notify the user in the backend so the Notifications page has real
+        rows to read back instead of frontend-invented ones.
+        '''
         notification_owner = (
             request.user if request.user.is_authenticated else get_default_user()
         )
@@ -799,8 +847,14 @@ def track_ticket(request, ticket_number):
             status=status.HTTP_404_NOT_FOUND,
         )
 
-
-@extend_schema(tags=["Incidents"], responses=IncidentSerializer)
+'''
+This view allows administrators to retrieve the details of a specific incident by its ticket number.
+It includes related information such as department, category, subcategory, and campus.
+'''
+@extend_schema(
+    tags=["Incidents"],
+    responses=IncidentSerializer,
+)
 @api_view(["GET"])
 @permission_classes([IsAdminUser])
 def incident_details(request, ticket_number):
@@ -816,6 +870,10 @@ def incident_details(request, ticket_number):
         )
 
 
+'''
+This view allows administrators to download an attachment associated with a specific incident.
+It retrieves the attachment by its ID and returns it as a file response for download.
+'''
 @extend_schema(
     tags=["Incidents"],
     responses={200: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT},
@@ -853,6 +911,10 @@ def download_service_request_attachment(request, attachment_id):
     return response
 
 
+'''
+This view allows users to list available services and create service tickets.
+It supports filtering services by search query, category, and department.
+'''
 @extend_schema(
     tags=["Services"],
     methods=["GET"],
@@ -1052,9 +1114,11 @@ def _replayed_response(ticket):
         404: OpenApiTypes.OBJECT,
     },
 )
+
+# This view allows users to retrieve the details of a specific service request by its ticket number, ensuring that the request belongs to the acting user.
+# It checks if the ticket exists and is of type "SERVICE" and returns the serialized ticket data if found, or a 404 error if not found.
 @api_view(["GET"])
 def service_request_details(request, ticket_number):
-    """Retrieve a service request if it belongs to the acting user."""
     user = current_user(request)
     ensure_profile(user)
 
@@ -1104,6 +1168,7 @@ def service_request_history_details(request, ticket_number):
 
     return Response(TicketSerializer(ticket).data)
 
+
 @extend_schema(
     tags=["FAQs"],
     operation_id="get_help_info",
@@ -1132,6 +1197,8 @@ def help_content_list(request):
     return Response(get_info_content())
 
 
+# This view allows users to retrieve a list of FAQs for all departments, keyed by department name. 
+# The frontend can use this single payload to resolve a department's FAQs, allowing the FAQ content to be maintained in the backend.
 @extend_schema(
     tags=["FAQs"],
     operation_id="list_department_faqs",
@@ -1143,6 +1210,7 @@ def department_faqs(request):
     return Response(get_department_faqs())
 
 
+# This view allows users to retrieve their profile information, including account facts, and update their profile settings.
 class ProfileView(APIView):
     """The signed-in user's profile together with their account facts."""
 
@@ -1201,9 +1269,11 @@ class ProfileView(APIView):
 
         return Response(UserProfileSerializer(profile).data)
 
-
+'''
+this view allows users to manage their profile settings, 
+including notification preferences, security settings, and appearance options.
+'''
 class ProfileSettingsView(APIView):
-    """Notification, security and appearance preferences for the user."""
 
     @extend_schema(tags=["Settings"], responses=UserProfileSerializer)
     def get(self, request):
@@ -1241,9 +1311,11 @@ class ProfileSettingsView(APIView):
             profile.save(update_fields=update_fields)
         return Response(UserProfileSerializer(profile).data)
 
-
+'''
+This view allows users to view the devices they are currently signed in on,
+providing a list of active sessions associated with their account.
+'''
 class ProfileSessionListView(APIView):
-    """The devices the user is currently signed in on."""
 
     @extend_schema(tags=["Profile"], responses=UserSessionSerializer(many=True))
     def get(self, request):
@@ -1253,8 +1325,11 @@ class ProfileSessionListView(APIView):
         return Response(UserSessionSerializer(sessions, many=True).data)
 
 
+'''
+This view allows users to revoke a specific session, effectively signing out of that device.
+The user's own device cannot be revoked to prevent accidental lockouts.
+'''
 class ProfileSessionRevokeView(APIView):
-    """Sign a device out. The user's own device cannot be revoked."""
 
     @extend_schema(tags=["Profile"], request=None, responses={204: None})
     def delete(self, request, pk):
@@ -1269,8 +1344,11 @@ class ProfileSessionRevokeView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+'''
+This view allows users to change their account password by providing the current password and a new password.
+It validates the current password and updates the user's password if valid, also recording the time of the password change in the user's profile.
+'''
 class ProfilePasswordView(APIView):
-    """Change the account password (current + new)."""
 
     @extend_schema(
         tags=["Profile"],
@@ -1302,9 +1380,11 @@ class ProfilePasswordView(APIView):
             }
         )
 
-
+'''
+This view allows users to retrieve their notifications, including both 
+personal notifications and broadcast notifications.
+'''
 class NotificationListView(APIView):
-    """The user's notifications (their own rows plus broadcasts)."""
 
     @extend_schema(
         tags=["Notifications"],
@@ -1323,8 +1403,11 @@ class NotificationListView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+'''
+This view allows users to mark a specific notification as read,
+updating its read status in the database and returning the updated notification data.
+'''
 class NotificationReadView(APIView):
-    """Mark one notification as read."""
 
     @extend_schema(
         tags=["Notifications"],
@@ -1342,8 +1425,11 @@ class NotificationReadView(APIView):
         return Response(NotificationSerializer(notification).data)
 
 
+'''
+This view allows users to mark all their notifications as read,
+updating the read status of all notifications in the database and returning the count of updated notifications.
+'''
 class NotificationReadAllView(APIView):
-    """Mark every notification as read."""
 
     @extend_schema(
         tags=["Notifications"],
@@ -1356,8 +1442,11 @@ class NotificationReadAllView(APIView):
         return Response({"updated": updated})
 
 
+'''
+This view allows users to clear all their notifications,
+deleting all notifications associated with the user from the database and returning a 204 No Content response
+'''
 class NotificationClearView(APIView):
-    """Remove every notification for this user."""
 
     @extend_schema(tags=["Notifications"], request=None, responses={204: None})
     def post(self, request):
@@ -1365,17 +1454,22 @@ class NotificationClearView(APIView):
         Notification.objects.filter(user=user).delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
-
+'''
+This view allows users to retrieve application information, including version, 
+build number, and other relevant details.
+'''
 class AppInfoView(APIView):
-    """Version, build, support address and legal links for Settings."""
 
     @extend_schema(tags=["Settings"], responses=AppInfoSerializer)
     def get(self, request):
         return Response(AppInfoSerializer(ensure_app_info()).data)
 
 
+'''
+This view allows users to retrieve a list of general FAQs that are not tied to any specific department.
+It provides information on common questions and answers that are relevant to all users.
+'''
 class GeneralFaqListView(APIView):
-    """The general/popular FAQs that are not tied to a department."""
 
     @extend_schema(
         tags=["FAQs"],
@@ -1386,8 +1480,11 @@ class GeneralFaqListView(APIView):
         return Response(GeneralFaqSerializer(faqs, many=True).data)
 
 
+'''
+This view allows users to retrieve a list of popular departments that are highlighted in the "Popular Category" row.
+It provides information on departments that are frequently accessed or requested by users.
+'''
 class PopularDepartmentListView(APIView):
-    """Departments highlighted in the "Popular Category" row."""
 
     def get_permissions(self):
         if self.request.method == "GET":
@@ -1416,7 +1513,6 @@ class PopularDepartmentListView(APIView):
             status=status.HTTP_201_CREATED,
         )
 
-
 class DepartmentSubcategoryListView(APIView):
     """Every subcategory that belongs to a department."""
 
@@ -1433,8 +1529,11 @@ class DepartmentSubcategoryListView(APIView):
         return Response(SubcategorySerializer(subcategories, many=True).data)
 
 
+'''
+This view allows users to retrieve a list of tickets that have been moved to the bin.
+Users can view these tickets and have the option to restore them from the bin.
+'''
 class BinTicketListView(APIView):
-    """Tickets the user moved to the bin. They can only be restored."""
 
     @extend_schema(tags=["Tickets"], responses={200: OpenApiTypes.OBJECT})
     def get(self, request):
@@ -1452,10 +1551,13 @@ class BinTicketListView(APIView):
         items.sort(key=lambda item: item["deletedAt"] or "", reverse=True)
         return Response({"count": len(items), "results": items})
 
-
+'''
+This view allows users to move a ticket to the bin or restore it from the bin.
+Users can perform actions on tickets by specifying the ticket number and the desired action (delete or restore).
+'''
 class TicketBinActionView(APIView):
-    """Move a ticket to the bin, or restore it from the bin."""
 
+    """Move a ticket to the bin, or restore it from the bin."""
     @extend_schema(
         tags=["Tickets"],
         request=None,
@@ -1489,9 +1591,11 @@ class TicketBinActionView(APIView):
             payload = serialize_bin_ticket(ticket)
         return Response(payload)
 
-
+'''
+This view allows users to retrieve a list of every live (not binned) ticket they have raised, including both incidents and service tickets.
+Users can choose to include binned tickets in the response by providing a query parameter.
+'''
 class MyTicketListView(APIView):
-    """Every live (not binned) ticket the user has raised."""
 
     @extend_schema(tags=["Tickets"], responses={200: OpenApiTypes.OBJECT})
     def get(self, request):
@@ -1514,8 +1618,13 @@ class MyTicketListView(APIView):
         return Response({"count": len(items), "results": items})
 
 
+'''
+This function serializes an incident for inclusion in the bin or ticket list.
+'''
 def serialize_bin_incident(incident):
+
     """Shared shape for incidents in the ticket list and the bin."""
+
     return {
         "id": incident.ticket_number,
         "kind": "incident",
@@ -1531,9 +1640,11 @@ def serialize_bin_incident(incident):
         "deletedAt": incident.deleted_at,
     }
 
-
+'''
+This function serializes a service ticket for inclusion in the bin or ticket list.
+It provides a consistent shape for service tickets, including relevant details such as ticket number, category,
+'''
 def serialize_bin_ticket(ticket):
-    """Shared shape for service tickets in the ticket list and the bin."""
     return {
         "id": ticket.ticketNumber,
         "kind": "service",
