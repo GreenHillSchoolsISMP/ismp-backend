@@ -148,6 +148,10 @@ class Service(models.Model):
     eligibility = models.TextField(blank=True)
     requires_purchase = models.BooleanField(default=False)
 
+    # Withdrawn services stay in the catalogue so past requests still resolve
+    # their service, but they can no longer be requested.
+    is_active = models.BooleanField(default=True)
+
     # Defines the service-specific form fields shown to the user.
     # Each field can include a key, label, type, required flag and options.
     # Example:
@@ -299,6 +303,8 @@ class Ticket(models.Model):
     )
 
     STATUS_CHOICES = (
+        ("SUBMITTED", "Submitted"),
+        ("PENDING_APPROVAL", "Pending Approval"),
         ("OPEN", "Open"),
         ("IN_PROGRESS", "In Progress"),
         ("RESOLVED", "Resolved"),
@@ -386,6 +392,24 @@ class Ticket(models.Model):
     service_details = models.JSONField(
         default=dict,
         blank=True,
+    )
+
+    # Replay protection for submission retries. Deliberately nullable: the
+    # unique constraint then only applies to keys a client actually sent,
+    # because Postgres allows many NULLs in a unique column.
+    idempotency_key = models.CharField(
+        max_length=64,
+        unique=True,
+        null=True,
+        blank=True,
+    )
+
+    # Hash of the submitted payload, used to spot retries that did not send
+    # an idempotency key.
+    request_fingerprint = models.CharField(
+        max_length=64,
+        blank=True,
+        db_index=True,
     )
 
     # Soft delete.
