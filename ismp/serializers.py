@@ -1,3 +1,4 @@
+
 import logging
 
 from django.core.exceptions import ValidationError
@@ -67,7 +68,6 @@ class ServiceSerializer(serializers.ModelSerializer):
         source="category.name",
         read_only=True,
     )
-
     department_name = serializers.CharField(
         source="department.name",
         read_only=True,
@@ -116,16 +116,23 @@ class SubcategorySerializer(serializers.ModelSerializer):
         source="category.name",
         read_only=True,
     )
-
     department = serializers.IntegerField(
         source="category.department_id",
         read_only=True,
     )
-
     department_name = serializers.CharField(
         source="category.department.name",
         read_only=True,
         allow_null=True,
+    )
+    priority = serializers.ChoiceField(
+        choices=Subcategory.PRIORITY_CHOICES,
+        required=True,
+    )
+    sla = serializers.CharField(
+        required=True,
+        allow_blank=False,
+        trim_whitespace=True,
     )
 
     class Meta:
@@ -144,9 +151,19 @@ class SubcategorySerializer(serializers.ModelSerializer):
 
 
 class ServiceSubcategorySerializer(serializers.ModelSerializer):
+    priority = serializers.ChoiceField(
+        choices=Subcategory.PRIORITY_CHOICES,
+        required=True,
+    )
+    sla = serializers.CharField(
+        required=True,
+        allow_blank=False,
+        trim_whitespace=True,
+    )
     category_name = serializers.CharField(
         source="category.name",
         read_only=True,
+        allow_null=True,
     )
     department = serializers.IntegerField(
         source="category.department_id",
@@ -174,6 +191,28 @@ class ServiceSubcategorySerializer(serializers.ModelSerializer):
         ]
 
 
+class ServiceCategorySubcategorySerializer(serializers.ModelSerializer):
+    """Serialize subcategories belonging to a service catalogue category."""
+
+    service_category = serializers.PrimaryKeyRelatedField(read_only=True)
+    service_category_name = serializers.CharField(
+        source="service_category.name",
+        read_only=True,
+    )
+
+    class Meta:
+        model = ServiceSubcategory
+        fields = [
+            "id",
+            "name",
+            "priority",
+            "sla",
+            "description",
+            "service_category",
+            "service_category_name",
+        ]
+
+
 class CampusSerializer(serializers.ModelSerializer):
     class Meta:
         model = Campus
@@ -189,38 +228,31 @@ class IncidentSerializer(serializers.ModelSerializer):
         queryset=Department.objects.all(),
         required=False,
     )
-
     category = serializers.PrimaryKeyRelatedField(
         queryset=Category.objects.all(),
         required=False,
     )
-
     department_name = serializers.CharField(
         source="department.name",
         read_only=True,
     )
-
     category_name = serializers.CharField(
         source="category.name",
         read_only=True,
     )
-
     subcategory_name = serializers.CharField(
         source="subcategory.name",
         read_only=True,
     )
-
     campus_name = serializers.CharField(
         source="campus.name",
         read_only=True,
     )
-
     attachments = serializers.ListField(
         child=serializers.FileField(allow_empty_file=False),
         required=False,
         write_only=True,
     )
-
     attachment_count = serializers.IntegerField(
         source="attachments.count",
         read_only=True,
@@ -253,7 +285,6 @@ class IncidentSerializer(serializers.ModelSerializer):
             "attachments",
             "attachment_count",
         ]
-
         read_only_fields = [
             "department_name",
             "category_name",
@@ -310,14 +341,14 @@ class IncidentSerializer(serializers.ModelSerializer):
                         content_type=uploaded_file.content_type,
                         size=uploaded_file.size,
                     )
-
                     attachment.file.save(
                         uploaded_file.name,
                         uploaded_file,
                         save=False,
                     )
-
-                    stored_files.append((attachment.file.storage, attachment.file.name))
+                    stored_files.append(
+                        (attachment.file.storage, attachment.file.name)
+                    )
                     attachment.save()
 
         except Exception:
@@ -357,36 +388,28 @@ class ServiceRequestHistorySerializer(serializers.ModelSerializer):
         ]
 
 
-
 class TicketSerializer(serializers.ModelSerializer):
     service_name = serializers.CharField(
         source="service.name",
         read_only=True,
         allow_null=True,
     )
-
     campus_name = serializers.CharField(
         source="campus.name",
         read_only=True,
         allow_null=True,
     )
-
     department = serializers.PrimaryKeyRelatedField(
         queryset=Department.objects.all(),
         required=False,
         allow_null=True,
     )
-
-    service_details = serializers.JSONField(
-        required=False,
-    )
-
+    service_details = serializers.JSONField(required=False)
     attachments = serializers.ListField(
         child=serializers.FileField(allow_empty_file=False),
         required=False,
         write_only=True,
     )
-
     attachment_count = serializers.IntegerField(
         source="attachments.count",
         read_only=True,
@@ -475,8 +498,7 @@ class TicketSerializer(serializers.ModelSerializer):
             )
 
         if ticket_type == "SERVICE":
-            # Attribution and the opening status belong to the server, so a
-            # client cannot claim a request on someone else's behalf.
+            # Attribution and opening status belong to the server.
             acting_user = self.context.get("acting_user")
 
             if acting_user is None:
@@ -491,7 +513,6 @@ class TicketSerializer(serializers.ModelSerializer):
             needs_approval = (
                 service is not None and service.requires_purchase
             )
-
             validated_data.setdefault(
                 "status",
                 "PENDING_APPROVAL" if needs_approval else "SUBMITTED",
@@ -514,14 +535,11 @@ class TicketSerializer(serializers.ModelSerializer):
                         content_type=uploaded_file.content_type,
                         size=uploaded_file.size,
                     )
-
-                    # The model generates a unique storage path.
                     attachment.file.save(
                         uploaded_file.name,
                         uploaded_file,
                         save=False,
                     )
-
                     stored_files.append(
                         (attachment.file.storage, attachment.file.name)
                     )
@@ -541,7 +559,6 @@ class TicketSerializer(serializers.ModelSerializer):
         return ticket
 
     def validate(self, attrs):
-        # Require a service and campus when creating a service request.
         if self.context.get("ticket_type") == "SERVICE":
             if not attrs.get("service"):
                 raise serializers.ValidationError(
@@ -565,7 +582,6 @@ class TicketSerializer(serializers.ModelSerializer):
                 )
 
             errors = {}
-
             required_text = {
                 "title": "Enter a title for this request.",
                 "service_location": (
@@ -578,7 +594,6 @@ class TicketSerializer(serializers.ModelSerializer):
 
             for field, message in required_text.items():
                 value = attrs.get(field)
-
                 if not isinstance(value, str) or not value.strip():
                     errors[field] = [message]
 
@@ -590,9 +605,8 @@ class TicketSerializer(serializers.ModelSerializer):
             if errors:
                 raise serializers.ValidationError(errors)
 
-            # The responsible department always follows the service.
+            # The responsible department always follows the selected service.
             department = attrs.get("department")
-
             if department is None:
                 attrs["department"] = service.department
             elif department.pk != service.department_id:
@@ -609,7 +623,6 @@ class TicketSerializer(serializers.ModelSerializer):
                 service,
                 attrs.get("service_details") or {},
             )
-
             if detail_errors:
                 raise serializers.ValidationError(
                     {"service_details": detail_errors}
@@ -617,7 +630,9 @@ class TicketSerializer(serializers.ModelSerializer):
 
         return attrs
 
+
 # Profile, settings, notifications and app content
+
 class UserSessionSerializer(serializers.ModelSerializer):
     class Meta:
         model = UserSession
@@ -649,19 +664,16 @@ class UserProfileSerializer(serializers.ModelSerializer):
 
     username = serializers.CharField(read_only=True)
     email = serializers.CharField(read_only=True)
-
     campus_name = serializers.CharField(
         source="campus.name",
         read_only=True,
         allow_null=True,
     )
-
     department_name = serializers.CharField(
         source="department.name",
         read_only=True,
         allow_null=True,
     )
-
     initials = serializers.SerializerMethodField()
 
     class Meta:
@@ -705,10 +717,12 @@ class UserProfileSerializer(serializers.ModelSerializer):
     def get_initials(self, obj):
         name = obj.full_name or obj.user.get_username()
         parts = [part for part in name.split() if part]
+
         if not parts:
             return "GH"
         if len(parts) == 1:
             return parts[0][:2].upper()
+
         return (parts[0][0] + parts[-1][0]).upper()
 
 
@@ -752,7 +766,10 @@ class UserProfileWriteSerializer(serializers.Serializer):
         required=False,
         allow_blank=False,
     )
-    email = serializers.EmailField(required=False, allow_blank=False)
+    email = serializers.EmailField(
+        required=False,
+        allow_blank=False,
+    )
 
 
 class AppInfoSerializer(serializers.ModelSerializer):
@@ -771,7 +788,9 @@ class AppInfoSerializer(serializers.ModelSerializer):
 
     @extend_schema_field(
         serializers.ListField(
-            child=serializers.DictField(child=serializers.CharField(allow_blank=True))
+            child=serializers.DictField(
+                child=serializers.CharField(allow_blank=True)
+            )
         )
     )
     def get_links(self, obj):
@@ -796,6 +815,7 @@ class UserSettingsWriteSerializer(serializers.Serializer):
     notify_announcements = serializers.BooleanField(required=False)
     notify_email_digest = serializers.BooleanField(required=False)
     reduce_motion = serializers.BooleanField(required=False)
+
     theme = serializers.ChoiceField(
         choices=UserProfile.THEME_CHOICES,
         required=False,
@@ -838,8 +858,14 @@ class GeneralFaqSerializer(serializers.ModelSerializer):
 
 
 class PopularDepartmentSerializer(serializers.ModelSerializer):
-    id = serializers.IntegerField(source="department.id", read_only=True)
-    name = serializers.CharField(source="department.name", read_only=True)
+    id = serializers.IntegerField(
+        source="department.id",
+        read_only=True,
+    )
+    name = serializers.CharField(
+        source="department.name",
+        read_only=True,
+    )
     short_name = serializers.CharField(
         source="department.short_name",
         read_only=True,
@@ -870,10 +896,13 @@ class PopularDepartmentWriteSerializer(serializers.ModelSerializer):
         popular_entries = PopularDepartment.objects.filter(
             department=department,
         )
+
         if self.instance is not None:
             popular_entries = popular_entries.exclude(pk=self.instance.pk)
+
         if popular_entries.exists():
             raise serializers.ValidationError(
                 "This department is already marked as popular."
             )
+
         return department

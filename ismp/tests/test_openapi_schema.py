@@ -5,7 +5,6 @@ from rest_framework.test import APIClient
 
 @pytest.mark.django_db
 def test_openapi_schema_contains_incident_submission_endpoint():
-
     client = APIClient()
 
     response = client.get(
@@ -18,7 +17,6 @@ def test_openapi_schema_contains_incident_submission_endpoint():
     schema = response.json()
 
     assert "/api/v1/incidents/" in schema["paths"]
-
     assert "post" in schema["paths"]["/api/v1/incidents/"]
 
 
@@ -64,22 +62,22 @@ def test_openapi_schema_groups_endpoints_by_resource():
     ]
 
     assert [tag["name"] for tag in schema["tags"]] == expected_tags
-    assert {
+
+    actual_tags = {
         tag
         for path, operations in schema["paths"].items()
         if path.startswith("/api/v1/")
         for operation in operations.values()
         if isinstance(operation, dict) and "operationId" in operation
         for tag in operation.get("tags", [])
-    } == set(expected_tags)
+    }
+
+    assert actual_tags == set(expected_tags)
 
 
 @pytest.mark.django_db
 def test_openapi_schema_documents_incident_request_body():
-
-    client = APIClient()
-
-    response = client.get(
+    response = APIClient().get(
         "/schema/",
         HTTP_ACCEPT="application/json",
     )
@@ -87,7 +85,6 @@ def test_openapi_schema_documents_incident_request_body():
     assert response.status_code == 200
 
     schema = response.json()
-
     incident_endpoint = schema["paths"]["/api/v1/incidents/"]["post"]
 
     assert "requestBody" in incident_endpoint
@@ -95,10 +92,7 @@ def test_openapi_schema_documents_incident_request_body():
 
 @pytest.mark.django_db
 def test_openapi_schema_documents_incident_response():
-
-    client = APIClient()
-
-    response = client.get(
+    response = APIClient().get(
         "/schema/",
         HTTP_ACCEPT="application/json",
     )
@@ -106,7 +100,6 @@ def test_openapi_schema_documents_incident_response():
     assert response.status_code == 200
 
     schema = response.json()
-
     incident_endpoint = schema["paths"]["/api/v1/incidents/"]["post"]
 
     assert "201" in incident_endpoint["responses"]
@@ -114,10 +107,7 @@ def test_openapi_schema_documents_incident_response():
 
 @pytest.mark.django_db
 def test_openapi_schema_incident_response_uses_incident_schema():
-
-    client = APIClient()
-
-    response = client.get(
+    response = APIClient().get(
         "/schema/",
         HTTP_ACCEPT="application/json",
     )
@@ -125,24 +115,18 @@ def test_openapi_schema_incident_response_uses_incident_schema():
     assert response.status_code == 200
 
     schema = response.json()
-
     incident_endpoint = schema["paths"]["/api/v1/incidents/"]["post"]
 
     response_schema = incident_endpoint["responses"]["201"]["content"][
         "application/json"
     ]["schema"]
 
-    assert "$ref" in response_schema
-
     assert response_schema["$ref"] == "#/components/schemas/Incident"
 
 
 @pytest.mark.django_db
 def test_openapi_schema_documents_category_response():
-
-    client = APIClient()
-
-    response = client.get(
+    response = APIClient().get(
         "/schema/",
         HTTP_ACCEPT="application/json",
     )
@@ -150,7 +134,6 @@ def test_openapi_schema_documents_category_response():
     assert response.status_code == 200
 
     schema = response.json()
-
     category_endpoint = schema["paths"]["/api/v1/categories/"]["get"]
 
     assert "200" in category_endpoint["responses"]
@@ -158,8 +141,6 @@ def test_openapi_schema_documents_category_response():
     response_schema = category_endpoint["responses"]["200"]["content"][
         "application/json"
     ]["schema"]
-
-    assert "$ref" in response_schema["items"]
 
     assert response_schema["items"]["$ref"] == "#/components/schemas/Category"
 
@@ -172,6 +153,7 @@ def test_openapi_schema_documents_category_write_operations():
     )
 
     assert response.status_code == 200
+
     schema = response.json()
 
     collection_operations = schema["paths"]["/api/v1/categories/"]
@@ -194,6 +176,7 @@ def test_openapi_schema_documents_department_write_operations():
     )
 
     assert response.status_code == 200
+
     paths = response.json()["paths"]
 
     department_collection = paths["/api/v1/departments/"]
@@ -201,7 +184,7 @@ def test_openapi_schema_documents_department_write_operations():
     assert "201" in department_collection["post"]["responses"]
 
     department_detail = paths["/api/v1/departments/{id}/"]
-    assert {"get", "put", "patch", "delete"} == set(department_detail)
+    assert set(department_detail) == {"get", "put", "patch", "delete"}
     assert all(
         operation["tags"] == ["Departments"]
         for operation in department_detail.values()
@@ -216,9 +199,11 @@ def test_openapi_schema_documents_popular_department_post():
     )
 
     assert response.status_code == 200
+
     popular_department_operations = response.json()["paths"][
         "/api/v1/departments/popular/"
     ]
+
     assert popular_department_operations["post"]["tags"] == ["Departments"]
     assert "requestBody" in popular_department_operations["post"]
     assert "201" in popular_department_operations["post"]["responses"]
@@ -232,7 +217,9 @@ def test_openapi_schema_documents_incident_and_service_subcategory_writes():
     )
 
     assert response.status_code == 200
-    paths = response.json()["paths"]
+
+    schema = response.json()
+    paths = schema["paths"]
 
     incident_subcategories = paths[
         "/api/v1/categories/{category_id}/subcategories/"
@@ -249,9 +236,7 @@ def test_openapi_schema_documents_incident_and_service_subcategory_writes():
     )
 
     service_categories = paths["/api/v1/service-categories/"]
-    assert service_categories["post"]["tags"] == [
-        "Services"
-    ]
+    assert service_categories["post"]["tags"] == ["Services"]
     assert service_categories["post"].get("security", []) == []
 
     service_category_detail = paths["/api/v1/service-categories/{id}/"]
@@ -265,21 +250,21 @@ def test_openapi_schema_documents_incident_and_service_subcategory_writes():
     service_subcategories = paths[
         "/api/v1/categories/{category_id}/service-subcategories/"
     ]
-    assert service_subcategories["get"]["tags"] == [
-        "Service Subcategories"
-    ]
-    assert service_subcategories["post"]["tags"] == [
-        "Service Subcategories"
-    ]
-    request_schema = service_subcategories["post"]["requestBody"][
-        "content"
-    ]["application/json"]["schema"]
+    assert service_subcategories["get"]["tags"] == ["Service Subcategories"]
+    assert service_subcategories["post"]["tags"] == ["Service Subcategories"]
+
+    request_schema = service_subcategories["post"]["requestBody"]["content"][
+        "application/json"
+    ]["schema"]
+
     assert request_schema["$ref"] == (
         "#/components/schemas/ServiceSubcategory"
     )
-    service_subcategory_schema = response.json()["components"]["schemas"][
+
+    service_subcategory_schema = schema["components"]["schemas"][
         "ServiceSubcategory"
     ]
+
     assert {
         "name",
         "priority",
@@ -287,9 +272,11 @@ def test_openapi_schema_documents_incident_and_service_subcategory_writes():
         "description",
         "category",
     }.issubset(service_subcategory_schema["properties"])
-    assert {"name", "priority", "sla"} <= set(
-        service_subcategory_schema["required"]
-    )
+
+        # Name, priority, and SLA are required when creating a service subcategory.
+    assert "name" in service_subcategory_schema["required"]
+    assert "priority" in service_subcategory_schema["required"]
+    assert "sla" in service_subcategory_schema["required"]
 
     service_subcategory_detail = paths[
         "/api/v1/service-subcategories/{id}/"
@@ -303,10 +290,7 @@ def test_openapi_schema_documents_incident_and_service_subcategory_writes():
 
 @pytest.mark.django_db
 def test_openapi_schema_documents_subcategory_response():
-
-    client = APIClient()
-
-    response = client.get(
+    response = APIClient().get(
         "/schema/",
         HTTP_ACCEPT="application/json",
     )
@@ -325,8 +309,6 @@ def test_openapi_schema_documents_subcategory_response():
         "application/json"
     ]["schema"]
 
-    assert "$ref" in response_schema["items"]
-
     assert response_schema["items"]["$ref"] == (
         "#/components/schemas/Subcategory"
     )
@@ -334,10 +316,7 @@ def test_openapi_schema_documents_subcategory_response():
 
 @pytest.mark.django_db
 def test_openapi_schema_documents_service_request():
-
-    client = APIClient()
-
-    response = client.get(
+    response = APIClient().get(
         "/schema/",
         HTTP_ACCEPT="application/json",
     )
@@ -357,7 +336,6 @@ def test_openapi_schema_documents_service_request():
     ]["schema"]
 
     assert request_schema["$ref"] == "#/components/schemas/Ticket"
-
     assert "201" in service_endpoint["responses"]
 
     response_schema = service_endpoint["responses"]["201"]["content"][
@@ -366,12 +344,10 @@ def test_openapi_schema_documents_service_request():
 
     assert response_schema["$ref"] == "#/components/schemas/Ticket"
 
-# Edge case tests for incident history endpoint in OpenAPI schema.
+
 @pytest.mark.django_db
 def test_openapi_schema_documents_incident_history_endpoint():
-    client = APIClient()
-
-    response = client.get(
+    response = APIClient().get(
         "/schema/",
         HTTP_ACCEPT="application/json",
     )
@@ -379,7 +355,6 @@ def test_openapi_schema_documents_incident_history_endpoint():
     assert response.status_code == 200
 
     schema = response.json()
-
     history_path = "/api/v1/incidents/history/"
 
     assert history_path in schema["paths"]
