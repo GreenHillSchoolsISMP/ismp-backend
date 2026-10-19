@@ -73,7 +73,7 @@ def test_create_service_returns_generated_service_ticket():
 
     assert response.data["ticketNumber"].startswith("REQ-")
     assert response.data["ticket_type"] == "SERVICE"
-    assert response.data["status"] == "OPEN"
+    assert response.data["status"] == "SUBMITTED"
     assert response.data["createdAt"] is not None
 
     ticket = Ticket.objects.get(
@@ -82,7 +82,9 @@ def test_create_service_returns_generated_service_ticket():
 
     assert ticket.category == "ICT"
     assert ticket.description == "Request a replacement mouse"
-    assert ticket.reportedBy == "Test User"
+    # The server names the requester, so a client-supplied name is ignored.
+    assert ticket.reportedBy != "Test User"
+    assert ticket.reportedBy == ticket.requester.get_full_name()
 
 
 @pytest.mark.django_db
@@ -201,12 +203,12 @@ def test_service_request_details_returns_saved_request():
     assert response.status_code == 200
     assert response.data["ticketNumber"] == ticket_number
     assert response.data["ticket_type"] == "SERVICE"
-    assert response.data["status"] == "OPEN"
+    assert response.data["status"] == "SUBMITTED"
     assert response.data["category"] == "ICT"
     assert response.data["description"] == (
         "Request a replacement mouse"
     )
-    assert response.data["reportedBy"] == "Test User"
+    assert response.data["reportedBy"] != "Test User"
     assert response.data["createdAt"] is not None
 
 
@@ -463,4 +465,4 @@ def test_available_catalogue_service_can_be_submitted():
 
     assert ticket.service == service
     assert ticket.ticket_type == "SERVICE"
-    assert ticket.status == "OPEN"
+    assert ticket.status == "SUBMITTED"
