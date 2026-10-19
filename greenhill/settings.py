@@ -209,6 +209,12 @@ REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
 
+# How long an identical service-request submission counts as a retry rather
+# than a new request, when the client sends no Idempotency-Key header.
+SERVICE_REQUEST_IDEMPOTENCY_WINDOW = int(
+    os.environ.get("SERVICE_REQUEST_IDEMPOTENCY_WINDOW", "600")
+)
+
 SPECTACULAR_SETTINGS = {
     "TITLE": "Greenhill ISMP API",
     "DESCRIPTION": "A platform to report incidents and request services for Greenhill Schools.",
