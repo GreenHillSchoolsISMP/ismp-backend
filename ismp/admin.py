@@ -205,6 +205,8 @@ class TicketAdmin(admin.ModelAdmin):
         "urgency",
         "business_justification",
         "service_details",
+        "idempotency_key",
+        "request_fingerprint",
         "deleted_at",
         "createdAt",
         "updatedAt",
@@ -241,6 +243,7 @@ class ServiceAdmin(admin.ModelAdmin):
         "department",
         "approval_person",
         "fulfilment_target",
+        "is_active",
     )
 
     search_fields = (
@@ -252,6 +255,7 @@ class ServiceAdmin(admin.ModelAdmin):
     list_filter = (
         "category",
         "department",
+        "is_active",
     )
 
 # ---------------------------------------------------------------------------
