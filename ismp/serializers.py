@@ -36,6 +36,7 @@ from ismp.models import (
     UserProfile,
     UserSession,
 )
+from ismp.serviceformvalidation import collect_service_detail_errors
 
 logger = logging.getLogger(__name__)
 
