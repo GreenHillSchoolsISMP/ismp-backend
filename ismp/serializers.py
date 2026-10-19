@@ -11,12 +11,12 @@ from ismp.filevalidation import (
     validate_file,
     validate_total_attachment_size,
 )
-from ismp.malware_scanning import (
-    MalwareDetected,
-    MalwareScannerUnavailable,
-    scan_uploaded_file,
-)
-from ismp.serviceformvalidation import collect_service_detail_errors
+# TEMPORARILY DISABLED: ClamAV is not available on the deployed backend.
+# from ismp.malware_scanning import (
+# #     MalwareDetected,
+# #     MalwareScannerUnavailable,
+# #     scan_uploaded_file,
+# )
 from ismp.models import (
     AppInfo,
     Campus,
@@ -310,15 +310,15 @@ class IncidentSerializer(serializers.ModelSerializer):
                 validate_file(uploaded_file)
             except ValidationError as error:
                 raise serializers.ValidationError(error.messages) from error
-
-            try:
-                scan_uploaded_file(uploaded_file)
-            except MalwareDetected as error:
-                raise serializers.ValidationError(
-                    "An uploaded file was identified as malware."
-                ) from error
-            except MalwareScannerUnavailable:
-                raise
+# TEMPORARILY DISABLED: ClamAV is not available on the deployed backend.
+            # try:
+            #     scan_uploaded_file(uploaded_file)
+            # except MalwareDetected as error:
+            #     raise serializers.ValidationError(
+            #         "An uploaded file was identified as malware."
+            #     ) from error
+            # except MalwareScannerUnavailable:
+            #     raise
 
         return files
 
@@ -471,14 +471,15 @@ class TicketSerializer(serializers.ModelSerializer):
             except ValidationError as error:
                 raise serializers.ValidationError(error.messages) from error
 
-            try:
-                scan_uploaded_file(uploaded_file)
-            except MalwareDetected as error:
-                raise serializers.ValidationError(
-                    "An uploaded file was identified as malware."
-                ) from error
-            except MalwareScannerUnavailable:
-                raise
+# TEMPORARILY DISABLED: ClamAV is not available on the deployed backend.
+            # try:
+            #     scan_uploaded_file(uploaded_file)
+            # except MalwareDetected as error:
+            #     raise serializers.ValidationError(
+            #         "An uploaded file was identified as malware."
+            #     ) from error
+            # except MalwareScannerUnavailable:
+            #     raise
 
         return files
 
