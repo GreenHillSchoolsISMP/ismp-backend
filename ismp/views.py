@@ -1,13 +1,16 @@
 
+import logging
+from datetime import timedelta
 from typing import ClassVar
 
 from django.contrib.auth import get_user_model
+from django.db import DatabaseError, IntegrityError
 from django.db.models import ProtectedError, Q
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import serializers, status
 from rest_framework.authentication import BasicAuthentication, SessionAuthentication
 from rest_framework.decorators import (
@@ -30,6 +33,13 @@ from ismp.accounts import (
     owned_tickets_query,
 )
 from ismp.help_content import get_department_faqs, get_info_content
+from ismp.idempotency import (
+    IDEMPOTENCY_HEADER,
+    REPLAY_HEADER,
+    clean_key,
+    replay_window_seconds,
+    request_fingerprint,
+)
 from ismp.malware_scanning import MalwareScannerUnavailable
 from ismp.services import (
     determine_priority_and_sla,
@@ -76,6 +86,8 @@ from .serializers import (
     UserSessionSerializer,
     UserSettingsWriteSerializer,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class DepartmentListView(APIView):
@@ -852,6 +864,19 @@ def download_service_request_attachment(request, attachment_id):
     methods=["POST"],
     operation_id="create_service_ticket",
     request=TicketSerializer,
+    parameters=[
+        OpenApiParameter(
+            name=IDEMPOTENCY_HEADER,
+            type=OpenApiTypes.STR,
+            location=OpenApiParameter.HEADER,
+            required=False,
+            description=(
+                "Optional client-generated key. Resending the same key "
+                "returns the request created by the first attempt instead "
+                "of creating a duplicate."
+            ),
+        ),
+    ],
     responses={
         201: TicketSerializer,
         400: OpenApiTypes.OBJECT,
@@ -861,10 +886,22 @@ def download_service_request_attachment(request, attachment_id):
 @api_view(["GET", "POST"])
 @parser_classes([JSONParser, FormParser, MultiPartParser])
 def create_service(request):
+    """List the service catalogue, and submit a service request.
+
+    ``POST`` is protected against retries in two ways. A client that sends an
+    ``Idempotency-Key`` header gets the original request back when it resends
+    the same key; a client that does not gets the original request back when
+    it resends an identical payload within
+    ``settings.SERVICE_REQUEST_IDEMPOTENCY_WINDOW`` seconds. A replayed
+    response carries the ``Idempotent-Replay: true`` header so callers can
+    tell the two apart.
+    """
     if request.method == "GET":
+        # A withdrawn service stays in the table so existing requests keep
+        # resolving, but it must not be offered as a new request.
         services = Service.objects.select_related(
             "category", "department"
-        ).all()
+        ).filter(is_active=True)
 
         search_query = request.query_params.get("search", "").strip()
         category_id = request.query_params.get("category")
@@ -895,21 +932,59 @@ def create_service(request):
 
         return Response(ServiceSerializer(services, many=True).data)
 
+    user = current_user(request)
+    idempotency_key = clean_key(request.headers.get(IDEMPOTENCY_HEADER))
+    fingerprint = request_fingerprint(request, user)
+
+    existing = _find_previous_submission(idempotency_key, fingerprint)
+    if existing is not None:
+        return _replayed_response(existing)
+
     serializer = TicketSerializer(
         data=request.data,
-        context={"ticket_type": "SERVICE"},
+        context={"ticket_type": "SERVICE", "acting_user": user},
     )
     serializer.is_valid(raise_exception=True)
-    user = current_user(request)
 
     try:
-        ticket = serializer.save(ticket_type="SERVICE", requester=user)
+        ticket = serializer.save(
+            ticket_type="SERVICE",
+            requester=user,
+            idempotency_key=idempotency_key,
+            request_fingerprint=fingerprint,
+        )
     except MalwareScannerUnavailable:
         return Response(
             {
                 "detail": (
                     "File scanning is temporarily unavailable. "
                     "Please try again later."
+                )
+            },
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+    except IntegrityError:
+        # A concurrent retry slipped past the lookup above and hit the unique
+        # idempotency key (or, vanishingly rarely, a ticket number) constraint.
+        existing = _find_previous_submission(idempotency_key, fingerprint)
+        if existing is not None:
+            return _replayed_response(existing)
+
+        logger.exception("Service request submission hit an integrity error")
+        return Response(
+            {
+                "detail": (
+                    "The request could not be saved. Please try again."
+                )
+            },
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+    except DatabaseError:
+        logger.exception("Service request submission hit a database error")
+        return Response(
+            {
+                "detail": (
+                    "The request could not be saved. Please try again."
                 )
             },
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -926,6 +1001,48 @@ def create_service(request):
         TicketSerializer(ticket).data,
         status=status.HTTP_201_CREATED,
     )
+
+
+def _find_previous_submission(idempotency_key, fingerprint):
+    """Return the request an identical submission already created, if any.
+
+    A matching idempotency key always wins, however old it is: the client is
+    asserting that this really is a retry. Without a key, only requests made
+    inside the replay window count, so a user can still submit genuinely
+    identical requests later on.
+    """
+    if idempotency_key:
+        existing = Ticket.objects.filter(
+            idempotency_key=idempotency_key
+        ).first()
+
+        if existing is not None:
+            return existing
+
+    window_start = timezone.now() - timedelta(
+        seconds=replay_window_seconds()
+    )
+
+    return (
+        Ticket.objects.filter(
+            request_fingerprint=fingerprint,
+            deleted_at__isnull=True,
+            createdAt__gte=window_start,
+        )
+        .order_by("createdAt")
+        .first()
+    )
+
+
+def _replayed_response(ticket):
+    """Return a previously created request, flagged as a replayed response."""
+    response = Response(
+        TicketSerializer(ticket).data,
+        status=status.HTTP_201_CREATED,
+    )
+    response[REPLAY_HEADER] = "true"
+    return response
+
 
 @extend_schema(
     operation_id="get_service_request_details",
