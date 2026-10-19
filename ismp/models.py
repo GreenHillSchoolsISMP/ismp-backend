@@ -7,7 +7,6 @@ import uuid
 class Department(models.Model):
     name = models.CharField(max_length=150, unique=True)
     description = models.TextField(blank=True)
-    # Presentation content for the department.
     short_name = models.CharField(max_length=50, blank=True)
     tagline = models.CharField(max_length=200, blank=True)
     about = models.TextField(blank=True)
@@ -61,6 +60,14 @@ class Subcategory(models.Model):
         on_delete=models.PROTECT,
         related_name="subcategories",
     )
+    incident_subcategory = models.ForeignKey(
+        "IncidentSubcategory",
+        on_delete=models.PROTECT,
+        related_name="subcategories",
+        null=True,
+        blank=True,
+    )
+
     name = models.CharField(max_length=150)
     priority = models.CharField(
         max_length=2,
@@ -80,39 +87,40 @@ class Subcategory(models.Model):
         verbose_name_plural = "Subcategories"
 
     def __str__(self):
+        if self.incident_subcategory_id:
+            return f"{self.incident_subcategory} - {self.name}"
         return f"{self.category.name} - {self.name}"
 
 
-class ServiceSubcategory(models.Model):
+class IncidentSubcategory(models.Model):
+    """A grouping beneath a main incident category."""
+
     category = models.ForeignKey(
         Category,
         on_delete=models.PROTECT,
-        related_name="service_subcategories",
+        related_name="incident_subcategories",
     )
     name = models.CharField(max_length=150)
-    priority = models.CharField(
-        max_length=2,
-        choices=Subcategory.PRIORITY_CHOICES,
-    )
-    sla = models.CharField(max_length=100)
     description = models.TextField(blank=True)
 
     class Meta:
         constraints = [
             models.UniqueConstraint(
                 fields=["category", "name"],
-                name="unique_service_subcategory_per_category",
+                name="unique_incident_subcategory_per_category",
             )
         ]
         ordering = ["category__name", "name"]
-        verbose_name = "Service subcategory"
-        verbose_name_plural = "Service subcategories"
+        verbose_name = "Incident subcategory"
+        verbose_name_plural = "Incident subcategories"
 
     def __str__(self):
         return f"{self.category.name} - {self.name}"
 
 
 class ServiceCategory(models.Model):
+    """A main category in the independent service catalogue."""
+
     name = models.CharField(max_length=100, unique=True)
     description = models.TextField(blank=True)
 
@@ -125,6 +133,62 @@ class ServiceCategory(models.Model):
         return self.name
 
 
+class ServiceSubcategory(models.Model):
+    """
+    A grouping beneath a main service category.
+
+    The legacy incident-category relationship is retained for
+    backward compatibility with existing API functionality.
+    """
+
+    category = models.ForeignKey(
+        Category,
+        on_delete=models.PROTECT,
+        related_name="service_subcategories",
+        null=True,
+        blank=True,
+    )
+    service_category = models.ForeignKey(
+        ServiceCategory,
+        on_delete=models.PROTECT,
+        related_name="subcategories",
+        null=True,
+        blank=True,
+    )
+
+    name = models.CharField(max_length=150)
+    priority = models.CharField(
+        max_length=2,
+        choices=Subcategory.PRIORITY_CHOICES,
+        blank=True,
+        default="",
+    )
+    sla = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+    )
+    description = models.TextField(blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["category", "name"],
+                name="unique_service_subcategory_per_category",
+            )
+        ]
+        ordering = ["service_category__name", "name"]
+        verbose_name = "Service subcategory"
+        verbose_name_plural = "Service subcategories"
+
+    def __str__(self):
+        if self.service_category_id:
+            return f"{self.service_category.name} - {self.name}"
+        if self.category_id:
+            return f"{self.category.name} - {self.name}"
+        return self.name
+
+
 class Service(models.Model):
     name = models.CharField(max_length=150)
     description = models.TextField()
@@ -134,7 +198,13 @@ class Service(models.Model):
         on_delete=models.PROTECT,
         related_name="services",
     )
-
+    service_subcategory = models.ForeignKey(
+        ServiceSubcategory,
+        on_delete=models.PROTECT,
+        related_name="services",
+        null=True,
+        blank=True,
+    )
     department = models.ForeignKey(
         Department,
         on_delete=models.PROTECT,
@@ -143,27 +213,10 @@ class Service(models.Model):
 
     approval_person = models.CharField(max_length=150)
     fulfilment_target = models.CharField(max_length=100)
-
     requirements = models.TextField(blank=True)
     eligibility = models.TextField(blank=True)
     requires_purchase = models.BooleanField(default=False)
-
-    # Defines the service-specific form fields shown to the user.
-    # Each field can include a key, label, type, required flag and options.
-    # Example:
-    # [
-    #     {
-    #         "key": "equipment_needed",
-    #         "label": "Equipment needed",
-    #         "type": "select",
-    #         "required": True,
-    #         "options": ["Laptop", "Monitor", "Keyboard"],
-    #     }
-    # ]
-    form_fields = models.JSONField(
-        default=list,
-        blank=True,
-    )
+    form_fields = models.JSONField(default=list, blank=True)
 
     class Meta:
         verbose_name = "Service"
@@ -202,7 +255,7 @@ class Incident(models.Model):
     )
 
     requester = models.ForeignKey(
-        "auth.User",
+        settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
         related_name="incidents",
         null=True,
@@ -253,9 +306,7 @@ class Incident(models.Model):
         default="OPEN",
     )
 
-    # Soft delete: incidents can be restored from the bin.
     deleted_at = models.DateTimeField(null=True, blank=True)
-
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -319,7 +370,6 @@ class Ticket(models.Model):
         default="OPEN",
     )
 
-    # Optional link to the selected catalogue service.
     service = models.ForeignKey(
         Service,
         on_delete=models.PROTECT,
@@ -327,8 +377,6 @@ class Ticket(models.Model):
         null=True,
         blank=True,
     )
-
-    # Department responsible for the request.
     department = models.ForeignKey(
         Department,
         on_delete=models.PROTECT,
@@ -336,8 +384,6 @@ class Ticket(models.Model):
         null=True,
         blank=True,
     )
-
-    # Campus associated with the request.
     campus = models.ForeignKey(
         Campus,
         on_delete=models.PROTECT,
@@ -345,10 +391,8 @@ class Ticket(models.Model):
         null=True,
         blank=True,
     )
-
-    # Who raised the request.
     requester = models.ForeignKey(
-        "auth.User",
+        settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
         related_name="tickets",
         null=True,
@@ -359,15 +403,8 @@ class Ticket(models.Model):
     description = models.TextField()
     reportedBy = models.CharField(max_length=255)
 
-    # Service-specific answers supplied for this request.
-    service_details = models.JSONField(
-        default=dict,
-        blank=True,
-    )
-
-    # Soft delete.
+    service_details = models.JSONField(default=dict, blank=True)
     deleted_at = models.DateTimeField(null=True, blank=True)
-
     createdAt = models.DateTimeField(auto_now_add=True)
     updatedAt = models.DateTimeField(auto_now=True)
 
@@ -388,7 +425,7 @@ class Ticket(models.Model):
 
 
 def service_request_attachment_upload_to(instance, filename):
-    """Store service-request evidence under a separate, generated filename."""
+    """Store service-request evidence under a generated filename."""
     extension = filename.rsplit(".", 1)[-1].lower()
     return f"service-request-evidence/{uuid.uuid4().hex}.{extension}"
 
@@ -417,9 +454,6 @@ class ServiceRequestAttachment(models.Model):
         return self.original_name
 
 
-"""Models backing the profile, settings, notification and bin screens."""
-
-
 class UserProfile(models.Model):
     """The signed-in user's profile and account details."""
 
@@ -441,8 +475,6 @@ class UserProfile(models.Model):
         on_delete=models.CASCADE,
         related_name="profile",
     )
-
-    # Identity
     full_name = models.CharField(max_length=150, blank=True)
     phone = models.CharField(max_length=30, blank=True)
     role = models.CharField(
@@ -467,22 +499,17 @@ class UserProfile(models.Model):
         blank=True,
     )
 
-    # Profile photo path or data URL.
     avatar = models.TextField(blank=True)
-
-    # Authentication details
     two_factor = models.BooleanField(default=False)
     login_alerts = models.BooleanField(default=True)
     last_login_at = models.DateTimeField(null=True, blank=True)
     password_changed_at = models.DateTimeField(null=True, blank=True)
 
-    # Notification preferences
     notify_ticket_updates = models.BooleanField(default=True)
     notify_reminders = models.BooleanField(default=True)
     notify_announcements = models.BooleanField(default=True)
     notify_email_digest = models.BooleanField(default=False)
 
-    # Appearance
     theme = models.CharField(
         max_length=10,
         choices=THEME_CHOICES,
