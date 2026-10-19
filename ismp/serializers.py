@@ -88,6 +88,7 @@ class ServiceSerializer(serializers.ModelSerializer):
             "requirements",
             "eligibility",
             "requires_purchase",
+            "is_active",
             "form_fields",
         ]
 
@@ -425,6 +426,7 @@ class TicketSerializer(serializers.ModelSerializer):
             "ticket_type",
             "status",
             "requester",
+            "reportedBy",
             "service_name",
             "campus_name",
             "deleted_at",
@@ -470,6 +472,29 @@ class TicketSerializer(serializers.ModelSerializer):
                         "with service requests."
                     ]
                 }
+            )
+
+        if ticket_type == "SERVICE":
+            # Attribution and the opening status belong to the server, so a
+            # client cannot claim a request on someone else's behalf.
+            acting_user = self.context.get("acting_user")
+
+            if acting_user is None:
+                validated_data.setdefault("reportedBy", "")
+            else:
+                validated_data["reportedBy"] = (
+                    acting_user.get_full_name().strip()
+                    or acting_user.get_username()
+                )
+
+            service = validated_data.get("service")
+            needs_approval = (
+                service is not None and service.requires_purchase
+            )
+
+            validated_data.setdefault(
+                "status",
+                "PENDING_APPROVAL" if needs_approval else "SUBMITTED",
             )
 
         stored_files = []
@@ -529,6 +554,16 @@ class TicketSerializer(serializers.ModelSerializer):
                 )
 
             service = attrs["service"]
+
+            if not service.is_active:
+                raise serializers.ValidationError(
+                    {
+                        "service": [
+                            "The selected service is not currently available."
+                        ]
+                    }
+                )
+
             errors = {}
 
             required_text = {
