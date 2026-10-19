@@ -54,7 +54,7 @@ from .models import (
     Ticket,
     UserSession,
 )
-from .serializers import (
+from .serializers import (ServiceCategorySubcategorySerializer,
     AppInfoSerializer,
     CampusSerializer,
     CategorySerializer,
@@ -366,6 +366,26 @@ class SubcategoryListView(APIView):
         serializer.save()
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
+
+class ServiceCategorySubcategoryListView(APIView):
+    """List subcategories belonging to a service catalogue category."""
+
+    permission_classes = [AllowAny]
+
+    @extend_schema(
+        tags=["Service Subcategories"],
+        responses=ServiceCategorySubcategorySerializer(many=True),
+    )
+    def get(self, request, service_category_id):
+        subcategories = ServiceSubcategory.objects.filter(
+            service_category_id=service_category_id
+        ).select_related("service_category")
+
+        serializer = ServiceCategorySubcategorySerializer(
+            subcategories,
+            many=True,
+        )
+        return Response(serializer.data)
 
 class ServiceSubcategoryListView(APIView):
     def get_permissions(self):

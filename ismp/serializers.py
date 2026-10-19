@@ -1,4 +1,3 @@
-
 import logging
 
 from django.core.exceptions import ValidationError
@@ -126,6 +125,17 @@ class SubcategorySerializer(serializers.ModelSerializer):
         allow_null=True,
     )
 
+    priority = serializers.ChoiceField(
+        choices=Subcategory.PRIORITY_CHOICES,
+        required=True,
+    )
+
+    sla = serializers.CharField(
+        required=True,
+        allow_blank=False,
+        trim_whitespace=True,
+    )
+
     class Meta:
         model = Subcategory
         fields = [
@@ -183,6 +193,29 @@ class ServiceSubcategorySerializer(serializers.ModelSerializer):
             "category_name",
             "department",
             "department_name",
+        ]
+
+
+class ServiceCategorySubcategorySerializer(serializers.ModelSerializer):
+    """Serialize subcategories belonging to a service catalogue category."""
+
+    service_category = serializers.PrimaryKeyRelatedField(read_only=True)
+
+    service_category_name = serializers.CharField(
+        source="service_category.name",
+        read_only=True,
+    )
+
+    class Meta:
+        model = ServiceSubcategory
+        fields = [
+            "id",
+            "name",
+            "priority",
+            "sla",
+            "description",
+            "service_category",
+            "service_category_name",
         ]
 
 
@@ -636,6 +669,7 @@ class AppInfoSerializer(serializers.ModelSerializer):
             }
             for link in obj.links.all()
         ]
+
 
 class UserSettingsWriteSerializer(serializers.Serializer):
     """Validates the toggles shown on the Settings page."""
