@@ -273,10 +273,10 @@ def test_openapi_schema_documents_incident_and_service_subcategory_writes():
         "category",
     }.issubset(service_subcategory_schema["properties"])
 
-    # Name is required; priority and SLA are optional in the model.
+        # Name, priority, and SLA are required when creating a service subcategory.
     assert "name" in service_subcategory_schema["required"]
-    assert "priority" not in service_subcategory_schema["required"]
-    assert "sla" not in service_subcategory_schema["required"]
+    assert "priority" in service_subcategory_schema["required"]
+    assert "sla" in service_subcategory_schema["required"]
 
     service_subcategory_detail = paths[
         "/api/v1/service-subcategories/{id}/"

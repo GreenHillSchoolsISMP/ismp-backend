@@ -39,7 +39,6 @@ logger = logging.getLogger(__name__)
 
 
 class DepartmentSerializer(serializers.ModelSerializer):
-
     class Meta:
         model = Department
         fields = [
@@ -53,7 +52,6 @@ class DepartmentSerializer(serializers.ModelSerializer):
 
 
 class ServiceCategorySerializer(serializers.ModelSerializer):
-
     class Meta:
         model = ServiceCategory
         fields = [
@@ -144,15 +142,29 @@ class SubcategorySerializer(serializers.ModelSerializer):
 
 
 class ServiceSubcategorySerializer(serializers.ModelSerializer):
+    priority = serializers.ChoiceField(
+        choices=Subcategory.PRIORITY_CHOICES,
+        required=True,
+    )
+
+    sla = serializers.CharField(
+        required=True,
+        allow_blank=False,
+        trim_whitespace=True,
+    )
+
     category_name = serializers.CharField(
         source="category.name",
         read_only=True,
+        allow_null=True,
     )
+
     department = serializers.IntegerField(
         source="category.department_id",
         read_only=True,
         allow_null=True,
     )
+
     department_name = serializers.CharField(
         source="category.department.name",
         read_only=True,
@@ -175,7 +187,6 @@ class ServiceSubcategorySerializer(serializers.ModelSerializer):
 
 
 class CampusSerializer(serializers.ModelSerializer):
-
     class Meta:
         model = Campus
         fields = [
@@ -451,7 +462,6 @@ class TicketSerializer(serializers.ModelSerializer):
 
 
 class UserSessionSerializer(serializers.ModelSerializer):
-
     class Meta:
         model = UserSession
         fields = [
@@ -464,7 +474,6 @@ class UserSessionSerializer(serializers.ModelSerializer):
 
 
 class NotificationSerializer(serializers.ModelSerializer):
-
     class Meta:
         model = Notification
         fields = [
@@ -525,6 +534,7 @@ class UserProfileSerializer(serializers.ModelSerializer):
             "theme",
             "reduce_motion",
         ]
+
         read_only_fields = [
             "username",
             "email",
@@ -538,10 +548,13 @@ class UserProfileSerializer(serializers.ModelSerializer):
     def get_initials(self, obj):
         name = obj.full_name or obj.user.get_username()
         parts = [part for part in name.split() if part]
+
         if not parts:
             return "GH"
+
         if len(parts) == 1:
             return parts[0][:2].upper()
+
         return (parts[0][0] + parts[-1][0]).upper()
 
 
@@ -553,39 +566,50 @@ class UserProfileWriteSerializer(serializers.Serializer):
         required=False,
         allow_blank=True,
     )
+
     phone = serializers.CharField(
         max_length=30,
         required=False,
         allow_blank=True,
     )
+
     role = serializers.ChoiceField(
         choices=UserProfile.ROLE_CHOICES,
         required=False,
     )
+
     bio = serializers.CharField(
         required=False,
         allow_blank=True,
     )
+
     avatar = serializers.CharField(
         required=False,
         allow_blank=True,
     )
+
     campus = serializers.PrimaryKeyRelatedField(
         queryset=Campus.objects.all(),
         required=False,
         allow_null=True,
     )
+
     department = serializers.PrimaryKeyRelatedField(
         queryset=Department.objects.all(),
         required=False,
         allow_null=True,
     )
+
     username = serializers.CharField(
         max_length=150,
         required=False,
         allow_blank=False,
     )
-    email = serializers.EmailField(required=False, allow_blank=False)
+
+    email = serializers.EmailField(
+        required=False,
+        allow_blank=False,
+    )
 
 
 class AppInfoSerializer(serializers.ModelSerializer):
@@ -613,7 +637,6 @@ class AppInfoSerializer(serializers.ModelSerializer):
             for link in obj.links.all()
         ]
 
-
 class UserSettingsWriteSerializer(serializers.Serializer):
     """Validates the toggles shown on the Settings page."""
 
@@ -624,6 +647,7 @@ class UserSettingsWriteSerializer(serializers.Serializer):
     notify_announcements = serializers.BooleanField(required=False)
     notify_email_digest = serializers.BooleanField(required=False)
     reduce_motion = serializers.BooleanField(required=False)
+
     theme = serializers.ChoiceField(
         choices=UserProfile.THEME_CHOICES,
         required=False,
@@ -638,10 +662,12 @@ class PasswordChangeSerializer(serializers.Serializer):
         allow_blank=True,
         write_only=True,
     )
+
     new_password = serializers.CharField(
         min_length=8,
         write_only=True,
     )
+
     confirm_password = serializers.CharField(
         required=False,
         allow_blank=True,
@@ -660,7 +686,6 @@ class PasswordChangeSerializer(serializers.Serializer):
 
 
 class GeneralFaqSerializer(serializers.ModelSerializer):
-
     class Meta:
         model = GeneralFaq
         fields = ["id", "question", "answer"]
@@ -669,14 +694,17 @@ class GeneralFaqSerializer(serializers.ModelSerializer):
 class PopularDepartmentSerializer(serializers.ModelSerializer):
     id = serializers.IntegerField(source="department.id", read_only=True)
     name = serializers.CharField(source="department.name", read_only=True)
+
     short_name = serializers.CharField(
         source="department.short_name",
         read_only=True,
     )
+
     tagline = serializers.CharField(
         source="department.tagline",
         read_only=True,
     )
+
     description = serializers.CharField(
         source="department.description",
         read_only=True,
@@ -699,10 +727,13 @@ class PopularDepartmentWriteSerializer(serializers.ModelSerializer):
         popular_entries = PopularDepartment.objects.filter(
             department=department,
         )
+
         if self.instance is not None:
             popular_entries = popular_entries.exclude(pk=self.instance.pk)
+
         if popular_entries.exists():
             raise serializers.ValidationError(
                 "This department is already marked as popular."
             )
+
         return department
