@@ -3,6 +3,7 @@ import logging
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
@@ -494,7 +495,7 @@ class TicketSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {
                     "attachments": [
-                        "Supporting documents can only be uploaded "
+                        "Supporting documents can only be uploaded"
                         "with service requests."
                     ]
                 }
@@ -583,15 +584,11 @@ class TicketSerializer(serializers.ModelSerializer):
                         ]
                     }
                 )
-
             errors = {}
             required_text = {
                 "title": "Enter a title for this request.",
                 "service_location": (
                     "Enter the location where the service is needed."
-                ),
-                "business_justification": (
-                    "Explain why this service is needed."
                 ),
             }
 
@@ -600,13 +597,14 @@ class TicketSerializer(serializers.ModelSerializer):
                 if not isinstance(value, str) or not value.strip():
                     errors[field] = [message]
 
-            if not attrs.get("urgency"):
-                errors["urgency"] = [
-                    "Select the urgency of this request."
-                ]
-
             if errors:
                 raise serializers.ValidationError(errors)
+
+            required_by = attrs.get("required_by")
+            if required_by and required_by < timezone.now():
+                raise serializers.ValidationError(
+                    {"required_by": ["Choose a date and time in the future."]}
+                )
 
             # The responsible department always follows the selected service.
             department = attrs.get("department")

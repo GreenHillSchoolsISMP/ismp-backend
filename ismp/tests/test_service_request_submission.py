@@ -6,11 +6,13 @@ the opening status, service availability, database failure handling and the
 retry protection that stops a repeated submission creating a second request.
 """
 
+from datetime import timedelta
 from unittest import mock
 
 import pytest
 from django.contrib.auth import get_user_model
 from django.db import DatabaseError, IntegrityError
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from ismp.idempotency import REPLAY_HEADER
@@ -260,14 +262,26 @@ def test_invalid_submission_returns_field_errors_and_saves_nothing():
 
     payload = submission_payload(service, campus)
     payload.pop("title")
-    payload.pop("business_justification")
+    payload.pop("service_location")
 
     response = APIClient().post(SUBMIT_URL, payload, format="json")
 
     assert response.status_code == 400, response.data
     assert "title" in response.data
-    assert "business_justification" in response.data
+    assert "service_location" in response.data
     assert Ticket.objects.count() == 0
+
+@pytest.mark.django_db
+def test_urgency_and_justification_are_optional():
+    service, campus, _ = create_catalogue_service()
+
+    payload = submission_payload(service, campus)
+    payload.pop("urgency", None)
+    payload.pop("business_justification", None)
+
+    response = APIClient().post(SUBMIT_URL, payload, format="json")
+
+    assert response.status_code == 201, response.data
 
 
 @pytest.mark.django_db
@@ -408,3 +422,33 @@ def test_database_failure_returns_a_retryable_error():
     assert response.status_code == 503, response.data
     assert "detail" in response.data
     assert Ticket.objects.count() == 0
+
+@pytest.mark.django_db
+def test_required_by_in_the_past_is_rejected():
+    service, campus, _ = create_catalogue_service()
+
+    payload = submission_payload(service, campus)
+    payload["required_by"] = (
+        timezone.now() - timedelta(days=1)
+    ).isoformat()
+
+    response = APIClient().post(SUBMIT_URL, payload, format="json")
+
+    assert response.status_code == 400, response.data
+    assert "required_by" in response.data
+    assert Ticket.objects.count() == 0
+
+
+@pytest.mark.django_db
+def test_required_by_in_the_future_is_saved():
+    service, campus, _ = create_catalogue_service()
+
+    payload = submission_payload(service, campus)
+    payload["required_by"] = (
+        timezone.now() + timedelta(days=5)
+    ).isoformat()
+
+    response = APIClient().post(SUBMIT_URL, payload, format="json")
+
+    assert response.status_code == 201, response.data
+    assert response.data["required_by"] is not None

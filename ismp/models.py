@@ -1,5 +1,7 @@
 
+import re
 import uuid
+from datetime import date
 
 from django.conf import settings
 from django.db import models
@@ -353,6 +355,24 @@ class IncidentAttachment(models.Model):
         return self.original_name
 
 
+def generate_request_number():
+    """Return the next number in the form REQ-YYYYMMDD-0001."""
+    today = date.today().strftime("%Y%m%d")
+
+    existing = Ticket.objects.filter(
+        ticketNumber__startswith="REQ-",
+    ).values_list("ticketNumber", flat=True)
+
+    # Only count numbers already in the new format, so the old long
+    # REQ-<random> numbers are ignored.
+    highest_number = 0
+    for number in existing:
+        match = re.match(r"^REQ-\d{8}-(\d{4,})$", number or "")
+        if match:
+            highest_number = max(highest_number, int(match.group(1)))
+
+    return f"REQ-{today}-{highest_number + 1:04d}"
+
 class Ticket(models.Model):
     TYPE_CHOICES = (
         ("INCIDENT", "Incident"),
@@ -469,13 +489,11 @@ class Ticket(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.ticketNumber:
-            prefix = (
-                "INC"
-                if self.ticket_type == "INCIDENT"
-                else "REQ"
-            )
-            unique_id = uuid.uuid4().hex.upper()
-            self.ticketNumber = f"{prefix}-{unique_id}"
+            if self.ticket_type == "INCIDENT":
+                # Legacy incident tickets keep their old format.
+                self.ticketNumber = f"INC-{uuid.uuid4().hex.upper()}"
+            else:
+                self.ticketNumber = generate_request_number()
 
         super().save(*args, **kwargs)
 
