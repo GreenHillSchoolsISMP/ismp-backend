@@ -11,6 +11,7 @@ from ismp.filevalidation import (
     validate_file,
     validate_total_attachment_size,
 )
+
 # TEMPORARILY DISABLED: ClamAV is not available on the deployed backend.
 # from ismp.malware_scanning import (
 # #     MalwareDetected,
@@ -36,6 +37,7 @@ from ismp.models import (
     UserProfile,
     UserSession,
 )
+from ismp.serviceformvalidation import collect_service_detail_errors
 
 logger = logging.getLogger(__name__)
 
