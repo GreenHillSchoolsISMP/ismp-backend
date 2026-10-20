@@ -69,6 +69,7 @@ class ServiceSerializer(serializers.ModelSerializer):
     category_name = serializers.CharField(
         source="category.name",
         read_only=True,
+        allow_null=True,
     )
     department_name = serializers.CharField(
         source="department.name",
@@ -93,7 +94,24 @@ class ServiceSerializer(serializers.ModelSerializer):
             "is_active",
             "form_fields",
         ]
+        extra_kwargs = {
+            "category": {"required": False, "allow_null": True},
+        }
 
+    def validate(self, attrs):
+        # Keep the legacy category in step with the department, so the
+        # catalogue never needs a separate category to be chosen.
+        department = attrs.get("department") or (
+            self.instance.department if self.instance else None
+        )
+        if department and not attrs.get("category"):
+
+            if not (self.instance and self.instance.category_id):
+                category, _ = ServiceCategory.objects.get_or_create(
+                    name=department.name
+                )
+                attrs["category"] = category
+        return attrs
 
 class CategorySerializer(serializers.ModelSerializer):
     department_name = serializers.CharField(

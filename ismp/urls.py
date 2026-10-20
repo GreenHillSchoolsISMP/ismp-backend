@@ -103,7 +103,7 @@ urlpatterns = [
     ),
     path(
         "services/<int:pk>/",
-        views.service_details,
+        views.ServiceDetailView.as_view(),
         name="service-details",
     ),
     path(
@@ -143,6 +143,11 @@ urlpatterns = [
         "faqs/popular/",
         views.GeneralFaqListView.as_view(),
         name="general-faq-list",
+    ),
+    path(
+        "departments/<int:pk>/services/",
+        views.DepartmentServiceCreateView.as_view(),
+        name="department-service-create",
     ),
     path(
         "departments/popular/",

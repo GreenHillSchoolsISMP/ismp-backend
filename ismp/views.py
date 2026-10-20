@@ -1564,16 +1564,78 @@ def serialize_bin_ticket(ticket):
     }
 
 
-@extend_schema(
-    tags=["Services"],
-    operation_id="get_service_details",
-    responses={200: ServiceSerializer, 404: OpenApiTypes.OBJECT},
-)
-@api_view(["GET"])
-def service_details(request, pk):
-    """Return details and form fields for one catalogue service."""
-    service = get_object_or_404(
-        Service.objects.select_related("category", "department"),
-        pk=pk,
+class ServiceDetailView(APIView):
+    """Read a catalogue service (public); edit it (admin only)."""
+
+    authentication_classes = [BasicAuthentication, SessionAuthentication]
+
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [AllowAny()]
+        return [IsAdminUser()]
+
+    def _get_service(self, pk):
+        return get_object_or_404(
+            Service.objects.select_related("category", "department"),
+            pk=pk,
+        )
+
+    @extend_schema(
+        tags=["Services"],
+        operation_id="get_service_details",
+        responses={200: ServiceSerializer, 404: OpenApiTypes.OBJECT},
     )
-    return Response(ServiceSerializer(service).data)
+    def get(self, request, pk):
+        """Return details and form fields for one catalogue service."""
+        return Response(ServiceSerializer(self._get_service(pk)).data)
+
+    @extend_schema(
+        tags=["Services"],
+        request=ServiceSerializer,
+        responses={200: ServiceSerializer, 404: OpenApiTypes.OBJECT},
+    )
+    def put(self, request, pk):
+        service = self._get_service(pk)
+        serializer = ServiceSerializer(service, data=request.data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Services"],
+        request=ServiceSerializer,
+        responses={200: ServiceSerializer, 404: OpenApiTypes.OBJECT},
+    )
+    def patch(self, request, pk):
+        service = self._get_service(pk)
+        serializer = ServiceSerializer(
+            service, data=request.data, partial=True
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+
+class DepartmentServiceCreateView(APIView):
+    """Add a catalogue service under a department (admin only)."""
+
+    authentication_classes = [BasicAuthentication, SessionAuthentication]
+    permission_classes = [IsAdminUser]
+
+    @extend_schema(
+        tags=["Services"],
+        request=ServiceSerializer,
+        responses={
+            201: ServiceSerializer,
+            400: OpenApiTypes.OBJECT,
+            404: OpenApiTypes.OBJECT,
+        },
+    )
+    def post(self, request, pk):
+        department = get_object_or_404(Department, pk=pk)
+        data = request.data.copy()
+        data["department"] = department.pk
+        serializer = ServiceSerializer(data=data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_201_CREATED)

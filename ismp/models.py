@@ -200,6 +200,8 @@ class Service(models.Model):
         ServiceCategory,
         on_delete=models.PROTECT,
         related_name="services",
+        null=True,
+        blank=True,
     )
     service_subcategory = models.ForeignKey(
         ServiceSubcategory,
