@@ -1,8 +1,12 @@
 
 from django.core.management.base import BaseCommand
-
-from ismp.models import Department, Category, Subcategory, Campus
-
+from django.db import transaction
+from ismp.models import (
+    Department,
+    Category,
+    Subcategory,
+    Campus,
+)
 
 # Structure: Department -> Category -> Subcategory details.
 # Existing subcategory names, priorities, and SLAs are preserved.
@@ -242,50 +246,68 @@ class Command(BaseCommand):
     )
 
     def handle(self, *args, **options):
-        for department_name, categories in INITIAL_CONFIGURATION.items():
-            presentation = DEPARTMENT_PRESENTATION.get(
-                department_name,
-                {},
-            )
+        with transaction.atomic():
+            for department_name, groups in INITIAL_CONFIGURATION.items():
+                presentation = DEPARTMENT_PRESENTATION.get(
+                    department_name, {}
+                )
 
-            department, _ = Department.objects.update_or_create(
-                name=department_name,
-                defaults={
-                    "description": "",
-                    **presentation,
-                },
-            )
-
-            for category_name, subcategories in categories.items():
-                category, _ = Category.objects.update_or_create(
-                    department=department,
-                    name=category_name,
+                department, _ = Department.objects.get_or_create(
+                    name=department_name,
                     defaults={
                         "description": "",
+                        **presentation,
                     },
                 )
 
-                for name, priority, sla in subcategories:
-                    Subcategory.objects.update_or_create(
-                        category=category,
-                        name=name,
-                        defaults={
-                            "priority": priority,
-                            "sla": sla,
-                            "description": "",
-                        },
-                    )
+                # Keep one parent Category for each department.
+                parent, _ = Category.objects.get_or_create(
+                    department=department,
+                    name=department_name,
+                    defaults={"description": ""},
+                )
 
-        for campus_data in INITIAL_CAMPUSES:
-            Campus.objects.update_or_create(
-                name=campus_data["name"],
-                defaults={
-                    "location": campus_data["location"],
-                },
-            )
+                # The old grouping labels are only configuration
+                # organization. Each detail is a direct Subcategory.
+                for details in groups.values():
+                    for name, priority, sla in details:
+                        detail = Subcategory.objects.filter(
+                            category=parent,
+                            name=name,
+                        ).first()
+
+                        if detail is None:
+                            Subcategory.objects.create(
+                                category=parent,
+                                name=name,
+                                priority=priority,
+                                sla=sla,
+                                description="",
+                            )
+
+                # Preserve existing department presentation details
+                # while filling in any missing values.
+                updates = {}
+                for field, value in presentation.items():
+                    if not getattr(department, field):
+                        updates[field] = value
+
+                if updates:
+                    for field, value in updates.items():
+                        setattr(department, field, value)
+                    department.save(update_fields=list(updates))
+
+            for campus_data in INITIAL_CAMPUSES:
+                Campus.objects.get_or_create(
+                    name=campus_data["name"],
+                    defaults={
+                        "location": campus_data["location"],
+                    },
+                )
 
         self.stdout.write(
             self.style.SUCCESS(
-                "Initial incident configuration seeded successfully."
+                "Initial departments, categories, subcategories, "
+                "and campuses are configured."
             )
         )

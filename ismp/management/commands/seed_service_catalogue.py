@@ -6,6 +6,7 @@ from ismp.management.commands.seed_initial_configuration import (
 )
 from ismp.models import Category, Department, Service, ServiceCategory
 
+
 # department -> (approval, target, requirements, [services])
 CATALOGUE = {
     "ICT": (

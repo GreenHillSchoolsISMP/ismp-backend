@@ -63,13 +63,6 @@ class Subcategory(models.Model):
         on_delete=models.PROTECT,
         related_name="subcategories",
     )
-    incident_subcategory = models.ForeignKey(
-        "IncidentSubcategory",
-        on_delete=models.PROTECT,
-        related_name="subcategories",
-        null=True,
-        blank=True,
-    )
 
     name = models.CharField(max_length=150)
     priority = models.CharField(
@@ -88,34 +81,6 @@ class Subcategory(models.Model):
         ]
         verbose_name = "Subcategory"
         verbose_name_plural = "Subcategories"
-
-    def __str__(self):
-        if self.incident_subcategory_id:
-            return f"{self.incident_subcategory} - {self.name}"
-        return f"{self.category.name} - {self.name}"
-
-
-class IncidentSubcategory(models.Model):
-    """A grouping beneath a main incident category."""
-
-    category = models.ForeignKey(
-        Category,
-        on_delete=models.PROTECT,
-        related_name="incident_subcategories",
-    )
-    name = models.CharField(max_length=150)
-    description = models.TextField(blank=True)
-
-    class Meta:
-        constraints = [
-            models.UniqueConstraint(
-                fields=["category", "name"],
-                name="unique_incident_subcategory_per_category",
-            )
-        ]
-        ordering = ["category__name", "name"]
-        verbose_name = "Incident subcategory"
-        verbose_name_plural = "Incident subcategories"
 
     def __str__(self):
         return f"{self.category.name} - {self.name}"
