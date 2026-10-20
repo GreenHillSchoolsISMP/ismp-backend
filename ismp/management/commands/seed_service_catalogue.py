@@ -126,7 +126,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         new_services = 0
         for dept_name, (approver, target, reqs, services) in CATALOGUE.items():
-            department, _ = Department.objects.update_or_create(
+            department, _ = Department.objects.get_or_create(
                 name=dept_name,
                 defaults={
                     "description": "",
@@ -142,7 +142,7 @@ class Command(BaseCommand):
             svc_cat, _ = ServiceCategory.objects.get_or_create(name=dept_name)
 
             for name in services:
-                _, created = Service.objects.update_or_create(
+                _, created = Service.objects.get_or_create(
                     department=department,
                     name=name,
                     defaults={
