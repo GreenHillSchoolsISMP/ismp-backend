@@ -54,7 +54,6 @@ def test_openapi_schema_groups_endpoints_by_resource():
         "Notifications",
         "Profile",
         "Services",
-        "Service Subcategories",
         "Campuses",
         "FAQs",
         "Settings",
@@ -210,7 +209,7 @@ def test_openapi_schema_documents_popular_department_post():
 
 
 @pytest.mark.django_db
-def test_openapi_schema_documents_incident_and_service_subcategory_writes():
+def test_openapi_schema_documents_incident_subcategory_and_service_category_writes():
     response = APIClient().get(
         "/schema/",
         HTTP_ACCEPT="application/json",
@@ -246,46 +245,6 @@ def test_openapi_schema_documents_incident_and_service_subcategory_writes():
         for operation in service_category_detail.values()
     )
     assert {"basicAuth": []} in service_category_detail["put"]["security"]
-
-    service_subcategories = paths[
-        "/api/v1/categories/{category_id}/service-subcategories/"
-    ]
-    assert service_subcategories["get"]["tags"] == ["Service Subcategories"]
-    assert service_subcategories["post"]["tags"] == ["Service Subcategories"]
-
-    request_schema = service_subcategories["post"]["requestBody"]["content"][
-        "application/json"
-    ]["schema"]
-
-    assert request_schema["$ref"] == (
-        "#/components/schemas/ServiceSubcategory"
-    )
-
-    service_subcategory_schema = schema["components"]["schemas"][
-        "ServiceSubcategory"
-    ]
-
-    assert {
-        "name",
-        "priority",
-        "sla",
-        "description",
-        "category",
-    }.issubset(service_subcategory_schema["properties"])
-
-        # Name, priority, and SLA are required when creating a service subcategory.
-    assert "name" in service_subcategory_schema["required"]
-    assert "priority" in service_subcategory_schema["required"]
-    assert "sla" in service_subcategory_schema["required"]
-
-    service_subcategory_detail = paths[
-        "/api/v1/service-subcategories/{id}/"
-    ]
-    assert set(service_subcategory_detail) == {"put", "patch", "delete"}
-    assert all(
-        operation["tags"] == ["Service Subcategories"]
-        for operation in service_subcategory_detail.values()
-    )
 
 
 @pytest.mark.django_db

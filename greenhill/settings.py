@@ -227,7 +227,6 @@ SPECTACULAR_SETTINGS = {
         {"name": "Notifications"},
         {"name": "Profile"},
         {"name": "Services"},
-        {"name": "Service Subcategories"},
         {"name": "Campuses"},
         {"name": "FAQs"},
         {"name": "Settings"},

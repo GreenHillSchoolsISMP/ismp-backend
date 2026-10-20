@@ -59,12 +59,11 @@ from .models import (
     Service,
     ServiceCategory,
     ServiceRequestAttachment,
-    ServiceSubcategory,
     Subcategory,
     Ticket,
     UserSession,
 )
-from .serializers import (ServiceCategorySubcategorySerializer,
+from .serializers import (
     AppInfoSerializer,
     CampusSerializer,
     CategorySerializer,
@@ -78,7 +77,6 @@ from .serializers import (ServiceCategorySubcategorySerializer,
     ServiceCategorySerializer,
     ServiceRequestHistorySerializer,
     ServiceSerializer,
-    ServiceSubcategorySerializer,
     SubcategorySerializer,
     TicketSerializer,
     UserProfileSerializer,
@@ -398,121 +396,6 @@ class SubcategoryListView(APIView):
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(serializer.data, status=status.HTTP_201_CREATED)
-
-
-class ServiceCategorySubcategoryListView(APIView):
-    """List subcategories belonging to a service catalogue category."""
-
-    permission_classes = [AllowAny]
-
-    @extend_schema(
-        tags=["Service Subcategories"],
-        responses=ServiceCategorySubcategorySerializer(many=True),
-    )
-    def get(self, request, service_category_id):
-        subcategories = ServiceSubcategory.objects.filter(
-            service_category_id=service_category_id
-        ).select_related("service_category")
-
-        serializer = ServiceCategorySubcategorySerializer(
-            subcategories,
-            many=True,
-        )
-        return Response(serializer.data)
-
-
-class ServiceSubcategoryListView(APIView):
-    def get_permissions(self):
-        if self.request.method == "GET":
-            return [AllowAny()]
-        return [IsAdminUser()]
-
-    @extend_schema(
-        tags=["Service Subcategories"],
-        responses=ServiceSubcategorySerializer(many=True),
-    )
-    def get(self, request, category_id):
-        subcategories = ServiceSubcategory.objects.filter(
-            category_id=category_id
-        ).select_related("category", "category__department")
-        serializer = ServiceSubcategorySerializer(subcategories, many=True)
-        return Response(serializer.data)
-
-    @extend_schema(
-        tags=["Service Subcategories"],
-        request=ServiceSubcategorySerializer,
-        responses={201: ServiceSubcategorySerializer},
-    )
-    def post(self, request, category_id):
-        get_object_or_404(Category, pk=category_id)
-        data = request.data.copy()
-        body_category_id = data.get("category")
-
-        if body_category_id is not None and str(body_category_id) != str(category_id):
-            return Response(
-                {"category": ["Category must match the URL."]},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        data["category"] = category_id
-        serializer = ServiceSubcategorySerializer(data=data)
-        serializer.is_valid(raise_exception=True)
-        serializer.save()
-        return Response(serializer.data, status=status.HTTP_201_CREATED)
-
-
-# Service subcategory detail view that allows retrieving, updating, and deleting a single service subcategory.
-class ServiceSubcategoryDetailView(APIView):
-    permission_classes = [IsAdminUser]
-
-    @extend_schema(
-        tags=["Service Subcategories"],
-        request=ServiceSubcategorySerializer,
-        responses=ServiceSubcategorySerializer,
-    )
-    def put(self, request, pk):
-        subcategory = get_object_or_404(ServiceSubcategory, pk=pk)
-        serializer = ServiceSubcategorySerializer(
-            subcategory, data=request.data
-        )
-        serializer.is_valid(raise_exception=True)
-        serializer.save()
-        return Response(serializer.data)
-
-    @extend_schema(
-        tags=["Service Subcategories"],
-        request=ServiceSubcategorySerializer,
-        responses=ServiceSubcategorySerializer,
-    )
-    def patch(self, request, pk):
-        subcategory = get_object_or_404(ServiceSubcategory, pk=pk)
-        serializer = ServiceSubcategorySerializer(
-            subcategory, data=request.data, partial=True
-        )
-        serializer.is_valid(raise_exception=True)
-        serializer.save()
-        return Response(serializer.data)
-
-    @extend_schema(
-        tags=["Service Subcategories"],
-        request=None,
-        responses={204: None, 404: OpenApiTypes.OBJECT, 409: OpenApiTypes.OBJECT},
-    )
-    def delete(self, request, pk):
-        subcategory = get_object_or_404(ServiceSubcategory, pk=pk)
-        try:
-            subcategory.delete()
-        except ProtectedError:
-            return Response(
-                {
-                    "detail": (
-                        "Service subcategory cannot be deleted because "
-                        "it is in use."
-                    )
-                },
-                status=status.HTTP_409_CONFLICT,
-            )
-        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 # Subcategory detail view that allows retrieving, updating, and deleting a single subcategory.

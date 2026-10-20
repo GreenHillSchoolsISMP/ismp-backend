@@ -32,7 +32,6 @@ from ismp.models import (
     Service,
     ServiceCategory,
     ServiceRequestAttachment,
-    ServiceSubcategory,
     Subcategory,
     Ticket,
     UserProfile,
@@ -150,69 +149,6 @@ class SubcategorySerializer(serializers.ModelSerializer):
             "category_name",
             "department",
             "department_name",
-        ]
-
-
-class ServiceSubcategorySerializer(serializers.ModelSerializer):
-    priority = serializers.ChoiceField(
-        choices=Subcategory.PRIORITY_CHOICES,
-        required=True,
-    )
-    sla = serializers.CharField(
-        required=True,
-        allow_blank=False,
-        trim_whitespace=True,
-    )
-    category_name = serializers.CharField(
-        source="category.name",
-        read_only=True,
-        allow_null=True,
-    )
-    department = serializers.IntegerField(
-        source="category.department_id",
-        read_only=True,
-        allow_null=True,
-    )
-    department_name = serializers.CharField(
-        source="category.department.name",
-        read_only=True,
-        allow_null=True,
-    )
-
-    class Meta:
-        model = ServiceSubcategory
-        fields = [
-            "id",
-            "name",
-            "priority",
-            "sla",
-            "description",
-            "category",
-            "category_name",
-            "department",
-            "department_name",
-        ]
-
-
-class ServiceCategorySubcategorySerializer(serializers.ModelSerializer):
-    """Serialize subcategories belonging to a service catalogue category."""
-
-    service_category = serializers.PrimaryKeyRelatedField(read_only=True)
-    service_category_name = serializers.CharField(
-        source="service_category.name",
-        read_only=True,
-    )
-
-    class Meta:
-        model = ServiceSubcategory
-        fields = [
-            "id",
-            "name",
-            "priority",
-            "sla",
-            "description",
-            "service_category",
-            "service_category_name",
         ]
 
 
