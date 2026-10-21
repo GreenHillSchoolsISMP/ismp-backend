@@ -32,6 +32,7 @@ from ismp.accounts import (
     get_default_user,
     owned_tickets_query,
 )
+from ismp.campus_queue import forbidden_profile_changes
 from ismp.help_content import get_department_faqs, get_info_content
 from ismp.idempotency import (
     IDEMPOTENCY_HEADER,
@@ -1134,6 +1135,10 @@ class ProfileView(APIView):
         serializer = UserProfileWriteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+
+        blocked = forbidden_profile_changes(profile, data)
+        if blocked:
+            return Response(blocked, status=status.HTTP_403_FORBIDDEN)
 
         user_fields = []
         if "username" in data and data["username"] != user.get_username():
