@@ -507,6 +507,9 @@ class UserProfile(models.Model):
         ("Student", "Student"),
         ("Parent", "Parent"),
         ("Administrator", "Administrator"),
+        ("Campus Action Officer", "Campus Action Officer"),
+        ("Department Supervisor", "Department Supervisor"),
+        ("Department Head", "Department Head"),
     )
 
     THEME_CHOICES = (
