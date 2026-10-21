@@ -12,3 +12,4 @@ media/
 db.sqlite3.bak
 ref_backup.json
 test-media/
+prod_*_backup.json
