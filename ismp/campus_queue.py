@@ -1,0 +1,436 @@
+"""Campus department queue (CA-01).
+
+GET /technician/queue/ returns the incidents and service requests a signed-in
+officer is allowed to see, scoped on the server by the role, campus and
+department stored on their UserProfile. The client can filter and sort the
+result but can never widen the scope.
+
+This module deliberately uses ``request.user`` and not ``current_user()``:
+``current_user()`` falls back to the shared demo account for anonymous
+requests, which must never be able to open a work queue.
+"""
+
+from datetime import timedelta
+
+from django.core.exceptions import ObjectDoesNotExist
+from django.utils import timezone
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, extend_schema
+from rest_framework.exceptions import ValidationError
+from rest_framework.permissions import BasePermission
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from ismp.models import Incident, Subcategory, Ticket
+
+# --- Roles ------------------------------------------------------------------
+
+ROLE_OFFICER = "Campus Action Officer"
+ROLE_SUPERVISOR = "Department Supervisor"
+ROLE_DEPARTMENT_HEAD = "Department Head"
+ROLE_ADMINISTRATOR = "Administrator"
+
+# Own campus and own department.
+CAMPUS_DEPARTMENT_ROLES = {ROLE_OFFICER, ROLE_SUPERVISOR}
+# All campuses, own department.
+DEPARTMENT_WIDE_ROLES = {ROLE_DEPARTMENT_HEAD}
+# Everything.
+FULL_ACCESS_ROLES = {ROLE_ADMINISTRATOR}
+
+# Every role that grants queue access.
+QUEUE_ROLES = (
+    CAMPUS_DEPARTMENT_ROLES | DEPARTMENT_WIDE_ROLES | FULL_ACCESS_ROLES
+)
+
+
+def get_queue_scope(user):
+    """Return ``(profile, filters)`` for a user who may use the queue.
+
+    ``filters`` is a dict of field lookups applied to both tickets tables.
+    Returns ``None`` when the user may not use the queue: not signed in, no
+    profile, a role without queue access, or a scoped role with a missing
+    campus or department (failing closed rather than showing everything).
+    """
+
+    if user is None or not user.is_authenticated:
+        return None
+
+    try:
+        profile = user.profile
+    except ObjectDoesNotExist:
+        return None
+
+    if profile.role in FULL_ACCESS_ROLES:
+        return profile, {}
+
+    if profile.role in DEPARTMENT_WIDE_ROLES:
+        if profile.department_id is None:
+            return None
+        return profile, {"department_id": profile.department_id}
+
+    if profile.role in CAMPUS_DEPARTMENT_ROLES:
+        if profile.campus_id is None or profile.department_id is None:
+            return None
+        return profile, {
+            "campus_id": profile.campus_id,
+            "department_id": profile.department_id,
+        }
+
+    return None
+
+
+class CanViewCampusQueue(BasePermission):
+    message = "You do not have access to a campus department queue."
+
+    def has_permission(self, request, view):
+        return get_queue_scope(request.user) is not None
+
+
+# --- Profile guard ----------------------------------------------------------
+#
+# The queue trusts the role, campus and department stored on a UserProfile.
+# The profile update endpoint lets users edit those same fields, so without a
+# guard anyone could grant themselves queue access or move to another campus.
+
+PROFILE_SCOPE_FIELDS = ("role", "campus", "department")
+
+
+def forbidden_profile_changes(profile, data):
+    """Field errors for a profile update that would grant or move access.
+
+    ``data`` is the validated update. Returns a dict of errors, empty when the
+    update is allowed. Values that are not changing are always allowed, so a
+    form that resubmits every field still works.
+
+    - Nobody can give themselves a queue role (or Administrator) through the
+      profile endpoint; an administrator assigns those.
+    - Someone who already holds a queue role cannot change their own role,
+      campus or department, because those decide what they can see.
+    """
+
+    errors = {}
+
+    new_role = data.get("role")
+    if new_role in QUEUE_ROLES and new_role != profile.role:
+        errors["role"] = ["This role can only be assigned by an administrator."]
+
+    if profile.role in QUEUE_ROLES:
+        for field in PROFILE_SCOPE_FIELDS:
+            if field in data and data[field] != getattr(profile, field):
+                errors[field] = [
+                    "Your role, campus and department can only be changed "
+                    "by an administrator."
+                ]
+
+    return errors
+
+
+# --- Query parameters -------------------------------------------------------
+
+INCIDENT_STATUSES = {value for value, _ in Incident.STATUS_CHOICES}
+TICKET_STATUSES = {value for value, _ in Ticket.STATUS_CHOICES}
+ALL_STATUSES = INCIDENT_STATUSES | TICKET_STATUSES
+PRIORITIES = {value for value, _ in Subcategory.PRIORITY_CHOICES}
+
+# Workflow order, used when sorting by status.
+STATUS_RANK = {
+    "SUBMITTED": 0,
+    "PENDING_APPROVAL": 1,
+    "OPEN": 2,
+    "IN_PROGRESS": 3,
+    "PENDING": 4,
+    "RESOLVED": 5,
+    "CLOSED": 6,
+}
+
+# Oldest first; change this one constant to change the default order.
+DEFAULT_ORDERING = "created_at"
+SORT_KEYS = {
+    "created_at": lambda item: item["created_at"],
+    # None for service requests, which have no priority. Always listed last.
+    "priority": lambda item: item["priority"],
+    "status": lambda item: STATUS_RANK.get(item["status"], len(STATUS_RANK)),
+    # None for incidents without a required-by time. Always listed last.
+    "required_by": lambda item: item["required_by"],
+}
+MAX_OLDER_THAN_DAYS = 3650
+
+
+def _parse_choices(params, name, allowed):
+    """A comma-separated, case-insensitive list restricted to ``allowed``."""
+
+    raw = params.get(name)
+    if raw is None or not raw.strip():
+        return None
+
+    values = {
+        part.strip().upper().replace("-", "_").replace(" ", "_")
+        for part in raw.split(",")
+        if part.strip()
+    }
+    unknown = sorted(values - allowed)
+    if unknown:
+        raise ValidationError(
+            {
+                name: [
+                    f"Unsupported value(s): {', '.join(unknown)}. "
+                    f"Allowed: {', '.join(sorted(allowed))}."
+                ]
+            }
+        )
+    return values
+
+
+def _parse_older_than_days(params):
+    raw = params.get("older_than_days")
+    if raw is None or not raw.strip():
+        return None
+
+    try:
+        days = int(raw)
+    except ValueError:
+        days = None
+
+    if days is None or not 0 <= days <= MAX_OLDER_THAN_DAYS:
+        raise ValidationError(
+            {
+                "older_than_days": [
+                    "Enter a whole number of days between 0 and "
+                    f"{MAX_OLDER_THAN_DAYS}."
+                ]
+            }
+        )
+    return days
+
+
+def _parse_ordering(params):
+    raw = (params.get("ordering") or "").strip()
+    if not raw:
+        return DEFAULT_ORDERING
+
+    if raw.lstrip("-") not in SORT_KEYS:
+        allowed = ", ".join(sorted(SORT_KEYS))
+        raise ValidationError(
+            {
+                "ordering": [
+                    f"Unsupported ordering '{raw}'. Use one of: {allowed}, "
+                    "optionally prefixed with '-' for descending."
+                ]
+            }
+        )
+    return raw
+
+
+def parse_queue_params(query_params):
+    """Validate the query string. Unknown parameters are ignored."""
+
+    return {
+        "statuses": _parse_choices(query_params, "status", ALL_STATUSES),
+        "priorities": _parse_choices(query_params, "priority", PRIORITIES),
+        "older_than_days": _parse_older_than_days(query_params),
+        "ordering": _parse_ordering(query_params),
+    }
+
+
+# --- Querysets --------------------------------------------------------------
+
+
+def _incident_queryset(scope, params, now):
+    queryset = Incident.objects.select_related(
+        "department", "category", "subcategory", "campus", "requester"
+    ).filter(deleted_at__isnull=True, **scope)
+
+    if params["statuses"] is not None:
+        statuses = params["statuses"] & INCIDENT_STATUSES
+        if not statuses:
+            return queryset.none()
+        queryset = queryset.filter(status__in=statuses)
+
+    if params["priorities"] is not None:
+        queryset = queryset.filter(priority__in=params["priorities"])
+
+    if params["older_than_days"] is not None:
+        cutoff = now - timedelta(days=params["older_than_days"])
+        queryset = queryset.filter(created_at__lt=cutoff)
+
+    return queryset
+
+
+def _service_queryset(scope, params, now):
+    # Legacy ticket_type="INCIDENT" rows are left out: incidents live in the
+    # Incident table, so including them would duplicate tickets.
+    queryset = Ticket.objects.select_related(
+        "service", "department", "campus", "requester"
+    ).filter(ticket_type="SERVICE", deleted_at__isnull=True, **scope)
+
+    # Service requests have no priority, so a priority filter excludes them.
+    if params["priorities"] is not None:
+        return queryset.none()
+
+    if params["statuses"] is not None:
+        statuses = params["statuses"] & TICKET_STATUSES
+        if not statuses:
+            return queryset.none()
+        queryset = queryset.filter(status__in=statuses)
+
+    if params["older_than_days"] is not None:
+        cutoff = now - timedelta(days=params["older_than_days"])
+        queryset = queryset.filter(createdAt__lt=cutoff)
+
+    return queryset
+
+
+# --- Serialization and sorting ---------------------------------------------
+
+
+def _age_days(created_at, now):
+    return max((now - created_at).days, 0)
+
+
+def _serialize_incident(incident, now):
+    if incident.reporter_name:
+        reported_by = incident.reporter_name
+    elif incident.requester_id:
+        reported_by = incident.requester.get_username()
+    else:
+        reported_by = ""
+
+    return {
+        "ticket_number": incident.ticket_number,
+        "kind": "incident",
+        "title": incident.title,
+        "status": incident.status,
+        "priority": incident.priority,
+        "sla": incident.sla,
+        "required_by": incident.required_by,
+        "category": incident.category.name,
+        "subcategory": incident.subcategory.name,
+        "location": incident.location,
+        "campus_id": incident.campus_id,
+        "campus": incident.campus.name,
+        "department_id": incident.department_id,
+        "department": (
+            incident.department.name if incident.department_id else ""
+        ),
+        "reported_by": reported_by,
+        "created_at": incident.created_at,
+        "age_days": _age_days(incident.created_at, now),
+    }
+
+
+def _serialize_service(ticket, now):
+    return {
+        "ticket_number": ticket.ticketNumber,
+        "kind": "service",
+        "title": ticket.title or ticket.category,
+        "status": ticket.status,
+        "priority": None,
+        "sla": None,
+        "required_by": ticket.required_by,
+        "category": ticket.category,
+        "subcategory": ticket.service.name if ticket.service_id else "",
+        "location": ticket.service_location,
+        "campus_id": ticket.campus_id,
+        "campus": ticket.campus.name if ticket.campus_id else "",
+        "department_id": ticket.department_id,
+        "department": (
+            ticket.department.name if ticket.department_id else ""
+        ),
+        "reported_by": ticket.reportedBy,
+        "created_at": ticket.createdAt,
+        "age_days": _age_days(ticket.createdAt, now),
+    }
+
+
+def sort_items(items, ordering):
+    """Sort merged results. Items with no value for the field go last.
+
+    Ties are broken by creation time (oldest first), then ticket number, so
+    the order is the same on every request.
+    """
+
+    descending = ordering.startswith("-")
+    key = SORT_KEYS[ordering.lstrip("-")]
+
+    items.sort(key=lambda item: (item["created_at"], item["ticket_number"]))
+    present = [item for item in items if key(item) is not None]
+    missing = [item for item in items if key(item) is None]
+    present.sort(key=key, reverse=descending)
+    return present + missing
+
+
+# --- View -------------------------------------------------------------------
+
+
+class CampusQueueView(APIView):
+    permission_classes = [CanViewCampusQueue]
+
+    @extend_schema(
+        tags=["Tickets"],
+        parameters=[
+            OpenApiParameter(
+                "status",
+                OpenApiTypes.STR,
+                description=(
+                    "Comma-separated statuses, e.g. OPEN,IN_PROGRESS. "
+                    "Incidents: OPEN, IN_PROGRESS, PENDING, RESOLVED, CLOSED. "
+                    "Service requests: SUBMITTED, PENDING_APPROVAL, OPEN, "
+                    "IN_PROGRESS, RESOLVED."
+                ),
+            ),
+            OpenApiParameter(
+                "priority",
+                OpenApiTypes.STR,
+                description=(
+                    "Comma-separated priorities, e.g. P1,P2. Incidents only; "
+                    "service requests have no priority and are excluded."
+                ),
+            ),
+            OpenApiParameter(
+                "older_than_days",
+                OpenApiTypes.INT,
+                description="Only tickets created more than this many days ago.",
+            ),
+            OpenApiParameter(
+                "ordering",
+                OpenApiTypes.STR,
+                description=(
+                    "created_at (default, oldest first), priority, status or "
+                    "required_by. Prefix with '-' for descending. Tickets "
+                    "with no priority or required_by are listed last."
+                ),
+            ),
+        ],
+        responses={200: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT},
+    )
+    def get(self, request):
+        profile, scope = get_queue_scope(request.user)
+        params = parse_queue_params(request.query_params)
+        now = timezone.now()
+
+        items = [
+            _serialize_incident(incident, now)
+            for incident in _incident_queryset(scope, params, now)
+        ] + [
+            _serialize_service(ticket, now)
+            for ticket in _service_queryset(scope, params, now)
+        ]
+        items = sort_items(items, params["ordering"])
+
+        return Response(
+            {
+                "count": len(items),
+                "scope": {
+                    "role": profile.role,
+                    "campus": (
+                        profile.campus.name if "campus_id" in scope else None
+                    ),
+                    "department": (
+                        profile.department.name
+                        if "department_id" in scope
+                        else None
+                    ),
+                },
+                "results": items,
+            }
+        )

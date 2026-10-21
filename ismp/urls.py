@@ -19,6 +19,7 @@ from ismp.views import (
 )
 
 from . import views
+from ismp.campus_queue import CampusQueueView
 
 urlpatterns = [
     path(
@@ -224,4 +225,8 @@ urlpatterns = [
         views.TicketBinActionView.as_view(),
         name="ticket-bin-action",
     ),
+    path(
+        "technician/queue/",
+        CampusQueueView.as_view(),
+        name="campus-queue"),
 ]
