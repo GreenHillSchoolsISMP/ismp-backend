@@ -95,37 +95,8 @@ class CanViewCampusQueue(BasePermission):
 PROFILE_SCOPE_FIELDS = ("role", "campus", "department")
 
 
-def forbidden_profile_changes(profile, data):
-    """Field errors for a profile update that would grant or move access.
 
-    ``data`` is the validated update. Returns a dict of errors, empty when the
-    update is allowed. Values that are not changing are always allowed, so a
-    form that resubmits every field still works.
-
-    - Nobody can give themselves a queue role (or Administrator) through the
-      profile endpoint; an administrator assigns those.
-    - Someone who already holds a queue role cannot change their own role,
-      campus or department, because those decide what they can see.
-    """
-
-    errors = {}
-
-    new_role = data.get("role")
-    if new_role in QUEUE_ROLES and new_role != profile.role:
-        errors["role"] = ["This role can only be assigned by an administrator."]
-
-    if profile.role in QUEUE_ROLES:
-        for field in PROFILE_SCOPE_FIELDS:
-            if field in data and data[field] != getattr(profile, field):
-                errors[field] = [
-                    "Your role, campus and department can only be changed "
-                    "by an administrator."
-                ]
-
-    return errors
-
-
-# --- Query parameters -------------------------------------------------------
+#  Query parameters
 
 INCIDENT_STATUSES = {value for value, _ in Incident.STATUS_CHOICES}
 TICKET_STATUSES = {value for value, _ in Ticket.STATUS_CHOICES}
@@ -173,8 +144,11 @@ def _parse_choices(params, name, allowed):
         raise ValidationError(
             {
                 name: [
+                    (
                     f"Unsupported value(s): {', '.join(unknown)}. "
                     f"Allowed: {', '.join(sorted(allowed))}."
+                    )
+                    
                 ]
             }
         )
@@ -195,8 +169,10 @@ def _parse_older_than_days(params):
         raise ValidationError(
             {
                 "older_than_days": [
+        (
                     "Enter a whole number of days between 0 and "
                     f"{MAX_OLDER_THAN_DAYS}."
+        )
                 ]
             }
         )
@@ -213,9 +189,11 @@ def _parse_ordering(params):
         raise ValidationError(
             {
                 "ordering": [
+                    (
                     f"Unsupported ordering '{raw}'. Use one of: {allowed}, "
                     "optionally prefixed with '-' for descending."
-                ]
+                    )
+                 ]
             }
         )
     return raw
@@ -232,9 +210,7 @@ def parse_queue_params(query_params):
     }
 
 
-# --- Querysets --------------------------------------------------------------
-
-
+#  Querysets 
 def _incident_queryset(scope, params, now):
     queryset = Incident.objects.select_related(
         "department", "category", "subcategory", "campus", "requester"
@@ -280,9 +256,7 @@ def _service_queryset(scope, params, now):
     return queryset
 
 
-# --- Serialization and sorting ---------------------------------------------
-
-
+#  Serialization and sorting 
 def _age_days(created_at, now):
     return max((now - created_at).days, 0)
 
@@ -359,14 +333,19 @@ def sort_items(items, ordering):
     return present + missing
 
 
-# --- View -------------------------------------------------------------------
-
 
 class CampusQueueView(APIView):
     permission_classes = [CanViewCampusQueue]
 
     @extend_schema(
         tags=["Tickets"],
+        summary="Campus department queue (Campus Action Officer / Field Technician)",
+        description=(
+            "Tickets for the signed-in officer's own campus and department. "
+            "Used by Level 2 (Campus Action Officer, also called Field "
+            "Technician); supervisors, department heads and administrators "
+            "use the same endpoint with wider scope."
+        ),
         parameters=[
             OpenApiParameter(
                 "status",
