@@ -666,10 +666,8 @@ class IncidentSubmissionView(APIView):
         serializer.is_valid(raise_exception=True)
         subcategory = serializer.validated_data["subcategory"]
 
-        '''
-        The form now offers a single dropdown listing every subcategory of the chosen department.
-        This ensures that the category and department are always consistent with the selected subcategory.
-        '''
+        # Derive category and department from the selected subcategory
+        # when either value was not supplied.
         category = serializer.validated_data.get("category")
         if category is None:
             category = subcategory.category
@@ -709,8 +707,10 @@ class IncidentSubmissionView(APIView):
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
+
         priority, sla = determine_priority_and_sla(subcategory)
 
+        # Find the active SLA target for this incident's category and priority.
         sla_target = SLATarget.objects.filter(
             category=category,
             priority=priority,
@@ -722,24 +722,34 @@ class IncidentSubmissionView(APIView):
             if sla_target is not None
             else None
         )
+
+        # Route the incident to the destination campus when a rule matches.
+        # The responsible department remains the one selected above.
+        source_campus = serializer.validated_data.get("campus")
+        destination_campus = get_routing_destination(
+            ticket_type="INCIDENT",
+            campus=source_campus,
+            category=category,
+        )
+
         incident = serializer.save(
-            requester=request.user if request.user.is_authenticated else None,
+            requester=(
+                request.user if request.user.is_authenticated else None
+            ),
             department=department,
             category=category,
+            campus=destination_campus or source_campus,
             priority=priority,
             sla=sla,
             sla_due_at=sla_due_at,
             ticket_number=generate_ticket_number(),
         )
 
-        
-
-        '''
-        Notify the user in the backend so the Notifications page has real
-        rows to read back instead of frontend-invented ones.
-        '''
+        # Create a notification for the incident reporter.
         notification_owner = (
-            request.user if request.user.is_authenticated else get_default_user()
+            request.user
+            if request.user.is_authenticated
+            else get_default_user()
         )
         create_ticket_notification(
             user=notification_owner,
@@ -764,8 +774,12 @@ class IncidentSubmissionView(APIView):
     )
     def get(self, request):
         incidents = Incident.objects.select_related(
-            "department", "category", "subcategory", "campus"
+            "department",
+            "category",
+            "subcategory",
+            "campus",
         ).order_by("-created_at")
+
         return Response(IncidentSerializer(incidents, many=True).data)
 
 
