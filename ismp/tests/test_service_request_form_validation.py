@@ -10,7 +10,7 @@ from ismp.models import (
     Department,
     Service,
     ServiceCategory,
-    Ticket,
+    ServiceRequest,
 )
 from ismp.serviceformvalidation import collect_service_detail_errors
 
@@ -77,7 +77,7 @@ def test_service_request_requires_title_and_location():
     assert "urgency" not in response.data
     assert "business_justification" not in response.data
 
-    assert not Ticket.objects.filter(ticket_type="SERVICE").exists()
+    assert not ServiceRequest.objects.filter(ticket_type="SERVICE").exists()
 
 @pytest.mark.django_db
 def test_service_request_rejects_blank_title_and_location():
@@ -149,7 +149,7 @@ def test_service_request_defaults_department_from_selected_service():
     assert response.status_code == 201, response.data
     assert response.data["department"] == department.id
 
-    ticket = Ticket.objects.get(
+    ticket = ServiceRequest.objects.get(
         ticketNumber=response.data["ticketNumber"],
     )
 

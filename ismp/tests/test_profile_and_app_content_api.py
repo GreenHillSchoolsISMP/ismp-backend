@@ -18,7 +18,7 @@ from ismp.models import (
     Notification,
     PopularDepartment,
     Subcategory,
-    Ticket,
+    ServiceRequest,
     UserProfile,
     UserSession,
 )
@@ -656,7 +656,7 @@ def test_bin_actions_return_404_for_unknown_ticket(client):
 def test_service_ticket_can_be_moved_to_the_bin(client):
     from ismp.accounts import get_default_user
 
-    ticket = Ticket.objects.create(
+    ticket = ServiceRequest.objects.create(
         ticket_type="SERVICE",
         category="New staff hardware provisioning",
         description="Please set up a laptop.",
@@ -678,7 +678,7 @@ def test_service_ticket_can_be_moved_to_the_bin(client):
 def test_service_ticket_in_bin_can_be_restored(client):
     from ismp.accounts import get_default_user
 
-    ticket = Ticket.objects.create(
+    ticket = ServiceRequest.objects.create(
         ticket_type="SERVICE",
         category="New staff hardware provisioning",
         description="Please set up a laptop.",

@@ -8,7 +8,7 @@ from ismp.models import (
     Department,
     Service,
     ServiceCategory,
-    Ticket,
+    ServiceRequest,
 )
 
 VALID_REQUEST_FORM = {
@@ -76,7 +76,7 @@ def test_create_service_returns_generated_service_ticket():
     assert response.data["status"] == "SUBMITTED"
     assert response.data["createdAt"] is not None
 
-    ticket = Ticket.objects.get(
+    ticket = ServiceRequest.objects.get(
         ticketNumber=response.data["ticketNumber"],
     )
 
@@ -128,7 +128,7 @@ def test_create_service_ticket_links_selected_catalogue_service():
 
     assert response.status_code == 201, response.data
 
-    ticket = Ticket.objects.get(
+    ticket = ServiceRequest.objects.get(
         ticketNumber=response.data["ticketNumber"],
     )
 
@@ -283,7 +283,7 @@ def test_create_service_rejects_invalid_submission():
     assert "description" in response.data
     assert isinstance(response.data["description"], list)
 
-    assert not Ticket.objects.filter(
+    assert not ServiceRequest.objects.filter(
         ticket_type="SERVICE",
     ).exists()
 
@@ -400,7 +400,7 @@ def test_service_request_persists_details_and_all_relationships():
 
     assert response.status_code == 201, response.data
 
-    ticket = Ticket.objects.get(
+    ticket = ServiceRequest.objects.get(
         ticketNumber=response.data["ticketNumber"],
     )
 
@@ -459,7 +459,7 @@ def test_available_catalogue_service_can_be_submitted():
 
     assert response.status_code == 201, response.data
 
-    ticket = Ticket.objects.get(
+    ticket = ServiceRequest.objects.get(
         ticketNumber=response.data["ticketNumber"],
     )
 

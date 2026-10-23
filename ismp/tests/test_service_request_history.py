@@ -7,7 +7,7 @@ from ismp.models import (
     Department,
     Service,
     ServiceCategory,
-    Ticket,
+    ServiceRequest,
 )
 
 
@@ -55,7 +55,7 @@ def service_request_data(db):
         ["OPEN", "IN_PROGRESS"],
         start=1,
     ):
-        ticket = Ticket.objects.create(
+        ticket = ServiceRequest.objects.create(
             ticketNumber=f"REQ-HISTORY-{number:04d}",
             ticket_type="SERVICE",
             requester=user,
@@ -68,7 +68,7 @@ def service_request_data(db):
         )
         user_requests.append(ticket)
 
-    other_request = Ticket.objects.create(
+    other_request = ServiceRequest.objects.create(
         ticketNumber="REQ-HISTORY-OTHER",
         ticket_type="SERVICE",
         requester=other_user,
@@ -176,7 +176,7 @@ def test_service_request_history_supports_pagination(
     campus = service_request_data["campus"]
 
     for number in range(3, 13):
-        Ticket.objects.create(
+        ServiceRequest.objects.create(
             ticketNumber=f"REQ-HISTORY-{number:04d}",
             ticket_type="SERVICE",
             requester=user,
@@ -258,7 +258,7 @@ def test_history_and_details_return_latest_saved_status(
     assert ticket.status == "OPEN"
 
     # Simulate the status being updated and saved in the database.
-    Ticket.objects.filter(pk=ticket.pk).update(
+    ServiceRequest.objects.filter(pk=ticket.pk).update(
         status="RESOLVED",
     )
 

@@ -11,7 +11,7 @@ from ismp.models import (
     Service,
     ServiceCategory,
     ServiceRequestAttachment,
-    Ticket,
+    ServiceRequest,
 )
 
 SCANNER_DISABLED = pytest.mark.skip(
@@ -90,7 +90,7 @@ def test_service_request_upload_stores_attachment(monkeypatch):
 
     assert response.status_code == 201, response.data
 
-    ticket = Ticket.objects.get(
+    ticket = ServiceRequest.objects.get(
         ticketNumber=response.data["ticketNumber"],
     )
     attachment = ServiceRequestAttachment.objects.get(ticket=ticket)
@@ -126,7 +126,7 @@ def test_service_request_rejects_spoofed_attachment():
 
     assert response.status_code == 400, response.data
 
-    assert not Ticket.objects.filter(
+    assert not ServiceRequest.objects.filter(
         description="Request a replacement laptop",
         ticket_type="SERVICE",
     ).exists()
@@ -164,7 +164,7 @@ def test_service_request_rejects_upload_when_scanner_unavailable(monkeypatch):
 
     assert response.status_code == 503, response.data
 
-    assert not Ticket.objects.filter(
+    assert not ServiceRequest.objects.filter(
         description="Request a replacement laptop",
         ticket_type="SERVICE",
     ).exists()
@@ -198,7 +198,7 @@ def create_service_attachment(monkeypatch):
 
     assert response.status_code == 201, response.data
 
-    ticket = Ticket.objects.get(
+    ticket = ServiceRequest.objects.get(
         ticketNumber=response.data["ticketNumber"],
     )
 

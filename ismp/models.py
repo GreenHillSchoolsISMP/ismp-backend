@@ -326,7 +326,7 @@ def generate_request_number():
     """Return the next number in the form REQ-YYYYMMDD-0001."""
     today = date.today().strftime("%Y%m%d")
 
-    existing = Ticket.objects.filter(
+    existing = ServiceRequest.objects.filter(
         ticketNumber__startswith="REQ-",
     ).values_list("ticketNumber", flat=True)
 
@@ -340,7 +340,7 @@ def generate_request_number():
 
     return f"REQ-{today}-{highest_number + 1:04d}"
 
-class Ticket(models.Model):
+class ServiceRequest(models.Model):
     TYPE_CHOICES = (
         ("INCIDENT", "Incident"),
         ("SERVICE", "Service"),
@@ -478,7 +478,7 @@ class ServiceRequestAttachment(models.Model):
     """A supporting document attached to a service-request ticket."""
 
     ticket = models.ForeignKey(
-        Ticket,
+        ServiceRequest,
         on_delete=models.CASCADE,
         related_name="attachments",
     )

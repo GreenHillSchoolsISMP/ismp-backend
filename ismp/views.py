@@ -61,7 +61,7 @@ from .models import (
     ServiceCategory,
     ServiceRequestAttachment,
     Subcategory,
-    Ticket,
+    ServiceRequest,
     UserSession,
 )
 from .serializers import (
@@ -550,7 +550,7 @@ class ServiceRequestHistoryView(APIView):
         responses={200: ServiceRequestHistorySerializer(many=True)},
     )
     def get(self, request):
-        service_requests = Ticket.objects.filter(
+        service_requests = ServiceRequest.objects.filter(
             requester=request.user,
             ticket_type="SERVICE",
             deleted_at__isnull=True,
@@ -566,7 +566,7 @@ class ServiceRequestHistoryView(APIView):
         if status_filter:
             valid_statuses = {
                 choice[0]
-                for choice in Ticket._meta.get_field(
+                for choice in ServiceRequest._meta.get_field(
                     "status"
                 ).choices
             }
@@ -756,7 +756,7 @@ def _track_incident(ticket_number):
 def _track_service_request(ticket_number):
     # Binned requests and legacy incident-type rows are not trackable.
     service_request = (
-        Ticket.objects.select_related("department", "campus")
+        ServiceRequest.objects.select_related("department", "campus")
         .filter(
             ticketNumber=ticket_number,
             ticket_type="SERVICE",
@@ -1045,7 +1045,7 @@ def _find_previous_submission(idempotency_key, fingerprint):
     identical requests later on.
     """
     if idempotency_key:
-        existing = Ticket.objects.filter(
+        existing = ServiceRequest.objects.filter(
             idempotency_key=idempotency_key
         ).first()
 
@@ -1057,7 +1057,7 @@ def _find_previous_submission(idempotency_key, fingerprint):
     )
 
     return (
-        Ticket.objects.filter(
+        ServiceRequest.objects.filter(
             request_fingerprint=fingerprint,
             deleted_at__isnull=True,
             createdAt__gte=window_start,
@@ -1094,12 +1094,12 @@ def service_request_details(request, ticket_number):
     ensure_profile(user)
 
     try:
-        ticket = Ticket.objects.select_related("service").filter(
+        ticket = ServiceRequest.objects.select_related("service").filter(
             owned_tickets_query(request, user),
             ticket_type="SERVICE",
             deleted_at__isnull=True,
         ).get(ticketNumber=ticket_number)
-    except Ticket.DoesNotExist:
+    except ServiceRequest.DoesNotExist:
         return Response(
             {"detail": "Service request not found."},
             status=status.HTTP_404_NOT_FOUND,
@@ -1122,7 +1122,7 @@ def service_request_history_details(request, ticket_number):
     """Retrieve one service request owned by the authenticated user."""
 
     try:
-        ticket = Ticket.objects.select_related(
+        ticket = ServiceRequest.objects.select_related(
             "service",
             "campus",
         ).get(
@@ -1131,7 +1131,7 @@ def service_request_history_details(request, ticket_number):
             ticket_type="SERVICE",
             deleted_at__isnull=True,
         )
-    except Ticket.DoesNotExist:
+    except ServiceRequest.DoesNotExist:
         return Response(
             {"detail": "Service request not found."},
             status=status.HTTP_404_NOT_FOUND,
@@ -1517,7 +1517,7 @@ class BinTicketListView(APIView):
         incidents = Incident.objects.select_related(
             "department", "category", "subcategory", "campus"
         ).filter(owned_tickets_query(request, user), deleted_at__isnull=False)
-        service_tickets = Ticket.objects.select_related("service").filter(
+        service_tickets = ServiceRequest.objects.select_related("service").filter(
             owned_tickets_query(request, user), deleted_at__isnull=False
         )
         items = [serialize_bin_incident(item) for item in incidents] + [
@@ -1553,7 +1553,7 @@ class TicketBinActionView(APIView):
             owned, ticket_number=ticket_number
         ).first()
 
-        ticket = Ticket.objects.filter(
+        ticket = ServiceRequest.objects.filter(
             owned, ticketNumber=ticket_number
         ).first()
 
@@ -1587,7 +1587,7 @@ class MyTicketListView(APIView):
         incidents = Incident.objects.select_related(
             "department", "category", "subcategory", "campus"
         ).filter(owned_tickets_query(request, user))
-        service_tickets = Ticket.objects.select_related("service").filter(
+        service_tickets = ServiceRequest.objects.select_related("service").filter(
             owned_tickets_query(request, user)
         )
         if not include_binned:

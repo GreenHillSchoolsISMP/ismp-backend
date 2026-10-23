@@ -8,7 +8,7 @@ from ismp.models import (
     Department,
     Incident,
     Subcategory,
-    Ticket,
+    ServiceRequest,
 )
 
 pytestmark = pytest.mark.django_db
@@ -48,7 +48,7 @@ def make_incident(catalogue, number, requester=None):
 
 def make_service_request(catalogue, requester=None):
     department, _, _, campus = catalogue
-    return Ticket.objects.create(
+    return ServiceRequest.objects.create(
         ticket_type="SERVICE",
         requester=requester,
         department=department,

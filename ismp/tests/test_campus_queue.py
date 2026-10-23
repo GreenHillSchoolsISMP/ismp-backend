@@ -23,7 +23,7 @@ from ismp.models import (
     Incident,
     Service,
     Subcategory,
-    Ticket,
+    ServiceRequest,
     UserProfile,
 )
 
@@ -100,20 +100,20 @@ def make_service(world, campus=_DEFAULT, department=_DEFAULT, **overrides):
         "status": "SUBMITTED",
     }
     fields.update(overrides)
-    return Ticket.objects.create(**fields)
+    return ServiceRequest.objects.create(**fields)
 
 
 def backdate(ticket, days):
     """created_at / createdAt are auto_now_add, so set them with update()."""
     stamp = timezone.now() - timedelta(days=days)
-    field = "createdAt" if isinstance(ticket, Ticket) else "created_at"
+    field = "createdAt" if isinstance(ticket, ServiceRequest) else "created_at"
     type(ticket).objects.filter(pk=ticket.pk).update(**{field: stamp})
     return ticket
 
 
 def number_of(ticket):
     return (
-        ticket.ticketNumber if isinstance(ticket, Ticket) else ticket.ticket_number
+        ticket.ticketNumber if isinstance(ticket, ServiceRequest) else ticket.ticket_number
     )
 
 

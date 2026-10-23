@@ -6,7 +6,7 @@ from rest_framework.test import APIClient
 from ismp.models import Campus, Category, Subcategory, Incident
 from django.utils import timezone
 
-from ismp.models import  Department,  Ticket
+from ismp.models import  Department,  ServiceRequest
 
 
 @pytest.fixture
@@ -154,7 +154,7 @@ def make_service_request(service_world, **overrides):
         "status": "SUBMITTED",
     }
     fields.update(overrides)
-    return Ticket.objects.create(**fields)
+    return ServiceRequest.objects.create(**fields)
 
 
 def track_number(number):

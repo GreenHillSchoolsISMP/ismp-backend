@@ -27,7 +27,7 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ismp.models import Incident, Subcategory, Ticket
+from ismp.models import Incident, Subcategory, ServiceRequest
 
 # --- Roles ------------------------------------------------------------------
 
@@ -105,7 +105,7 @@ PROFILE_SCOPE_FIELDS = ("role", "campus", "department")
 # --- Query parameters -------------------------------------------------------
 
 INCIDENT_STATUSES = {value for value, _ in Incident.STATUS_CHOICES}
-TICKET_STATUSES = {value for value, _ in Ticket.STATUS_CHOICES}
+TICKET_STATUSES = {value for value, _ in ServiceRequest.STATUS_CHOICES}
 ALL_STATUSES = INCIDENT_STATUSES | TICKET_STATUSES
 PRIORITIES = {value for value, _ in Subcategory.PRIORITY_CHOICES}
 
@@ -243,7 +243,7 @@ def _incident_queryset(scope, params, now):
 def _service_queryset(scope, params, now):
     # Legacy ticket_type="INCIDENT" rows are left out: incidents live in the
     # Incident table, so including them would duplicate tickets.
-    queryset = Ticket.objects.select_related(
+    queryset = ServiceRequest.objects.select_related(
         "service", "department", "campus", "requester"
     ).filter(ticket_type="SERVICE", deleted_at__isnull=True, **scope)
 
