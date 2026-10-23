@@ -1662,7 +1662,7 @@ class RoutingRuleListView(APIView):
     )
     def get(self, request):
         rules = RoutingRule.objects.select_related(
-            "category", "campus", "destination_department"
+            "category", "campus", "destination_campus"
         ).all()
         serializer = RoutingRuleSerializer(rules, many=True)
         return Response(serializer.data)
@@ -1688,7 +1688,7 @@ class RoutingRuleDetailView(APIView):
     def _get_rule(self, pk):
         return get_object_or_404(
             RoutingRule.objects.select_related(
-                "category", "campus", "destination_department"
+                "category", "campus", "destination_campus"
             ),
             pk=pk,
         )

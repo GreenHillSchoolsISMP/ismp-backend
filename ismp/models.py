@@ -277,6 +277,7 @@ class Incident(models.Model):
         choices=Subcategory.PRIORITY_CHOICES,
     )
     sla = models.CharField(max_length=100)
+    sla_due_at = models.DateTimeField(null=True, blank=True)
     ticket_number = models.CharField(max_length=30, unique=True)
 
     status = models.CharField(
@@ -719,7 +720,7 @@ class PopularDepartment(models.Model):
         return self.department.name
 
 class RoutingRule(models.Model):
-    """Routes new tickets to a department queue."""
+    """Routes new tickets to a campus queue within their department."""
 
     TICKET_TYPE_CHOICES = (
         ("INCIDENT", "Incident"),
@@ -744,10 +745,12 @@ class RoutingRule(models.Model):
         null=True,
         blank=True,
     )
-    destination_department = models.ForeignKey(
-        Department,
+    destination_campus = models.ForeignKey(
+        "Campus",
         on_delete=models.PROTECT,
-        related_name="routing_rules",
+        related_name="destination_routing_rules",
+        null=True,
+        blank=True,
     )
     is_default = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True)
@@ -759,6 +762,8 @@ class RoutingRule(models.Model):
 
     def __str__(self):
         return f"{self.ticket_type} routing rule #{self.pk}"
+
+
 class SLATarget(models.Model):
     """Stores incident SLA targets by category and priority."""
 

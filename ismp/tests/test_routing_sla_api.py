@@ -39,6 +39,10 @@ def test_admin_can_create_and_list_routing_rule(admin_client):
         name="Kibuli Campus",
         location="Kampala",
     )
+    destination_campus = Campus.objects.create(
+        name="Entebbe Campus",
+        location="Entebbe",
+    )
 
     response = admin_client.post(
         "/api/v1/routing-rules/",
@@ -46,7 +50,7 @@ def test_admin_can_create_and_list_routing_rule(admin_client):
             "ticket_type": "INCIDENT",
             "category": category.pk,
             "campus": campus.pk,
-            "destination_department": department.pk,
+            "destination_campus": destination_campus.pk,
             "is_default": False,
             "is_active": True,
         },
@@ -56,7 +60,7 @@ def test_admin_can_create_and_list_routing_rule(admin_client):
     assert response.status_code == 201
     assert response.json()["category_name"] == "Hardware"
     assert response.json()["campus_name"] == "Kibuli Campus"
-    assert response.json()["destination_department_name"] == "ICT"
+    assert response.json()["destination_campus_name"] == "Entebbe Campus"
     assert RoutingRule.objects.count() == 1
 
     response = admin_client.get("/api/v1/routing-rules/")
@@ -65,12 +69,11 @@ def test_admin_can_create_and_list_routing_rule(admin_client):
 
 
 @pytest.mark.django_db
-def test_routing_rule_rejects_wrong_department(admin_client):
-    ict = Department.objects.create(name="ICT")
-    facilities = Department.objects.create(name="Facilities")
+def test_routing_rule_rejects_default_with_category(admin_client):
+    department = Department.objects.create(name="ICT")
     category = Category.objects.create(
         name="Hardware",
-        department=ict,
+        department=department,
     )
 
     response = admin_client.post(
@@ -78,8 +81,7 @@ def test_routing_rule_rejects_wrong_department(admin_client):
         {
             "ticket_type": "INCIDENT",
             "category": category.pk,
-            "destination_department": facilities.pk,
-            "is_default": False,
+            "is_default": True,
             "is_active": True,
         },
         format="json",

@@ -872,8 +872,10 @@ class RoutingRuleSerializer(serializers.ModelSerializer):
     campus_name = serializers.CharField(
         source="campus.name", read_only=True, allow_null=True
     )
-    destination_department_name = serializers.CharField(
-        source="destination_department.name", read_only=True
+    destination_campus_name = serializers.CharField(
+        source="destination_campus.name",
+        read_only=True,
+        allow_null=True,
     )
 
     class Meta:
@@ -885,8 +887,8 @@ class RoutingRuleSerializer(serializers.ModelSerializer):
             "category_name",
             "campus",
             "campus_name",
-            "destination_department",
-            "destination_department_name",
+            "destination_campus",
+            "destination_campus_name",
             "is_default",
             "is_active",
             "created_at",
@@ -907,6 +909,10 @@ class RoutingRuleSerializer(serializers.ModelSerializer):
             "campus",
             self.instance.campus if self.instance else None,
         )
+        destination_campus = attrs.get(
+            "destination_campus",
+            self.instance.destination_campus if self.instance else None,
+        )
         is_default = attrs.get(
             "is_default",
             self.instance.is_default if self.instance else False,
@@ -917,26 +923,14 @@ class RoutingRuleSerializer(serializers.ModelSerializer):
                 "A default rule cannot specify a category or campus."
             )
 
-        if ticket_type == "INCIDENT" and category:
-            category_department_id = category.department_id
-            destination = attrs.get(
-                "destination_department",
-                self.instance.destination_department
-                if self.instance
-                else None,
-            )
-
-            if (
-                category_department_id
-                and destination
-                and destination.id != category_department_id
-            ):
-                raise serializers.ValidationError({
-                    "destination_department": (
-                        "The destination department must match the "
-                        "category's responsible department."
-                    )
-                })
+        if (
+            campus
+            and destination_campus
+            and campus.pk != destination_campus.pk
+            and not is_default
+        ):
+            # Routing to a different campus is intentional.
+            pass
 
         matching_rules = RoutingRule.objects.filter(
             ticket_type=ticket_type,
@@ -955,10 +949,10 @@ class RoutingRuleSerializer(serializers.ModelSerializer):
 
         return attrs
 
-
 class SLATargetSerializer(serializers.ModelSerializer):
     category_name = serializers.CharField(
-        source="category.name", read_only=True
+        source="category.name",
+        read_only=True,
     )
 
     class Meta:
@@ -978,6 +972,6 @@ class SLATargetSerializer(serializers.ModelSerializer):
     def validate_target_minutes(self, value):
         if value <= 0:
             raise serializers.ValidationError(
-                "The SLA target must be greater than zero minutes."
+                "Target minutes must be greater than zero."
             )
         return value
