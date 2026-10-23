@@ -801,3 +801,74 @@ class SLATarget(models.Model):
 
         
 
+
+
+class RootCauseAnalysis(models.Model):
+    """Root cause analysis (RCA) for a major incident (DH-03).
+
+    One RCA per incident. It starts as a DRAFT and is SUBMITTED for review.
+    An Administrator then either signs it off (SIGNED_OFF, which locks it)
+    or returns it for revision (RETURNED, which makes it editable again).
+    """
+
+    STATUS_DRAFT = "DRAFT"
+    STATUS_SUBMITTED = "SUBMITTED"
+    STATUS_RETURNED = "RETURNED"
+    STATUS_SIGNED_OFF = "SIGNED_OFF"
+
+    STATUS_CHOICES = (
+        (STATUS_DRAFT, "Draft"),
+        (STATUS_SUBMITTED, "Submitted for review"),
+        (STATUS_RETURNED, "Returned for revision"),
+        (STATUS_SIGNED_OFF, "Signed off"),
+    )
+
+    incident = models.OneToOneField(
+        Incident,
+        on_delete=models.PROTECT,
+        related_name="rca",
+    )
+    root_cause = models.TextField(blank=True)
+    impact = models.TextField(blank=True)
+    corrective_actions = models.TextField(blank=True)
+
+    status = models.CharField(
+        max_length=20,
+        choices=STATUS_CHOICES,
+        default=STATUS_DRAFT,
+    )
+
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="rcas_created",
+        null=True,
+        blank=True,
+    )
+    submitted_at = models.DateTimeField(null=True, blank=True)
+
+    # Set when an Administrator signs off or returns the RCA.
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="rcas_reviewed",
+        null=True,
+        blank=True,
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    review_comment = models.TextField(blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Root cause analysis"
+        verbose_name_plural = "Root cause analyses"
+
+    def __str__(self):
+        return f"RCA for {self.incident.ticket_number}"
+
+    @property
+    def is_locked(self):
+        """A signed-off RCA can no longer be changed."""
+        return self.status == self.STATUS_SIGNED_OFF
