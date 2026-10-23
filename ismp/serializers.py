@@ -29,6 +29,8 @@ from ismp.models import (
     IncidentAttachment,
     Notification,
     PopularDepartment,
+    RoutingRule,
+    SLATarget,
     Service,
     ServiceCategory,
     ServiceRequestAttachment,
@@ -236,6 +238,7 @@ class IncidentSerializer(serializers.ModelSerializer):
             "description",
             "priority",
             "sla",
+            "sla_due_at",
             "ticket_number",
             "status",
             "created_at",
@@ -243,12 +246,13 @@ class IncidentSerializer(serializers.ModelSerializer):
             "attachment_count",
         ]
         read_only_fields = [
-            "department_name",
+                        "department_name",
             "category_name",
             "subcategory_name",
             "campus_name",
             "priority",
             "sla",
+            "sla_due_at",
             "ticket_number",
             "status",
             "created_at",
@@ -861,3 +865,115 @@ class PopularDepartmentWriteSerializer(serializers.ModelSerializer):
             )
 
         return department
+
+
+class RoutingRuleSerializer(serializers.ModelSerializer):
+    category_name = serializers.CharField(
+        source="category.name", read_only=True, allow_null=True
+    )
+    campus_name = serializers.CharField(
+        source="campus.name", read_only=True, allow_null=True
+    )
+    destination_campus_name = serializers.CharField(
+        source="destination_campus.name",
+        read_only=True,
+        allow_null=True,
+    )
+
+    class Meta:
+        model = RoutingRule
+        fields = [
+            "id",
+            "ticket_type",
+            "category",
+            "category_name",
+            "campus",
+            "campus_name",
+            "destination_campus",
+            "destination_campus_name",
+            "is_default",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "created_at", "updated_at"]
+
+    def validate(self, attrs):
+        ticket_type = attrs.get(
+            "ticket_type",
+            self.instance.ticket_type if self.instance else None,
+        )
+        category = attrs.get(
+            "category",
+            self.instance.category if self.instance else None,
+        )
+        campus = attrs.get(
+            "campus",
+            self.instance.campus if self.instance else None,
+        )
+        destination_campus = attrs.get(
+            "destination_campus",
+            self.instance.destination_campus if self.instance else None,
+        )
+        is_default = attrs.get(
+            "is_default",
+            self.instance.is_default if self.instance else False,
+        )
+
+        if is_default and (category or campus):
+            raise serializers.ValidationError(
+                "A default rule cannot specify a category or campus."
+            )
+
+        if (
+            campus
+            and destination_campus
+            and campus.pk != destination_campus.pk
+            and not is_default
+        ):
+            # Routing to a different campus is intentional.
+            pass
+
+        matching_rules = RoutingRule.objects.filter(
+            ticket_type=ticket_type,
+            category=category,
+            campus=campus,
+            is_default=is_default,
+        )
+
+        if self.instance:
+            matching_rules = matching_rules.exclude(pk=self.instance.pk)
+
+        if matching_rules.exists():
+            raise serializers.ValidationError(
+                "A matching routing rule already exists."
+            )
+
+        return attrs
+
+class SLATargetSerializer(serializers.ModelSerializer):
+    category_name = serializers.CharField(
+        source="category.name",
+        read_only=True,
+    )
+
+    class Meta:
+        model = SLATarget
+        fields = [
+            "id",
+            "category",
+            "category_name",
+            "priority",
+            "target_minutes",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "created_at", "updated_at"]
+
+    def validate_target_minutes(self, value):
+        if value <= 0:
+            raise serializers.ValidationError(
+                "Target minutes must be greater than zero."
+            )
+        return value

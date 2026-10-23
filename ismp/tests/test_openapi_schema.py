@@ -58,6 +58,8 @@ def test_openapi_schema_groups_endpoints_by_resource():
         "FAQs",
         "Settings",
         "Tickets",
+        "Routing Rules",
+        "SLA Targets",
     ]
 
     assert [tag["name"] for tag in schema["tags"]] == expected_tags

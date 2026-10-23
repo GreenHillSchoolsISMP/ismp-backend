@@ -9,6 +9,7 @@ from ismp.models import (
     Category,
     Department,
     Incident,
+    RoutingRule,
     Service,
     ServiceCategory,
     Subcategory,
@@ -379,3 +380,52 @@ def test_delete_service_catalogue_category_in_use_returns_conflict(
 
     assert response.status_code == 409
     assert ServiceCategory.objects.filter(pk=service_category.pk).exists()
+
+
+@pytest.mark.django_db
+def test_incident_routing_changes_campus_but_preserves_department():
+    department = Department.objects.create(name="ICT Department")
+    source_campus = Campus.objects.create(name="Main Campus")
+    destination_campus = Campus.objects.create(name="North Campus")
+
+    category = Category.objects.create(
+        name="ICT",
+        department=department,
+    )
+    subcategory = Subcategory.objects.create(
+        category=category,
+        name="Laptop",
+        priority="P3",
+        sla="24 hours",
+    )
+
+    RoutingRule.objects.create(
+        ticket_type="INCIDENT",
+        category=category,
+        campus=source_campus,
+        destination_campus=destination_campus,
+        is_active=True,
+    )
+
+    client = APIClient()
+    response = client.post(
+        "/api/v1/incidents/",
+        {
+            "department": department.pk,
+            "category": category.pk,
+            "subcategory": subcategory.pk,
+            "campus": source_campus.pk,
+            "reporter_name": "Test Reporter",
+            "reporter_email": "reporter@example.com",
+            "title": "Laptop problem",
+            "location": "Library",
+            "description": "The laptop will not start.",
+        },
+        format="json",
+    )
+
+    assert response.status_code == 201, response.data
+
+    incident = Incident.objects.get(pk=response.data["id"])
+    assert incident.campus_id == destination_campus.pk
+    assert incident.department_id == department.pk
