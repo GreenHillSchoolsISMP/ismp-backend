@@ -1547,8 +1547,15 @@ class TicketBinActionView(APIView):
 
         user = current_user(request)
         ensure_profile(user)
-        incident = Incident.objects.filter(ticket_number=ticket_number).first()
-        ticket = Ticket.objects.filter(ticketNumber=ticket_number).first()
+        
+        owned = owned_tickets_query(request, user)
+        incident = Incident.objects.filter(
+            owned, ticket_number=ticket_number
+        ).first()
+
+        ticket = Ticket.objects.filter(
+            owned, ticketNumber=ticket_number
+        ).first()
 
         if incident is None and ticket is None:
             return Response(
