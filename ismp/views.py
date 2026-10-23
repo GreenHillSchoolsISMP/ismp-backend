@@ -57,6 +57,8 @@ from .models import (
     IncidentAttachment,
     Notification,
     PopularDepartment,
+    RoutingRule,
+    SLATarget,
     Service,
     ServiceCategory,
     ServiceRequestAttachment,
@@ -75,6 +77,8 @@ from .serializers import (
     PasswordChangeSerializer,
     PopularDepartmentSerializer,
     PopularDepartmentWriteSerializer,
+    RoutingRuleSerializer,
+    SLATargetSerializer,
     ServiceCategorySerializer,
     ServiceRequestHistorySerializer,
     ServiceSerializer,
@@ -1644,3 +1648,170 @@ class DepartmentServiceCreateView(APIView):
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+
+class RoutingRuleListView(APIView):
+    """List and create routing rules (admin only)."""
+
+    authentication_classes = [BasicAuthentication, SessionAuthentication]
+    permission_classes = [IsAdminUser]
+
+    @extend_schema(
+        tags=["Routing Rules"],
+        responses={200: RoutingRuleSerializer(many=True)},
+    )
+    def get(self, request):
+        rules = RoutingRule.objects.select_related(
+            "category", "campus", "destination_department"
+        ).all()
+        serializer = RoutingRuleSerializer(rules, many=True)
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Routing Rules"],
+        request=RoutingRuleSerializer,
+        responses={201: RoutingRuleSerializer, 400: OpenApiTypes.OBJECT},
+    )
+    def post(self, request):
+        serializer = RoutingRuleSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+
+class RoutingRuleDetailView(APIView):
+    """Retrieve, update, or delete a routing rule (admin only)."""
+
+    authentication_classes = [BasicAuthentication, SessionAuthentication]
+    permission_classes = [IsAdminUser]
+
+    def _get_rule(self, pk):
+        return get_object_or_404(
+            RoutingRule.objects.select_related(
+                "category", "campus", "destination_department"
+            ),
+            pk=pk,
+        )
+
+    @extend_schema(
+        tags=["Routing Rules"],
+        responses={200: RoutingRuleSerializer, 404: OpenApiTypes.OBJECT},
+    )
+    def get(self, request, pk):
+        serializer = RoutingRuleSerializer(self._get_rule(pk))
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Routing Rules"],
+        request=RoutingRuleSerializer,
+        responses={200: RoutingRuleSerializer, 400: OpenApiTypes.OBJECT},
+    )
+    def put(self, request, pk):
+        serializer = RoutingRuleSerializer(
+            self._get_rule(pk), data=request.data
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Routing Rules"],
+        request=RoutingRuleSerializer,
+        responses={200: RoutingRuleSerializer, 400: OpenApiTypes.OBJECT},
+    )
+    def patch(self, request, pk):
+        serializer = RoutingRuleSerializer(
+            self._get_rule(pk), data=request.data, partial=True
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Routing Rules"],
+        responses={204: None, 404: OpenApiTypes.OBJECT},
+    )
+    def delete(self, request, pk):
+        self._get_rule(pk).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class SLATargetListView(APIView):
+    """List and create incident SLA targets (admin only)."""
+
+    authentication_classes = [BasicAuthentication, SessionAuthentication]
+    permission_classes = [IsAdminUser]
+
+    @extend_schema(
+        tags=["SLA Targets"],
+        responses={200: SLATargetSerializer(many=True)},
+    )
+    def get(self, request):
+        targets = SLATarget.objects.select_related("category").all()
+        serializer = SLATargetSerializer(targets, many=True)
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["SLA Targets"],
+        request=SLATargetSerializer,
+        responses={201: SLATargetSerializer, 400: OpenApiTypes.OBJECT},
+    )
+    def post(self, request):
+        serializer = SLATargetSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+
+class SLATargetDetailView(APIView):
+    """Retrieve, update, or delete an incident SLA target (admin only)."""
+
+    authentication_classes = [BasicAuthentication, SessionAuthentication]
+    permission_classes = [IsAdminUser]
+
+    def _get_target(self, pk):
+        return get_object_or_404(
+            SLATarget.objects.select_related("category"),
+            pk=pk,
+        )
+
+    @extend_schema(
+        tags=["SLA Targets"],
+        responses={200: SLATargetSerializer, 404: OpenApiTypes.OBJECT},
+    )
+    def get(self, request, pk):
+        return Response(SLATargetSerializer(self._get_target(pk)).data)
+
+    @extend_schema(
+        tags=["SLA Targets"],
+        request=SLATargetSerializer,
+        responses={200: SLATargetSerializer, 400: OpenApiTypes.OBJECT},
+    )
+    def put(self, request, pk):
+        serializer = SLATargetSerializer(
+            self._get_target(pk), data=request.data
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["SLA Targets"],
+        request=SLATargetSerializer,
+        responses={200: SLATargetSerializer, 400: OpenApiTypes.OBJECT},
+    )
+    def patch(self, request, pk):
+        serializer = SLATargetSerializer(
+            self._get_target(pk), data=request.data, partial=True
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["SLA Targets"],
+        responses={204: None, 404: OpenApiTypes.OBJECT},
+    )
+    def delete(self, request, pk):
+        self._get_target(pk).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)

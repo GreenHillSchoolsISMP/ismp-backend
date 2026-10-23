@@ -226,6 +226,26 @@ urlpatterns = [
         name="ticket-bin-action",
     ),
     path(
+        "routing-rules/",
+        views.RoutingRuleListView.as_view(),
+        name="routing-rule-list",
+    ),
+    path(
+        "routing-rules/<int:pk>/",
+        views.RoutingRuleDetailView.as_view(),
+        name="routing-rule-detail",
+    ),
+    path(
+        "sla-targets/",
+        views.SLATargetListView.as_view(),
+        name="sla-target-list",
+    ),
+    path(
+        "sla-targets/<int:pk>/",
+        views.SLATargetDetailView.as_view(),
+        name="sla-target-detail",
+    ),
+    path(
         "technician/queue/",
         CampusQueueView.as_view(),
         name="campus-queue"),
