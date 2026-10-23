@@ -1,15 +1,44 @@
+
+from io import BytesIO
+from zipfile import ZipFile
+
 import pytest
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 
 from ismp.filevalidation import (
     MAX_ATTACHMENTS,
-    MAX_FILE_SIZE,
     MAX_TOTAL_ATTACHMENT_SIZE,
     validate_attachment_count,
     validate_file,
     validate_total_attachment_size,
 )
+
+
+def make_office_file(extension):
+    """Create a minimal ZIP-based Office file for validation tests."""
+    required_files = {
+        ".docx": {
+            "[Content_Types].xml": b"<Types></Types>",
+            "word/document.xml": b"<document></document>",
+        },
+        ".xlsx": {
+            "[Content_Types].xml": b"<Types></Types>",
+            "xl/workbook.xml": b"<workbook></workbook>",
+        },
+        ".pptx": {
+            "[Content_Types].xml": b"<Types></Types>",
+            "ppt/presentation.xml": b"<presentation></presentation>",
+        },
+    }
+
+    buffer = BytesIO()
+
+    with ZipFile(buffer, "w") as archive:
+        for filename, content in required_files[extension].items():
+            archive.writestr(filename, content)
+
+    return buffer.getvalue()
 
 
 @pytest.mark.parametrize(
@@ -19,10 +48,44 @@ from ismp.filevalidation import (
         ("evidence.png", "image/png", b"\x89PNG\r\n\x1a\n"),
         ("evidence.jpg", "image/jpeg", b"\xff\xd8\xff\xe0"),
         ("evidence.jpeg", "image/jpeg", b"\xff\xd8\xff\xe0"),
+        (
+            "evidence.doc",
+            "application/msword",
+            b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"x" * 20,
+        ),
+        (
+            "evidence.docx",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            make_office_file(".docx"),
+        ),
+        (
+            "evidence.xls",
+            "application/vnd.ms-excel",
+            b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"x" * 20,
+        ),
+        (
+            "evidence.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            make_office_file(".xlsx"),
+        ),
+        (
+            "evidence.ppt",
+            "application/vnd.ms-powerpoint",
+            b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"x" * 20,
+        ),
+        (
+            "evidence.pptx",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            make_office_file(".pptx"),
+        ),
     ],
 )
 def test_valid_file_types_are_accepted(name, content_type, content):
-    uploaded_file = SimpleUploadedFile(name, content, content_type=content_type)
+    uploaded_file = SimpleUploadedFile(
+        name,
+        content,
+        content_type=content_type,
+    )
 
     assert validate_file(uploaded_file) is True
 
@@ -49,6 +112,34 @@ def test_file_signature_must_match_extension_and_mime_type():
         validate_file(uploaded_file)
 
 
+@pytest.mark.parametrize(
+    ("name", "content_type"),
+    [
+        (
+            "evidence.docx",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ),
+        (
+            "evidence.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ),
+        (
+            "evidence.pptx",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        ),
+    ],
+)
+def test_office_open_xml_files_require_zip_signature(name, content_type):
+    uploaded_file = SimpleUploadedFile(
+        name,
+        b"This is not a valid Office document",
+        content_type=content_type,
+    )
+
+    with pytest.raises(ValidationError):
+        validate_file(uploaded_file)
+
+
 def test_unsupported_extension_is_rejected():
     uploaded_file = SimpleUploadedFile(
         "evidence.exe",
@@ -71,27 +162,15 @@ def test_empty_file_is_rejected():
         validate_file(uploaded_file)
 
 
-def test_file_at_maximum_size_is_allowed():
-    content = b"%PDF-" + b"x" * (MAX_FILE_SIZE - len(b"%PDF-"))
-    uploaded_file = SimpleUploadedFile(
-        "evidence.pdf",
-        content,
-        content_type="application/pdf",
-    )
-
-    assert validate_file(uploaded_file) is True
-
-
-def test_file_over_maximum_size_is_rejected():
-    content = b"%PDF-" + b"x" * (MAX_FILE_SIZE + 1 - len(b"%PDF-"))
+def test_file_larger_than_old_10_mb_limit_is_allowed():
+    content = b"%PDF-" + b"x" * (11 * 1024 * 1024)
     uploaded_file = SimpleUploadedFile(
         "large.pdf",
         content,
         content_type="application/pdf",
     )
 
-    with pytest.raises(ValidationError, match="too large"):
-        validate_file(uploaded_file)
+    assert validate_file(uploaded_file) is True
 
 
 def test_maximum_attachment_count_is_allowed():
@@ -107,7 +186,7 @@ def test_more_than_maximum_attachment_count_is_rejected():
         validate_attachment_count(files)
 
 
-def test_combined_attachment_size_cannot_exceed_limit():
+def test_combined_attachment_size_cannot_exceed_100_mb():
     files = [
         type("Upload", (), {"size": MAX_TOTAL_ATTACHMENT_SIZE // 5})()
         for _ in range(5)
@@ -116,3 +195,12 @@ def test_combined_attachment_size_cannot_exceed_limit():
 
     with pytest.raises(ValidationError, match="combined size"):
         validate_total_attachment_size(files)
+
+
+def test_combined_attachment_size_at_100_mb_is_allowed():
+    files = [
+        type("Upload", (), {"size": MAX_TOTAL_ATTACHMENT_SIZE // 5})()
+        for _ in range(5)
+    ]
+
+    assert validate_total_attachment_size(files) is True
