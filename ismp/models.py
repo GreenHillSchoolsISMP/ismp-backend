@@ -717,3 +717,82 @@ class PopularDepartment(models.Model):
 
     def __str__(self):
         return self.department.name
+
+class RoutingRule(models.Model):
+    """Routes new tickets to a department queue."""
+
+    TICKET_TYPE_CHOICES = (
+        ("INCIDENT", "Incident"),
+        ("SERVICE", "Service Request"),
+    )
+
+    ticket_type = models.CharField(
+        max_length=10,
+        choices=TICKET_TYPE_CHOICES,
+    )
+    category = models.ForeignKey(
+        Category,
+        on_delete=models.CASCADE,
+        related_name="routing_rules",
+        null=True,
+        blank=True,
+    )
+    campus = models.ForeignKey(
+        "Campus",
+        on_delete=models.CASCADE,
+        related_name="routing_rules",
+        null=True,
+        blank=True,
+    )
+    destination_department = models.ForeignKey(
+        Department,
+        on_delete=models.PROTECT,
+        related_name="routing_rules",
+    )
+    is_default = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["ticket_type", "category_id", "campus_id", "id"]
+
+    def __str__(self):
+        return f"{self.ticket_type} routing rule #{self.pk}"
+class SLATarget(models.Model):
+    """Stores incident SLA targets by category and priority."""
+
+    PRIORITY_CHOICES = Subcategory.PRIORITY_CHOICES
+
+    category = models.ForeignKey(
+        Category,
+        on_delete=models.CASCADE,
+        related_name="sla_targets",
+    )
+    priority = models.CharField(
+        max_length=2,
+        choices=PRIORITY_CHOICES,
+    )
+    target_minutes = models.PositiveIntegerField()
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["category", "priority"],
+                name="unique_sla_target_per_category_priority",
+            )
+        ]
+        ordering = ["category__name", "priority"]
+
+    def __str__(self):
+        return (
+            f"{self.category.name} - {self.priority}: "
+            f"{self.target_minutes} minutes"
+        )
+
+
+        
+
