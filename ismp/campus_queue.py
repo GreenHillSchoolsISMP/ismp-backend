@@ -15,7 +15,13 @@ from datetime import timedelta
 from django.core.exceptions import ObjectDoesNotExist
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import OpenApiParameter, extend_schema
+from drf_spectacular.utils import (
+    OpenApiParameter,
+    OpenApiResponse,
+    extend_schema,
+    inline_serializer,
+)
+from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
@@ -91,38 +97,9 @@ class CanViewCampusQueue(BasePermission):
 # The queue trusts the role, campus and department stored on a UserProfile.
 # The profile update endpoint lets users edit those same fields, so without a
 # guard anyone could grant themselves queue access or move to another campus.
+# ismp.accounts uses this list to enforce that guard.
 
 PROFILE_SCOPE_FIELDS = ("role", "campus", "department")
-
-
-def forbidden_profile_changes(profile, data):
-    """Field errors for a profile update that would grant or move access.
-
-    ``data`` is the validated update. Returns a dict of errors, empty when the
-    update is allowed. Values that are not changing are always allowed, so a
-    form that resubmits every field still works.
-
-    - Nobody can give themselves a queue role (or Administrator) through the
-      profile endpoint; an administrator assigns those.
-    - Someone who already holds a queue role cannot change their own role,
-      campus or department, because those decide what they can see.
-    """
-
-    errors = {}
-
-    new_role = data.get("role")
-    if new_role in QUEUE_ROLES and new_role != profile.role:
-        errors["role"] = ["This role can only be assigned by an administrator."]
-
-    if profile.role in QUEUE_ROLES:
-        for field in PROFILE_SCOPE_FIELDS:
-            if field in data and data[field] != getattr(profile, field):
-                errors[field] = [
-                    "Your role, campus and department can only be changed "
-                    "by an administrator."
-                ]
-
-    return errors
 
 
 # --- Query parameters -------------------------------------------------------
@@ -173,8 +150,10 @@ def _parse_choices(params, name, allowed):
         raise ValidationError(
             {
                 name: [
-                    f"Unsupported value(s): {', '.join(unknown)}. "
-                    f"Allowed: {', '.join(sorted(allowed))}."
+                    (
+                        f"Unsupported value(s): {', '.join(unknown)}. "
+                        f"Allowed: {', '.join(sorted(allowed))}."
+                    )
                 ]
             }
         )
@@ -195,8 +174,10 @@ def _parse_older_than_days(params):
         raise ValidationError(
             {
                 "older_than_days": [
-                    "Enter a whole number of days between 0 and "
-                    f"{MAX_OLDER_THAN_DAYS}."
+                    (
+                        "Enter a whole number of days between 0 and "
+                        f"{MAX_OLDER_THAN_DAYS}."
+                    )
                 ]
             }
         )
@@ -213,8 +194,11 @@ def _parse_ordering(params):
         raise ValidationError(
             {
                 "ordering": [
-                    f"Unsupported ordering '{raw}'. Use one of: {allowed}, "
-                    "optionally prefixed with '-' for descending."
+                    (
+                        f"Unsupported ordering '{raw}'. Use one of: "
+                        f"{allowed}, optionally prefixed with '-' for "
+                        "descending."
+                    )
                 ]
             }
         )
@@ -280,7 +264,7 @@ def _service_queryset(scope, params, now):
     return queryset
 
 
-# --- Serialization and sorting ---------------------------------------------
+# --- Serialization and sorting ----------------------------------------------
 
 
 def _age_days(created_at, now):
@@ -359,6 +343,49 @@ def sort_items(items, ordering):
     return present + missing
 
 
+# --- API schema (documentation only) ----------------------------------------
+
+QueueResponseSerializer = inline_serializer(
+    name="CampusQueueResponse",
+    fields={
+        "count": serializers.IntegerField(),
+        "scope": inline_serializer(
+            name="CampusQueueScope",
+            fields={
+                "role": serializers.CharField(),
+                "campus": serializers.CharField(allow_null=True),
+                "department": serializers.CharField(allow_null=True),
+            },
+        ),
+        "results": inline_serializer(
+            name="CampusQueueItem",
+            many=True,
+            fields={
+                "ticket_number": serializers.CharField(),
+                "kind": serializers.ChoiceField(
+                    choices=["incident", "service"]
+                ),
+                "title": serializers.CharField(),
+                "status": serializers.CharField(),
+                "priority": serializers.CharField(allow_null=True),
+                "sla": serializers.CharField(allow_null=True),
+                "required_by": serializers.DateTimeField(allow_null=True),
+                "category": serializers.CharField(),
+                "subcategory": serializers.CharField(),
+                "location": serializers.CharField(),
+                "campus_id": serializers.IntegerField(allow_null=True),
+                "campus": serializers.CharField(),
+                "department_id": serializers.IntegerField(allow_null=True),
+                "department": serializers.CharField(),
+                "reported_by": serializers.CharField(),
+                "created_at": serializers.DateTimeField(),
+                "age_days": serializers.IntegerField(),
+            },
+        ),
+    },
+)
+
+
 # --- View -------------------------------------------------------------------
 
 
@@ -367,15 +394,25 @@ class CampusQueueView(APIView):
 
     @extend_schema(
         tags=["Tickets"],
+        summary=(
+            "Campus department queue (Campus Action Officer / "
+            "Field Technician)"
+        ),
+        description=(
+            "Tickets for the signed-in officer's own campus and department. "
+            "Used by Level 2 (Campus Action Officer, also called Field "
+            "Technician); supervisors, department heads and administrators "
+            "use the same endpoint with wider scope."
+        ),
         parameters=[
             OpenApiParameter(
                 "status",
                 OpenApiTypes.STR,
                 description=(
                     "Comma-separated statuses, e.g. OPEN,IN_PROGRESS. "
-                    "Incidents: OPEN, IN_PROGRESS, PENDING, RESOLVED, CLOSED. "
-                    "Service requests: SUBMITTED, PENDING_APPROVAL, OPEN, "
-                    "IN_PROGRESS, RESOLVED."
+                    "Incidents: OPEN, IN_PROGRESS, PENDING, RESOLVED, "
+                    "CLOSED. Service requests: SUBMITTED, PENDING_APPROVAL, "
+                    "OPEN, IN_PROGRESS, RESOLVED."
                 ),
             ),
             OpenApiParameter(
@@ -389,7 +426,9 @@ class CampusQueueView(APIView):
             OpenApiParameter(
                 "older_than_days",
                 OpenApiTypes.INT,
-                description="Only tickets created more than this many days ago.",
+                description=(
+                    "Only tickets created more than this many days ago."
+                ),
             ),
             OpenApiParameter(
                 "ordering",
@@ -401,7 +440,20 @@ class CampusQueueView(APIView):
                 ),
             ),
         ],
-        responses={200: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT},
+        responses={
+            200: QueueResponseSerializer,
+            400: OpenApiResponse(
+                description=(
+                    "Invalid status, priority, older_than_days or ordering "
+                    "value."
+                )
+            ),
+            403: OpenApiResponse(
+                description=(
+                    "Not signed in, or the role has no queue access."
+                )
+            ),
+        },
     )
     def get(self, request):
         profile, scope = get_queue_scope(request.user)

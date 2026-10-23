@@ -29,10 +29,10 @@ from ismp.accounts import (
     current_user,
     ensure_app_info,
     ensure_profile,
+    forbidden_profile_changes,
     get_default_user,
     owned_tickets_query,
 )
-from ismp.campus_queue import forbidden_profile_changes
 from ismp.help_content import get_department_faqs, get_info_content
 from ismp.idempotency import (
     IDEMPOTENCY_HEADER,
