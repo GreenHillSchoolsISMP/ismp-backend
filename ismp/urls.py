@@ -20,6 +20,7 @@ from ismp.views import (
 
 from . import views
 from ismp.campus_queue import CampusQueueView
+from ismp.rca import RcaDetailView, RcaListCreateView
 
 urlpatterns = [
     path(
@@ -249,4 +250,6 @@ urlpatterns = [
         "technician/queue/",
         CampusQueueView.as_view(),
         name="campus-queue"),
+    path("rcas/", RcaListCreateView.as_view(), name="rca-list"),
+    path("rcas/<int:pk>/", RcaDetailView.as_view(), name="rca-detail"),
 ]
