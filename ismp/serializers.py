@@ -238,6 +238,7 @@ class IncidentSerializer(serializers.ModelSerializer):
             "description",
             "priority",
             "sla",
+            "sla_due_at",
             "ticket_number",
             "status",
             "created_at",
@@ -245,12 +246,13 @@ class IncidentSerializer(serializers.ModelSerializer):
             "attachment_count",
         ]
         read_only_fields = [
-            "department_name",
+                        "department_name",
             "category_name",
             "subcategory_name",
             "campus_name",
             "priority",
             "sla",
+            "sla_due_at",
             "ticket_number",
             "status",
             "created_at",

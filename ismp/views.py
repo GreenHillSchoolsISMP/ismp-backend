@@ -664,16 +664,30 @@ class IncidentSubmissionView(APIView):
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
-
         priority, sla = determine_priority_and_sla(subcategory)
+
+        sla_target = SLATarget.objects.filter(
+            category=category,
+            priority=priority,
+            is_active=True,
+        ).first()
+
+        sla_due_at = (
+            timezone.now() + timedelta(minutes=sla_target.target_minutes)
+            if sla_target is not None
+            else None
+        )
         incident = serializer.save(
             requester=request.user if request.user.is_authenticated else None,
             department=department,
             category=category,
             priority=priority,
             sla=sla,
+            sla_due_at=sla_due_at,
             ticket_number=generate_ticket_number(),
         )
+
+        
 
         '''
         Notify the user in the backend so the Notifications page has real
