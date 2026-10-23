@@ -45,6 +45,7 @@ from ismp.malware_scanning import MalwareScannerUnavailable
 from ismp.services import (
     determine_priority_and_sla,
     generate_ticket_number,
+    get_routing_destination,
     validate_category_subcategory,
 )
 
@@ -404,6 +405,7 @@ class SubcategoryListView(APIView):
 
 
 # Subcategory detail view that allows retrieving, updating, and deleting a single subcategory.
+
 class SubcategoryDetailView(APIView):
     permission_classes = [IsAdminUser]
 
@@ -414,7 +416,10 @@ class SubcategoryDetailView(APIView):
     )
     def put(self, request, pk):
         subcategory = get_object_or_404(Subcategory, pk=pk)
-        serializer = SubcategorySerializer(subcategory, data=request.data)
+        serializer = SubcategorySerializer(
+            subcategory,
+            data=request.data,
+        )
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(serializer.data)
@@ -427,7 +432,9 @@ class SubcategoryDetailView(APIView):
     def patch(self, request, pk):
         subcategory = get_object_or_404(Subcategory, pk=pk)
         serializer = SubcategorySerializer(
-            subcategory, data=request.data, partial=True
+            subcategory,
+            data=request.data,
+            partial=True,
         )
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -436,57 +443,63 @@ class SubcategoryDetailView(APIView):
     @extend_schema(
         tags=["Incident Subcategories"],
         request=None,
-        responses={204: None, 404: OpenApiTypes.OBJECT, 409: OpenApiTypes.OBJECT},
+        responses={
+            204: None,
+            404: OpenApiTypes.OBJECT,
+            409: OpenApiTypes.OBJECT,
+        },
     )
     def delete(self, request, pk):
         subcategory = get_object_or_404(Subcategory, pk=pk)
+
         try:
             subcategory.delete()
         except ProtectedError:
             return Response(
                 {
                     "detail": (
-                        "Incident subcategory cannot be deleted because "
-                        "it is in use."
+                        "Incident subcategory cannot be deleted "
+                        "because it is in use."
                     )
                 },
                 status=status.HTTP_409_CONFLICT,
             )
+
         return Response(status=status.HTTP_204_NO_CONTENT)
+
 
 # Campus list view that allows listing all campuses.
 class CampusListView(APIView):
-    @extend_schema(tags=["Campuses"], responses=CampusSerializer(many=True))
+    @extend_schema(
+        tags=["Campuses"],
+        responses=CampusSerializer(many=True),
+    )
     def get(self, request):
         campuses = Campus.objects.all().order_by("name")
         serializer = CampusSerializer(campuses, many=True)
         return Response(serializer.data)
 
-'''
-Incident history pagination class. 
-This class defines the pagination settings for incident history views, including page size and maximum page size.
-'''
+
 class IncidentHistoryPagination(PageNumberPagination):
+    """Pagination settings for incident and service-request history."""
+
     page_size = 10
     page_size_query_param = "page_size"
     max_page_size = 100
 
-'''
-Serializer for the response of the incident history view. 
-This serializer defines the structure of the response, including the count of incidents, next and previous page URLs, and the list of incident results.
-'''
+
 class IncidentHistoryResponseSerializer(serializers.Serializer):
+    """Response format for paginated incident history."""
+
     count = serializers.IntegerField()
     next = serializers.URLField(allow_null=True)
     previous = serializers.URLField(allow_null=True)
     results = IncidentSerializer(many=True)
 
 
-'''
-Incident history view.
-This view allows authenticated users to retrieve a paginated list of their incident history.
-'''
 class IncidentHistoryView(APIView):
+    """Return the authenticated user's incident history."""
+
     permission_classes = (IsAuthenticated,)
 
     @extend_schema(
@@ -497,61 +510,88 @@ class IncidentHistoryView(APIView):
         if request.user.is_superuser:
             incidents = Incident.objects.all()
         else:
-            incidents = Incident.objects.filter(requester=request.user)
+            incidents = Incident.objects.filter(
+                requester=request.user,
+            )
 
         incidents = incidents.select_related(
-            "category", "subcategory", "campus"
+            "category",
+            "subcategory",
+            "campus",
         ).order_by("-created_at", "-id")
 
-        status_filter = request.query_params.get("status", "").strip()
+        status_filter = request.query_params.get(
+            "status", ""
+        ).strip()
+
         if status_filter:
             valid_statuses = {
                 choice[0]
-                for choice in Incident._meta.get_field("status").choices
+                for choice in Incident._meta.get_field(
+                    "status"
+                ).choices
             }
+
             if status_filter not in valid_statuses:
                 return Response(
                     {
                         "detail": (
-                            f"Invalid status. Choose from: "
+                            "Invalid status. Choose from: "
                             f"{', '.join(sorted(valid_statuses))}."
                         )
                     },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+
             incidents = incidents.filter(status=status_filter)
 
-        category_filter = request.query_params.get("category", "").strip()
+        category_filter = request.query_params.get(
+            "category", ""
+        ).strip()
+
         if category_filter:
             if not category_filter.isdigit():
                 return Response(
-                    {"detail": "Category must be a valid category ID."},
+                    {
+                        "detail": (
+                            "Category must be a valid category ID."
+                        )
+                    },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            if not Category.objects.filter(id=int(category_filter)).exists():
+
+            if not Category.objects.filter(
+                id=int(category_filter)
+            ).exists():
                 return Response(
                     {"detail": "Category not found."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            incidents = incidents.filter(category_id=int(category_filter))
+
+            incidents = incidents.filter(
+                category_id=int(category_filter),
+            )
 
         paginator = IncidentHistoryPagination()
-        page = paginator.paginate_queryset(incidents, request, view=self)
+        page = paginator.paginate_queryset(
+            incidents,
+            request,
+            view=self,
+        )
         serializer = IncidentSerializer(page, many=True)
         return paginator.get_paginated_response(serializer.data)
 
 
-'''
-Service request history view.
-This view allows authenticated users to retrieve a paginated list of their service requests.
-'''
 class ServiceRequestHistoryView(APIView):
+    """Return the authenticated user's service-request history."""
 
     permission_classes = (IsAuthenticated,)
 
     @extend_schema(
         tags=["Services"],
-        responses={200: ServiceRequestHistorySerializer(many=True)},
+        responses={
+            200: ServiceRequestHistorySerializer(many=True),
+        },
     )
     def get(self, request):
         service_requests = Ticket.objects.filter(
@@ -587,7 +627,7 @@ class ServiceRequestHistoryView(APIView):
                 )
 
             service_requests = service_requests.filter(
-                status=status_filter
+                status=status_filter,
             )
 
         paginator = IncidentHistoryPagination()
@@ -596,6 +636,11 @@ class ServiceRequestHistoryView(APIView):
             request,
             view=self,
         )
+        serializer = ServiceRequestHistorySerializer(
+            page,
+            many=True,
+        )
+        return paginator.get_paginated_response(serializer.data)
 
         serializer = ServiceRequestHistorySerializer(
             page,
