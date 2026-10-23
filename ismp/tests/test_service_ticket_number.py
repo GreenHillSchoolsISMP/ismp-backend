@@ -1,18 +1,18 @@
 import pytest
 
-from ismp.models import Ticket
+from ismp.models import ServiceRequest
 
 
 @pytest.mark.django_db
 def test_service_tickets_receive_unique_ticket_numbers():
-    first_ticket = Ticket.objects.create(
+    first_ticket = ServiceRequest.objects.create(
         ticket_type="SERVICE",
         category="ICT",
         description="First service request",
         reportedBy="Test User",
     )
 
-    second_ticket = Ticket.objects.create(
+    second_ticket = ServiceRequest.objects.create(
         ticket_type="SERVICE",
         category="ICT",
         description="Second service request",
@@ -24,10 +24,10 @@ def test_service_tickets_receive_unique_ticket_numbers():
 
     assert first_ticket.ticketNumber != second_ticket.ticketNumber
 
-    assert Ticket.objects.filter(
+    assert ServiceRequest.objects.filter(
         ticketNumber=first_ticket.ticketNumber
     ).count() == 1
 
-    assert Ticket.objects.filter(
+    assert ServiceRequest.objects.filter(
         ticketNumber=second_ticket.ticketNumber
     ).count() == 1

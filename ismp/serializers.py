@@ -35,7 +35,7 @@ from ismp.models import (
     ServiceCategory,
     ServiceRequestAttachment,
     Subcategory,
-    Ticket,
+    ServiceRequest,
     UserProfile,
     UserSession,
 )
@@ -339,7 +339,7 @@ class ServiceRequestHistorySerializer(serializers.ModelSerializer):
     )
 
     class Meta:
-        model = Ticket
+        model = ServiceRequest
         fields = [
             "ticketNumber",
             "service_name",
@@ -377,7 +377,7 @@ class TicketSerializer(serializers.ModelSerializer):
     )
 
     class Meta:
-        model = Ticket
+        model = ServiceRequest
         fields = [
             "id",
             "ticketNumber",
@@ -484,7 +484,7 @@ class TicketSerializer(serializers.ModelSerializer):
 
         try:
             with transaction.atomic():
-                ticket = Ticket.objects.create(**validated_data)
+                ticket = ServiceRequest.objects.create(**validated_data)
 
                 for uploaded_file in uploaded_files:
                     original_name = (
