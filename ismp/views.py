@@ -29,6 +29,7 @@ from ismp.accounts import (
     current_user,
     ensure_app_info,
     ensure_profile,
+    forbidden_profile_changes,
     get_default_user,
     owned_tickets_query,
 )
@@ -44,6 +45,7 @@ from ismp.malware_scanning import MalwareScannerUnavailable
 from ismp.services import (
     determine_priority_and_sla,
     generate_ticket_number,
+    get_routing_destination,
     validate_category_subcategory,
 )
 
@@ -56,15 +58,16 @@ from .models import (
     IncidentAttachment,
     Notification,
     PopularDepartment,
+    RoutingRule,
+    SLATarget,
     Service,
     ServiceCategory,
     ServiceRequestAttachment,
-    ServiceSubcategory,
     Subcategory,
-    Ticket,
+    ServiceRequest,
     UserSession,
 )
-from .serializers import (ServiceCategorySubcategorySerializer,
+from .serializers import (
     AppInfoSerializer,
     CampusSerializer,
     CategorySerializer,
@@ -75,10 +78,11 @@ from .serializers import (ServiceCategorySubcategorySerializer,
     PasswordChangeSerializer,
     PopularDepartmentSerializer,
     PopularDepartmentWriteSerializer,
+    RoutingRuleSerializer,
+    SLATargetSerializer,
     ServiceCategorySerializer,
     ServiceRequestHistorySerializer,
     ServiceSerializer,
-    ServiceSubcategorySerializer,
     SubcategorySerializer,
     TicketSerializer,
     UserProfileSerializer,
@@ -400,122 +404,8 @@ class SubcategoryListView(APIView):
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
 
-class ServiceCategorySubcategoryListView(APIView):
-    """List subcategories belonging to a service catalogue category."""
-
-    permission_classes = [AllowAny]
-
-    @extend_schema(
-        tags=["Service Subcategories"],
-        responses=ServiceCategorySubcategorySerializer(many=True),
-    )
-    def get(self, request, service_category_id):
-        subcategories = ServiceSubcategory.objects.filter(
-            service_category_id=service_category_id
-        ).select_related("service_category")
-
-        serializer = ServiceCategorySubcategorySerializer(
-            subcategories,
-            many=True,
-        )
-        return Response(serializer.data)
-
-
-class ServiceSubcategoryListView(APIView):
-    def get_permissions(self):
-        if self.request.method == "GET":
-            return [AllowAny()]
-        return [IsAdminUser()]
-
-    @extend_schema(
-        tags=["Service Subcategories"],
-        responses=ServiceSubcategorySerializer(many=True),
-    )
-    def get(self, request, category_id):
-        subcategories = ServiceSubcategory.objects.filter(
-            category_id=category_id
-        ).select_related("category", "category__department")
-        serializer = ServiceSubcategorySerializer(subcategories, many=True)
-        return Response(serializer.data)
-
-    @extend_schema(
-        tags=["Service Subcategories"],
-        request=ServiceSubcategorySerializer,
-        responses={201: ServiceSubcategorySerializer},
-    )
-    def post(self, request, category_id):
-        get_object_or_404(Category, pk=category_id)
-        data = request.data.copy()
-        body_category_id = data.get("category")
-
-        if body_category_id is not None and str(body_category_id) != str(category_id):
-            return Response(
-                {"category": ["Category must match the URL."]},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        data["category"] = category_id
-        serializer = ServiceSubcategorySerializer(data=data)
-        serializer.is_valid(raise_exception=True)
-        serializer.save()
-        return Response(serializer.data, status=status.HTTP_201_CREATED)
-
-
-# Service subcategory detail view that allows retrieving, updating, and deleting a single service subcategory.
-class ServiceSubcategoryDetailView(APIView):
-    permission_classes = [IsAdminUser]
-
-    @extend_schema(
-        tags=["Service Subcategories"],
-        request=ServiceSubcategorySerializer,
-        responses=ServiceSubcategorySerializer,
-    )
-    def put(self, request, pk):
-        subcategory = get_object_or_404(ServiceSubcategory, pk=pk)
-        serializer = ServiceSubcategorySerializer(
-            subcategory, data=request.data
-        )
-        serializer.is_valid(raise_exception=True)
-        serializer.save()
-        return Response(serializer.data)
-
-    @extend_schema(
-        tags=["Service Subcategories"],
-        request=ServiceSubcategorySerializer,
-        responses=ServiceSubcategorySerializer,
-    )
-    def patch(self, request, pk):
-        subcategory = get_object_or_404(ServiceSubcategory, pk=pk)
-        serializer = ServiceSubcategorySerializer(
-            subcategory, data=request.data, partial=True
-        )
-        serializer.is_valid(raise_exception=True)
-        serializer.save()
-        return Response(serializer.data)
-
-    @extend_schema(
-        tags=["Service Subcategories"],
-        request=None,
-        responses={204: None, 404: OpenApiTypes.OBJECT, 409: OpenApiTypes.OBJECT},
-    )
-    def delete(self, request, pk):
-        subcategory = get_object_or_404(ServiceSubcategory, pk=pk)
-        try:
-            subcategory.delete()
-        except ProtectedError:
-            return Response(
-                {
-                    "detail": (
-                        "Service subcategory cannot be deleted because "
-                        "it is in use."
-                    )
-                },
-                status=status.HTTP_409_CONFLICT,
-            )
-        return Response(status=status.HTTP_204_NO_CONTENT)
-
-
 # Subcategory detail view that allows retrieving, updating, and deleting a single subcategory.
+
 class SubcategoryDetailView(APIView):
     permission_classes = [IsAdminUser]
 
@@ -526,7 +416,10 @@ class SubcategoryDetailView(APIView):
     )
     def put(self, request, pk):
         subcategory = get_object_or_404(Subcategory, pk=pk)
-        serializer = SubcategorySerializer(subcategory, data=request.data)
+        serializer = SubcategorySerializer(
+            subcategory,
+            data=request.data,
+        )
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(serializer.data)
@@ -539,7 +432,9 @@ class SubcategoryDetailView(APIView):
     def patch(self, request, pk):
         subcategory = get_object_or_404(Subcategory, pk=pk)
         serializer = SubcategorySerializer(
-            subcategory, data=request.data, partial=True
+            subcategory,
+            data=request.data,
+            partial=True,
         )
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -548,57 +443,63 @@ class SubcategoryDetailView(APIView):
     @extend_schema(
         tags=["Incident Subcategories"],
         request=None,
-        responses={204: None, 404: OpenApiTypes.OBJECT, 409: OpenApiTypes.OBJECT},
+        responses={
+            204: None,
+            404: OpenApiTypes.OBJECT,
+            409: OpenApiTypes.OBJECT,
+        },
     )
     def delete(self, request, pk):
         subcategory = get_object_or_404(Subcategory, pk=pk)
+
         try:
             subcategory.delete()
         except ProtectedError:
             return Response(
                 {
                     "detail": (
-                        "Incident subcategory cannot be deleted because "
-                        "it is in use."
+                        "Incident subcategory cannot be deleted "
+                        "because it is in use."
                     )
                 },
                 status=status.HTTP_409_CONFLICT,
             )
+
         return Response(status=status.HTTP_204_NO_CONTENT)
+
 
 # Campus list view that allows listing all campuses.
 class CampusListView(APIView):
-    @extend_schema(tags=["Campuses"], responses=CampusSerializer(many=True))
+    @extend_schema(
+        tags=["Campuses"],
+        responses=CampusSerializer(many=True),
+    )
     def get(self, request):
         campuses = Campus.objects.all().order_by("name")
         serializer = CampusSerializer(campuses, many=True)
         return Response(serializer.data)
 
-'''
-Incident history pagination class. 
-This class defines the pagination settings for incident history views, including page size and maximum page size.
-'''
+
 class IncidentHistoryPagination(PageNumberPagination):
+    """Pagination settings for incident and service-request history."""
+
     page_size = 10
     page_size_query_param = "page_size"
     max_page_size = 100
 
-'''
-Serializer for the response of the incident history view. 
-This serializer defines the structure of the response, including the count of incidents, next and previous page URLs, and the list of incident results.
-'''
+
 class IncidentHistoryResponseSerializer(serializers.Serializer):
+    """Response format for paginated incident history."""
+
     count = serializers.IntegerField()
     next = serializers.URLField(allow_null=True)
     previous = serializers.URLField(allow_null=True)
     results = IncidentSerializer(many=True)
 
 
-'''
-Incident history view.
-This view allows authenticated users to retrieve a paginated list of their incident history.
-'''
 class IncidentHistoryView(APIView):
+    """Return the authenticated user's incident history."""
+
     permission_classes = (IsAuthenticated,)
 
     @extend_schema(
@@ -609,64 +510,91 @@ class IncidentHistoryView(APIView):
         if request.user.is_superuser:
             incidents = Incident.objects.all()
         else:
-            incidents = Incident.objects.filter(requester=request.user)
+            incidents = Incident.objects.filter(
+                requester=request.user,
+            )
 
         incidents = incidents.select_related(
-            "category", "subcategory", "campus"
+            "category",
+            "subcategory",
+            "campus",
         ).order_by("-created_at", "-id")
 
-        status_filter = request.query_params.get("status", "").strip()
+        status_filter = request.query_params.get(
+            "status", ""
+        ).strip()
+
         if status_filter:
             valid_statuses = {
                 choice[0]
-                for choice in Incident._meta.get_field("status").choices
+                for choice in Incident._meta.get_field(
+                    "status"
+                ).choices
             }
+
             if status_filter not in valid_statuses:
                 return Response(
                     {
                         "detail": (
-                            f"Invalid status. Choose from: "
+                            "Invalid status. Choose from: "
                             f"{', '.join(sorted(valid_statuses))}."
                         )
                     },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+
             incidents = incidents.filter(status=status_filter)
 
-        category_filter = request.query_params.get("category", "").strip()
+        category_filter = request.query_params.get(
+            "category", ""
+        ).strip()
+
         if category_filter:
             if not category_filter.isdigit():
                 return Response(
-                    {"detail": "Category must be a valid category ID."},
+                    {
+                        "detail": (
+                            "Category must be a valid category ID."
+                        )
+                    },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            if not Category.objects.filter(id=int(category_filter)).exists():
+
+            if not Category.objects.filter(
+                id=int(category_filter)
+            ).exists():
                 return Response(
                     {"detail": "Category not found."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            incidents = incidents.filter(category_id=int(category_filter))
+
+            incidents = incidents.filter(
+                category_id=int(category_filter),
+            )
 
         paginator = IncidentHistoryPagination()
-        page = paginator.paginate_queryset(incidents, request, view=self)
+        page = paginator.paginate_queryset(
+            incidents,
+            request,
+            view=self,
+        )
         serializer = IncidentSerializer(page, many=True)
         return paginator.get_paginated_response(serializer.data)
 
 
-'''
-Service request history view.
-This view allows authenticated users to retrieve a paginated list of their service requests.
-'''
 class ServiceRequestHistoryView(APIView):
+    """Return the authenticated user's service-request history."""
 
     permission_classes = (IsAuthenticated,)
 
     @extend_schema(
         tags=["Services"],
-        responses={200: ServiceRequestHistorySerializer(many=True)},
+        responses={
+            200: ServiceRequestHistorySerializer(many=True),
+        },
     )
     def get(self, request):
-        service_requests = Ticket.objects.filter(
+        service_requests = ServiceRequest.objects.filter(
             requester=request.user,
             ticket_type="SERVICE",
             deleted_at__isnull=True,
@@ -682,7 +610,7 @@ class ServiceRequestHistoryView(APIView):
         if status_filter:
             valid_statuses = {
                 choice[0]
-                for choice in Ticket._meta.get_field(
+                for choice in ServiceRequest._meta.get_field(
                     "status"
                 ).choices
             }
@@ -699,7 +627,7 @@ class ServiceRequestHistoryView(APIView):
                 )
 
             service_requests = service_requests.filter(
-                status=status_filter
+                status=status_filter,
             )
 
         paginator = IncidentHistoryPagination()
@@ -708,6 +636,11 @@ class ServiceRequestHistoryView(APIView):
             request,
             view=self,
         )
+        serializer = ServiceRequestHistorySerializer(
+            page,
+            many=True,
+        )
+        return paginator.get_paginated_response(serializer.data)
 
         serializer = ServiceRequestHistorySerializer(
             page,
@@ -733,10 +666,8 @@ class IncidentSubmissionView(APIView):
         serializer.is_valid(raise_exception=True)
         subcategory = serializer.validated_data["subcategory"]
 
-        '''
-        The form now offers a single dropdown listing every subcategory of the chosen department.
-        This ensures that the category and department are always consistent with the selected subcategory.
-        '''
+        # Derive category and department from the selected subcategory
+        # when either value was not supplied.
         category = serializer.validated_data.get("category")
         if category is None:
             category = subcategory.category
@@ -778,21 +709,47 @@ class IncidentSubmissionView(APIView):
             )
 
         priority, sla = determine_priority_and_sla(subcategory)
-        incident = serializer.save(
-            requester=request.user if request.user.is_authenticated else None,
-            department=department,
+
+        # Find the active SLA target for this incident's category and priority.
+        sla_target = SLATarget.objects.filter(
             category=category,
             priority=priority,
+            is_active=True,
+        ).first()
+
+        sla_due_at = (
+            timezone.now() + timedelta(minutes=sla_target.target_minutes)
+            if sla_target is not None
+            else None
+        )
+
+        # Route the incident to the destination campus when a rule matches.
+        # The responsible department remains the one selected above.
+        source_campus = serializer.validated_data.get("campus")
+        destination_campus = get_routing_destination(
+            ticket_type="INCIDENT",
+            campus=source_campus,
+            category=category,
+        )
+
+        incident = serializer.save(
+            requester=(
+                request.user if request.user.is_authenticated else None
+            ),
+            department=department,
+            category=category,
+            campus=destination_campus or source_campus,
+            priority=priority,
             sla=sla,
+            sla_due_at=sla_due_at,
             ticket_number=generate_ticket_number(),
         )
 
-        '''
-        Notify the user in the backend so the Notifications page has real
-        rows to read back instead of frontend-invented ones.
-        '''
+        # Create a notification for the incident reporter.
         notification_owner = (
-            request.user if request.user.is_authenticated else get_default_user()
+            request.user
+            if request.user.is_authenticated
+            else get_default_user()
         )
         create_ticket_notification(
             user=notification_owner,
@@ -817,9 +774,99 @@ class IncidentSubmissionView(APIView):
     )
     def get(self, request):
         incidents = Incident.objects.select_related(
-            "department", "category", "subcategory", "campus"
+            "department",
+            "category",
+            "subcategory",
+            "campus",
         ).order_by("-created_at")
+
         return Response(IncidentSerializer(incidents, many=True).data)
+
+
+
+INCIDENT_PROGRESS = {
+    "OPEN": "Your incident has been received and is awaiting action.",
+    "IN_PROGRESS": "Your incident is being worked on by the service team.",
+    "PENDING": "Your incident is pending further action or information.",
+    "PENDING_PARTS": "Your incident is on hold while parts are being sourced.",
+    "RESOLVED": "Your incident has been resolved.",
+    "CLOSED": "Your incident has been closed.",
+}
+
+SERVICE_PROGRESS = {
+    "SUBMITTED": "Your request has been received.",
+    "PENDING_APPROVAL": "Your request is waiting for approval.",
+    "OPEN": "Your request is open and awaiting action.",
+    "IN_PROGRESS": "Your request is being worked on by the service team.",
+    "PENDING_PARTS": "Your request is on hold while parts are being sourced.",
+    "RESOLVED": "Your request has been fulfilled.",
+}
+
+DEFAULT_PROGRESS = "Please contact the service team for an update."
+
+def _track_incident(ticket_number):
+    incident = (
+        Incident.objects.select_related("department", "category", "campus")
+        .filter(ticket_number=ticket_number)
+        .first()
+    )
+    if incident is None:
+        return None
+
+    return {
+        "kind": "incident",
+        "ticket_number": incident.ticket_number,
+        "title": incident.title,
+        "status": incident.status,
+        "progress_message": INCIDENT_PROGRESS.get(
+            incident.status, DEFAULT_PROGRESS
+        ),
+        "priority": incident.priority,
+        "sla": incident.sla,
+        "department_name": (
+            incident.department.name if incident.department else None
+        ),
+        "category_name": incident.category.name,
+        "campus_name": incident.campus.name,
+        "last_updated": incident.updated_at,
+    }
+
+
+def _track_service_request(ticket_number):
+    # Binned requests and legacy incident-type rows are not trackable.
+    service_request = (
+        ServiceRequest.objects.select_related("department", "campus")
+        .filter(
+            ticketNumber=ticket_number,
+            ticket_type="SERVICE",
+            deleted_at__isnull=True,
+        )
+        .first()
+    )
+    if service_request is None:
+        return None
+
+    return {
+        "kind": "service",
+        "ticket_number": service_request.ticketNumber,
+        "title": service_request.title or service_request.category,
+        "status": service_request.status,
+        "progress_message": SERVICE_PROGRESS.get(
+            service_request.status, DEFAULT_PROGRESS
+        ),
+        "priority": None,
+        "sla": None,
+        "department_name": (
+            service_request.department.name
+            if service_request.department
+            else None
+        ),
+        "category_name": service_request.category,
+        "campus_name": (
+            service_request.campus.name if service_request.campus else None
+        ),
+        "last_updated": service_request.updatedAt,
+    }
 
 
 @extend_schema(
@@ -829,44 +876,27 @@ class IncidentSubmissionView(APIView):
 )
 @api_view(["GET"])
 def track_ticket(request, ticket_number):
-    try:
-        incident = Incident.objects.select_related(
-            "department", "category", "campus"
-        ).get(ticket_number=ticket_number)
+    ticket_number = ticket_number.strip()
+    prefix = ticket_number.upper()
 
-        progress_messages = {
-            "OPEN": "Your incident has been received and is awaiting action.",
-            "IN_PROGRESS": "Your incident is being worked on by the service team.",
-            "PENDING": "Your incident is pending further action or information.",
-            "RESOLVED": "Your incident has been resolved.",
-            "CLOSED": "Your incident has been closed.",
-        }
+    # The prefix says which table to search; an unrecognised prefix
+    # (for example an old-format number) falls back to searching both.
+    if prefix.startswith("INC-"):
+        lookups = (_track_incident,)
+    elif prefix.startswith("REQ-"):
+        lookups = (_track_service_request,)
+    else:
+        lookups = (_track_incident, _track_service_request)
 
-        return Response(
-            {
-                "ticket_number": incident.ticket_number,
-                "title": incident.title,
-                "status": incident.status,
-                "progress_message": progress_messages.get(
-                    incident.status,
-                    "Please contact the service team for an update.",
-                ),
-                "priority": incident.priority,
-                "sla": incident.sla,
-                "department_name": (
-                    incident.department.name if incident.department else None
-                ),
-                "category_name": incident.category.name,
-                "campus_name": incident.campus.name,
-                "last_updated": incident.updated_at,
-            }
-        )
-    except Incident.DoesNotExist:
-        return Response(
-            {"error": "Ticket not found"},
-            status=status.HTTP_404_NOT_FOUND,
-        )
+    for lookup in lookups:
+        payload = lookup(ticket_number)
+        if payload is not None:
+            return Response(payload)
 
+    return Response(
+        {"error": "Ticket not found"},
+        status=status.HTTP_404_NOT_FOUND,
+    )
 '''
 This view allows administrators to retrieve the details of a specific incident by its ticket number.
 It includes related information such as department, category, subcategory, and campus.
@@ -1094,7 +1124,7 @@ def _find_previous_submission(idempotency_key, fingerprint):
     identical requests later on.
     """
     if idempotency_key:
-        existing = Ticket.objects.filter(
+        existing = ServiceRequest.objects.filter(
             idempotency_key=idempotency_key
         ).first()
 
@@ -1106,7 +1136,7 @@ def _find_previous_submission(idempotency_key, fingerprint):
     )
 
     return (
-        Ticket.objects.filter(
+        ServiceRequest.objects.filter(
             request_fingerprint=fingerprint,
             deleted_at__isnull=True,
             createdAt__gte=window_start,
@@ -1143,12 +1173,12 @@ def service_request_details(request, ticket_number):
     ensure_profile(user)
 
     try:
-        ticket = Ticket.objects.select_related("service").filter(
+        ticket = ServiceRequest.objects.select_related("service").filter(
             owned_tickets_query(request, user),
             ticket_type="SERVICE",
             deleted_at__isnull=True,
         ).get(ticketNumber=ticket_number)
-    except Ticket.DoesNotExist:
+    except ServiceRequest.DoesNotExist:
         return Response(
             {"detail": "Service request not found."},
             status=status.HTTP_404_NOT_FOUND,
@@ -1171,7 +1201,7 @@ def service_request_history_details(request, ticket_number):
     """Retrieve one service request owned by the authenticated user."""
 
     try:
-        ticket = Ticket.objects.select_related(
+        ticket = ServiceRequest.objects.select_related(
             "service",
             "campus",
         ).get(
@@ -1180,7 +1210,7 @@ def service_request_history_details(request, ticket_number):
             ticket_type="SERVICE",
             deleted_at__isnull=True,
         )
-    except Ticket.DoesNotExist:
+    except ServiceRequest.DoesNotExist:
         return Response(
             {"detail": "Service request not found."},
             status=status.HTTP_404_NOT_FOUND,
@@ -1251,6 +1281,10 @@ class ProfileView(APIView):
         serializer = UserProfileWriteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+
+        blocked = forbidden_profile_changes(profile, data)
+        if blocked:
+            return Response(blocked, status=status.HTTP_403_FORBIDDEN)
 
         user_fields = []
         if "username" in data and data["username"] != user.get_username():
@@ -1562,7 +1596,7 @@ class BinTicketListView(APIView):
         incidents = Incident.objects.select_related(
             "department", "category", "subcategory", "campus"
         ).filter(owned_tickets_query(request, user), deleted_at__isnull=False)
-        service_tickets = Ticket.objects.select_related("service").filter(
+        service_tickets = ServiceRequest.objects.select_related("service").filter(
             owned_tickets_query(request, user), deleted_at__isnull=False
         )
         items = [serialize_bin_incident(item) for item in incidents] + [
@@ -1592,8 +1626,15 @@ class TicketBinActionView(APIView):
 
         user = current_user(request)
         ensure_profile(user)
-        incident = Incident.objects.filter(ticket_number=ticket_number).first()
-        ticket = Ticket.objects.filter(ticketNumber=ticket_number).first()
+        
+        owned = owned_tickets_query(request, user)
+        incident = Incident.objects.filter(
+            owned, ticket_number=ticket_number
+        ).first()
+
+        ticket = ServiceRequest.objects.filter(
+            owned, ticketNumber=ticket_number
+        ).first()
 
         if incident is None and ticket is None:
             return Response(
@@ -1625,7 +1666,7 @@ class MyTicketListView(APIView):
         incidents = Incident.objects.select_related(
             "department", "category", "subcategory", "campus"
         ).filter(owned_tickets_query(request, user))
-        service_tickets = Ticket.objects.select_related("service").filter(
+        service_tickets = ServiceRequest.objects.select_related("service").filter(
             owned_tickets_query(request, user)
         )
         if not include_binned:
@@ -1681,16 +1722,245 @@ def serialize_bin_ticket(ticket):
     }
 
 
-@extend_schema(
-    tags=["Services"],
-    operation_id="get_service_details",
-    responses={200: ServiceSerializer, 404: OpenApiTypes.OBJECT},
-)
-@api_view(["GET"])
-def service_details(request, pk):
-    """Return details and form fields for one catalogue service."""
-    service = get_object_or_404(
-        Service.objects.select_related("category", "department"),
-        pk=pk,
+class ServiceDetailView(APIView):
+    """Read a catalogue service (public); edit it (admin only)."""
+
+    authentication_classes = [BasicAuthentication, SessionAuthentication]
+
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [AllowAny()]
+        return [IsAdminUser()]
+
+    def _get_service(self, pk):
+        return get_object_or_404(
+            Service.objects.select_related("category", "department"),
+            pk=pk,
+        )
+
+    @extend_schema(
+        tags=["Services"],
+        operation_id="get_service_details",
+        responses={200: ServiceSerializer, 404: OpenApiTypes.OBJECT},
     )
-    return Response(ServiceSerializer(service).data)
+    def get(self, request, pk):
+        """Return details and form fields for one catalogue service."""
+        return Response(ServiceSerializer(self._get_service(pk)).data)
+
+    @extend_schema(
+        tags=["Services"],
+        request=ServiceSerializer,
+        responses={200: ServiceSerializer, 404: OpenApiTypes.OBJECT},
+    )
+    def put(self, request, pk):
+        service = self._get_service(pk)
+        serializer = ServiceSerializer(service, data=request.data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Services"],
+        request=ServiceSerializer,
+        responses={200: ServiceSerializer, 404: OpenApiTypes.OBJECT},
+    )
+    def patch(self, request, pk):
+        service = self._get_service(pk)
+        serializer = ServiceSerializer(
+            service, data=request.data, partial=True
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+
+class DepartmentServiceCreateView(APIView):
+    """Add a catalogue service under a department (admin only)."""
+
+    authentication_classes = [BasicAuthentication, SessionAuthentication]
+    permission_classes = [IsAdminUser]
+
+    @extend_schema(
+        tags=["Services"],
+        request=ServiceSerializer,
+        responses={
+            201: ServiceSerializer,
+            400: OpenApiTypes.OBJECT,
+            404: OpenApiTypes.OBJECT,
+        },
+    )
+    def post(self, request, pk):
+        department = get_object_or_404(Department, pk=pk)
+        data = request.data.copy()
+        data["department"] = department.pk
+        serializer = ServiceSerializer(data=data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+
+class RoutingRuleListView(APIView):
+    """List and create routing rules (admin only)."""
+
+    authentication_classes = [BasicAuthentication, SessionAuthentication]
+    permission_classes = [IsAdminUser]
+
+    @extend_schema(
+        tags=["Routing Rules"],
+        responses={200: RoutingRuleSerializer(many=True)},
+    )
+    def get(self, request):
+        rules = RoutingRule.objects.select_related(
+            "category", "campus", "destination_campus"
+        ).all()
+        serializer = RoutingRuleSerializer(rules, many=True)
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Routing Rules"],
+        request=RoutingRuleSerializer,
+        responses={201: RoutingRuleSerializer, 400: OpenApiTypes.OBJECT},
+    )
+    def post(self, request):
+        serializer = RoutingRuleSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+
+class RoutingRuleDetailView(APIView):
+    """Retrieve, update, or delete a routing rule (admin only)."""
+
+    authentication_classes = [BasicAuthentication, SessionAuthentication]
+    permission_classes = [IsAdminUser]
+
+    def _get_rule(self, pk):
+        return get_object_or_404(
+            RoutingRule.objects.select_related(
+                "category", "campus", "destination_campus"
+            ),
+            pk=pk,
+        )
+
+    @extend_schema(
+        tags=["Routing Rules"],
+        responses={200: RoutingRuleSerializer, 404: OpenApiTypes.OBJECT},
+    )
+    def get(self, request, pk):
+        serializer = RoutingRuleSerializer(self._get_rule(pk))
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Routing Rules"],
+        request=RoutingRuleSerializer,
+        responses={200: RoutingRuleSerializer, 400: OpenApiTypes.OBJECT},
+    )
+    def put(self, request, pk):
+        serializer = RoutingRuleSerializer(
+            self._get_rule(pk), data=request.data
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Routing Rules"],
+        request=RoutingRuleSerializer,
+        responses={200: RoutingRuleSerializer, 400: OpenApiTypes.OBJECT},
+    )
+    def patch(self, request, pk):
+        serializer = RoutingRuleSerializer(
+            self._get_rule(pk), data=request.data, partial=True
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Routing Rules"],
+        responses={204: None, 404: OpenApiTypes.OBJECT},
+    )
+    def delete(self, request, pk):
+        self._get_rule(pk).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class SLATargetListView(APIView):
+    """List and create incident SLA targets (admin only)."""
+
+    authentication_classes = [BasicAuthentication, SessionAuthentication]
+    permission_classes = [IsAdminUser]
+
+    @extend_schema(
+        tags=["SLA Targets"],
+        responses={200: SLATargetSerializer(many=True)},
+    )
+    def get(self, request):
+        targets = SLATarget.objects.select_related("category").all()
+        serializer = SLATargetSerializer(targets, many=True)
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["SLA Targets"],
+        request=SLATargetSerializer,
+        responses={201: SLATargetSerializer, 400: OpenApiTypes.OBJECT},
+    )
+    def post(self, request):
+        serializer = SLATargetSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+
+class SLATargetDetailView(APIView):
+    """Retrieve, update, or delete an incident SLA target (admin only)."""
+
+    authentication_classes = [BasicAuthentication, SessionAuthentication]
+    permission_classes = [IsAdminUser]
+
+    def _get_target(self, pk):
+        return get_object_or_404(
+            SLATarget.objects.select_related("category"),
+            pk=pk,
+        )
+
+    @extend_schema(
+        tags=["SLA Targets"],
+        responses={200: SLATargetSerializer, 404: OpenApiTypes.OBJECT},
+    )
+    def get(self, request, pk):
+        return Response(SLATargetSerializer(self._get_target(pk)).data)
+
+    @extend_schema(
+        tags=["SLA Targets"],
+        request=SLATargetSerializer,
+        responses={200: SLATargetSerializer, 400: OpenApiTypes.OBJECT},
+    )
+    def put(self, request, pk):
+        serializer = SLATargetSerializer(
+            self._get_target(pk), data=request.data
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["SLA Targets"],
+        request=SLATargetSerializer,
+        responses={200: SLATargetSerializer, 400: OpenApiTypes.OBJECT},
+    )
+    def patch(self, request, pk):
+        serializer = SLATargetSerializer(
+            self._get_target(pk), data=request.data, partial=True
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["SLA Targets"],
+        responses={204: None, 404: OpenApiTypes.OBJECT},
+    )
+    def delete(self, request, pk):
+        self._get_target(pk).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)

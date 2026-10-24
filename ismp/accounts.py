@@ -11,6 +11,7 @@ from django.contrib.auth import get_user_model
 from django.db.models import Q
 from django.utils import timezone
 
+from ismp.campus_queue import PROFILE_SCOPE_FIELDS, QUEUE_ROLES
 from ismp.models import (
     AppInfo,
     Campus,
@@ -251,3 +252,73 @@ def create_ticket_notification(user, ticket_number, title, category_name):
         ticket_number=ticket_number or "",
     )
     return notification
+
+def create_status_notification(
+    user, ticket_number, title, status_label, resolution_summary=""
+):
+    """Tell a requester that their ticket moved to a new status."""
+
+    message = f'"{title}" is now {status_label}.'
+    if resolution_summary:
+        message += f" Resolution: {resolution_summary}"
+
+    return Notification.objects.create(
+        user=user,
+        kind="ticket",
+        title=f"Ticket {ticket_number} is now {status_label}",
+        message=message,
+        ticket_number=ticket_number or "",
+    )
+
+
+def create_approval_request_notification(
+    user, ticket_number, ticket_title, item, quantity, estimated_cost,
+    requested_by,
+):
+    """Tell a Campus Lead that a purchase requisition needs a decision."""
+
+    message = (
+        f"{requested_by} needs approval to buy {quantity} x {item} "
+        f"(estimated cost {estimated_cost:,.2f}) for \"{ticket_title}\"."
+    )
+
+    return Notification.objects.create(
+        user=user,
+        kind="ticket",
+        title=f"Approval needed for ticket {ticket_number}",
+        message=message,
+        ticket_number=ticket_number or "",
+    )
+
+def forbidden_profile_changes(profile, data):
+    """Field errors for a profile update that would grant or move access.
+
+    ``data`` is the validated update. Returns a dict of errors, empty when the
+    update is allowed. Values that are not changing are always allowed, so a
+    form that resubmits every field still works.
+
+    - Nobody can give themselves a queue role (or Administrator) through the
+      profile endpoint; an administrator assigns those.
+    - Someone who already holds a queue role cannot change their own role,
+      campus or department, because those decide what they can see.
+    """
+
+    errors = {}
+
+    new_role = data.get("role")
+    if new_role in QUEUE_ROLES and new_role != profile.role:
+        errors["role"] = ["This role can only be assigned by an administrator."]
+
+    if profile.role in QUEUE_ROLES:
+        for field in PROFILE_SCOPE_FIELDS:
+            if field in data and data[field] != getattr(profile, field):
+                errors[field] = [
+                    (
+                    "Your role, campus and department can only be changed "
+                    "by an administrator."
+                    )
+                ]
+
+    return errors
+
+

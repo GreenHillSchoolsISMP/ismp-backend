@@ -6,11 +6,13 @@ the opening status, service availability, database failure handling and the
 retry protection that stops a repeated submission creating a second request.
 """
 
+from datetime import timedelta
 from unittest import mock
 
 import pytest
 from django.contrib.auth import get_user_model
 from django.db import DatabaseError, IntegrityError
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from ismp.idempotency import REPLAY_HEADER
@@ -19,7 +21,7 @@ from ismp.models import (
     Department,
     Service,
     ServiceCategory,
-    Ticket,
+    ServiceRequest,
 )
 
 SUBMIT_URL = "/api/v1/services/"
@@ -132,7 +134,7 @@ def test_submission_persists_request_and_service_specifications():
 
     assert response.status_code == 201, response.data
 
-    ticket = Ticket.objects.get(ticketNumber=response.data["ticketNumber"])
+    ticket = ServiceRequest.objects.get(ticketNumber=response.data["ticketNumber"])
 
     assert ticket.ticket_type == "SERVICE"
     assert ticket.service == service
@@ -174,7 +176,7 @@ def test_submission_records_the_acting_user_as_the_requester():
 
     assert response.status_code == 201, response.data
 
-    ticket = Ticket.objects.get(ticketNumber=response.data["ticketNumber"])
+    ticket = ServiceRequest.objects.get(ticketNumber=response.data["ticketNumber"])
 
     assert ticket.requester == acting_user
     # The client-supplied name must not decide who owns the request.
@@ -202,10 +204,10 @@ def test_each_submission_gets_a_distinct_request_number():
     assert second.status_code == 201, second.data
 
     assert first.data["ticketNumber"] != second.data["ticketNumber"]
-    assert Ticket.objects.filter(
+    assert ServiceRequest.objects.filter(
         ticketNumber=first.data["ticketNumber"]
     ).count() == 1
-    assert Ticket.objects.filter(
+    assert ServiceRequest.objects.filter(
         ticketNumber=second.data["ticketNumber"]
     ).count() == 1
 
@@ -236,7 +238,7 @@ def test_submission_to_an_unavailable_service_is_rejected():
 
     assert response.status_code == 400, response.data
     assert "service" in response.data
-    assert Ticket.objects.count() == 0
+    assert ServiceRequest.objects.count() == 0
 
 
 @pytest.mark.django_db
@@ -260,14 +262,26 @@ def test_invalid_submission_returns_field_errors_and_saves_nothing():
 
     payload = submission_payload(service, campus)
     payload.pop("title")
-    payload.pop("business_justification")
+    payload.pop("service_location")
 
     response = APIClient().post(SUBMIT_URL, payload, format="json")
 
     assert response.status_code == 400, response.data
     assert "title" in response.data
-    assert "business_justification" in response.data
-    assert Ticket.objects.count() == 0
+    assert "service_location" in response.data
+    assert ServiceRequest.objects.count() == 0
+
+@pytest.mark.django_db
+def test_urgency_and_justification_are_optional():
+    service, campus, _ = create_catalogue_service()
+
+    payload = submission_payload(service, campus)
+    payload.pop("urgency", None)
+    payload.pop("business_justification", None)
+
+    response = APIClient().post(SUBMIT_URL, payload, format="json")
+
+    assert response.status_code == 201, response.data
 
 
 @pytest.mark.django_db
@@ -295,7 +309,7 @@ def test_repeated_submission_with_the_same_key_reuses_the_first_request():
     assert second.status_code == 201, second.data
     assert second[REPLAY_HEADER] == "true"
     assert second.data["ticketNumber"] == first.data["ticketNumber"]
-    assert Ticket.objects.count() == 1
+    assert ServiceRequest.objects.count() == 1
 
 
 @pytest.mark.django_db
@@ -318,7 +332,7 @@ def test_identical_payload_without_a_key_is_not_duplicated():
     assert second.status_code == 201, second.data
     assert second[REPLAY_HEADER] == "true"
     assert second.data["ticketNumber"] == first.data["ticketNumber"]
-    assert Ticket.objects.count() == 1
+    assert ServiceRequest.objects.count() == 1
 
 
 @pytest.mark.django_db
@@ -350,7 +364,7 @@ def test_identical_payload_outside_the_replay_window_creates_a_new_request():
 
     assert third.status_code == 201, third.data
     assert REPLAY_HEADER not in third
-    assert Ticket.objects.count() == 2
+    assert ServiceRequest.objects.count() == 2
 
 
 @pytest.mark.django_db
@@ -366,7 +380,7 @@ def test_duplicate_request_failure_still_returns_the_original_request():
     )
 
     assert first.status_code == 201, first.data
-    original = Ticket.objects.get(ticketNumber=first.data["ticketNumber"])
+    original = ServiceRequest.objects.get(ticketNumber=first.data["ticketNumber"])
 
     # Simulate a concurrent retry: the first lookup misses, and the insert
     # loses the race for the idempotency key.
@@ -374,7 +388,7 @@ def test_duplicate_request_failure_still_returns_the_original_request():
         "ismp.views._find_previous_submission",
         side_effect=[None, original],
     ), mock.patch.object(
-        Ticket.objects,
+        ServiceRequest.objects,
         "create",
         side_effect=IntegrityError("duplicate key value"),
     ):
@@ -387,7 +401,7 @@ def test_duplicate_request_failure_still_returns_the_original_request():
 
     assert second.status_code == 201, second.data
     assert second.data["ticketNumber"] == first.data["ticketNumber"]
-    assert Ticket.objects.count() == 1
+    assert ServiceRequest.objects.count() == 1
 
 
 @pytest.mark.django_db
@@ -395,7 +409,7 @@ def test_database_failure_returns_a_retryable_error():
     service, campus, _ = create_catalogue_service()
 
     with mock.patch.object(
-        Ticket.objects,
+        ServiceRequest.objects,
         "create",
         side_effect=DatabaseError("connection lost"),
     ):
@@ -407,4 +421,34 @@ def test_database_failure_returns_a_retryable_error():
 
     assert response.status_code == 503, response.data
     assert "detail" in response.data
-    assert Ticket.objects.count() == 0
+    assert ServiceRequest.objects.count() == 0
+
+@pytest.mark.django_db
+def test_required_by_in_the_past_is_rejected():
+    service, campus, _ = create_catalogue_service()
+
+    payload = submission_payload(service, campus)
+    payload["required_by"] = (
+        timezone.now() - timedelta(days=1)
+    ).isoformat()
+
+    response = APIClient().post(SUBMIT_URL, payload, format="json")
+
+    assert response.status_code == 400, response.data
+    assert "required_by" in response.data
+    assert ServiceRequest.objects.count() == 0
+
+
+@pytest.mark.django_db
+def test_required_by_in_the_future_is_saved():
+    service, campus, _ = create_catalogue_service()
+
+    payload = submission_payload(service, campus)
+    payload["required_by"] = (
+        timezone.now() + timedelta(days=5)
+    ).isoformat()
+
+    response = APIClient().post(SUBMIT_URL, payload, format="json")
+
+    assert response.status_code == 201, response.data
+    assert response.data["required_by"] is not None

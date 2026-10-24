@@ -37,4 +37,51 @@ def determine_priority_and_sla(subcategory):
 # Validate that the given subcategory belongs to the specified category.
 def validate_category_subcategory(category, subcategory):
     return subcategory.category_id == category.id
+def get_routing_destination(
+    ticket_type,
+    campus=None,
+    category=None,
+):
+    """Return the destination campus from the best active routing rule."""
+    from ismp.models import RoutingRule
 
+    rules = RoutingRule.objects.filter(
+        ticket_type=ticket_type,
+        is_active=True,
+    ).select_related("campus", "destination_campus")
+
+    candidates = []
+
+    # Highest priority: exact category and source campus.
+    if category is not None and campus is not None:
+        candidates.append(
+            rules.filter(category=category, campus=campus)
+        )
+
+    # Next: category-only rule.
+    if category is not None:
+        candidates.append(
+            rules.filter(category=category, campus__isnull=True)
+        )
+
+    # Next: source-campus-only rule.
+    if campus is not None:
+        candidates.append(
+            rules.filter(category__isnull=True, campus=campus)
+        )
+
+    # Lowest priority: default rule.
+    candidates.append(
+        rules.filter(
+            category__isnull=True,
+            campus__isnull=True,
+            is_default=True,
+        )
+    )
+
+    for matching_rules in candidates:
+        rule = matching_rules.order_by("id").first()
+        if rule is not None:
+            return rule.destination_campus
+
+    return None

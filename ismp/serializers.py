@@ -3,6 +3,7 @@ import logging
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
@@ -11,6 +12,7 @@ from ismp.filevalidation import (
     validate_file,
     validate_total_attachment_size,
 )
+
 # TEMPORARILY DISABLED: ClamAV is not available on the deployed backend.
 # from ismp.malware_scanning import (
 # #     MalwareDetected,
@@ -27,12 +29,13 @@ from ismp.models import (
     IncidentAttachment,
     Notification,
     PopularDepartment,
+    RoutingRule,
+    SLATarget,
     Service,
     ServiceCategory,
     ServiceRequestAttachment,
-    ServiceSubcategory,
     Subcategory,
-    Ticket,
+    ServiceRequest,
     UserProfile,
     UserSession,
 )
@@ -68,6 +71,7 @@ class ServiceSerializer(serializers.ModelSerializer):
     category_name = serializers.CharField(
         source="category.name",
         read_only=True,
+        allow_null=True,
     )
     department_name = serializers.CharField(
         source="department.name",
@@ -92,7 +96,24 @@ class ServiceSerializer(serializers.ModelSerializer):
             "is_active",
             "form_fields",
         ]
+        extra_kwargs = {
+            "category": {"required": False, "allow_null": True},
+        }
 
+    def validate(self, attrs):
+        # Keep the legacy category in step with the department, so the
+        # catalogue never needs a separate category to be chosen.
+        department = attrs.get("department") or (
+            self.instance.department if self.instance else None
+        )
+        if department and not attrs.get("category"):
+
+            if not (self.instance and self.instance.category_id):
+                category, _ = ServiceCategory.objects.get_or_create(
+                    name=department.name
+                )
+                attrs["category"] = category
+        return attrs
 
 class CategorySerializer(serializers.ModelSerializer):
     department_name = serializers.CharField(
@@ -148,69 +169,6 @@ class SubcategorySerializer(serializers.ModelSerializer):
             "category_name",
             "department",
             "department_name",
-        ]
-
-
-class ServiceSubcategorySerializer(serializers.ModelSerializer):
-    priority = serializers.ChoiceField(
-        choices=Subcategory.PRIORITY_CHOICES,
-        required=True,
-    )
-    sla = serializers.CharField(
-        required=True,
-        allow_blank=False,
-        trim_whitespace=True,
-    )
-    category_name = serializers.CharField(
-        source="category.name",
-        read_only=True,
-        allow_null=True,
-    )
-    department = serializers.IntegerField(
-        source="category.department_id",
-        read_only=True,
-        allow_null=True,
-    )
-    department_name = serializers.CharField(
-        source="category.department.name",
-        read_only=True,
-        allow_null=True,
-    )
-
-    class Meta:
-        model = ServiceSubcategory
-        fields = [
-            "id",
-            "name",
-            "priority",
-            "sla",
-            "description",
-            "category",
-            "category_name",
-            "department",
-            "department_name",
-        ]
-
-
-class ServiceCategorySubcategorySerializer(serializers.ModelSerializer):
-    """Serialize subcategories belonging to a service catalogue category."""
-
-    service_category = serializers.PrimaryKeyRelatedField(read_only=True)
-    service_category_name = serializers.CharField(
-        source="service_category.name",
-        read_only=True,
-    )
-
-    class Meta:
-        model = ServiceSubcategory
-        fields = [
-            "id",
-            "name",
-            "priority",
-            "sla",
-            "description",
-            "service_category",
-            "service_category_name",
         ]
 
 
@@ -280,6 +238,7 @@ class IncidentSerializer(serializers.ModelSerializer):
             "description",
             "priority",
             "sla",
+            "sla_due_at",
             "ticket_number",
             "status",
             "created_at",
@@ -287,12 +246,13 @@ class IncidentSerializer(serializers.ModelSerializer):
             "attachment_count",
         ]
         read_only_fields = [
-            "department_name",
+                        "department_name",
             "category_name",
             "subcategory_name",
             "campus_name",
             "priority",
             "sla",
+            "sla_due_at",
             "ticket_number",
             "status",
             "created_at",
@@ -379,7 +339,7 @@ class ServiceRequestHistorySerializer(serializers.ModelSerializer):
     )
 
     class Meta:
-        model = Ticket
+        model = ServiceRequest
         fields = [
             "ticketNumber",
             "service_name",
@@ -417,7 +377,7 @@ class TicketSerializer(serializers.ModelSerializer):
     )
 
     class Meta:
-        model = Ticket
+        model = ServiceRequest
         fields = [
             "id",
             "ticketNumber",
@@ -493,7 +453,7 @@ class TicketSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {
                     "attachments": [
-                        "Supporting documents can only be uploaded "
+                        "Supporting documents can only be uploaded"
                         "with service requests."
                     ]
                 }
@@ -524,7 +484,7 @@ class TicketSerializer(serializers.ModelSerializer):
 
         try:
             with transaction.atomic():
-                ticket = Ticket.objects.create(**validated_data)
+                ticket = ServiceRequest.objects.create(**validated_data)
 
                 for uploaded_file in uploaded_files:
                     original_name = (
@@ -582,15 +542,11 @@ class TicketSerializer(serializers.ModelSerializer):
                         ]
                     }
                 )
-
             errors = {}
             required_text = {
                 "title": "Enter a title for this request.",
                 "service_location": (
                     "Enter the location where the service is needed."
-                ),
-                "business_justification": (
-                    "Explain why this service is needed."
                 ),
             }
 
@@ -599,13 +555,14 @@ class TicketSerializer(serializers.ModelSerializer):
                 if not isinstance(value, str) or not value.strip():
                     errors[field] = [message]
 
-            if not attrs.get("urgency"):
-                errors["urgency"] = [
-                    "Select the urgency of this request."
-                ]
-
             if errors:
                 raise serializers.ValidationError(errors)
+
+            required_by = attrs.get("required_by")
+            if required_by and required_by < timezone.now():
+                raise serializers.ValidationError(
+                    {"required_by": ["Choose a date and time in the future."]}
+                )
 
             # The responsible department always follows the selected service.
             department = attrs.get("department")
@@ -908,3 +865,115 @@ class PopularDepartmentWriteSerializer(serializers.ModelSerializer):
             )
 
         return department
+
+
+class RoutingRuleSerializer(serializers.ModelSerializer):
+    category_name = serializers.CharField(
+        source="category.name", read_only=True, allow_null=True
+    )
+    campus_name = serializers.CharField(
+        source="campus.name", read_only=True, allow_null=True
+    )
+    destination_campus_name = serializers.CharField(
+        source="destination_campus.name",
+        read_only=True,
+        allow_null=True,
+    )
+
+    class Meta:
+        model = RoutingRule
+        fields = [
+            "id",
+            "ticket_type",
+            "category",
+            "category_name",
+            "campus",
+            "campus_name",
+            "destination_campus",
+            "destination_campus_name",
+            "is_default",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "created_at", "updated_at"]
+
+    def validate(self, attrs):
+        ticket_type = attrs.get(
+            "ticket_type",
+            self.instance.ticket_type if self.instance else None,
+        )
+        category = attrs.get(
+            "category",
+            self.instance.category if self.instance else None,
+        )
+        campus = attrs.get(
+            "campus",
+            self.instance.campus if self.instance else None,
+        )
+        destination_campus = attrs.get(
+            "destination_campus",
+            self.instance.destination_campus if self.instance else None,
+        )
+        is_default = attrs.get(
+            "is_default",
+            self.instance.is_default if self.instance else False,
+        )
+
+        if is_default and (category or campus):
+            raise serializers.ValidationError(
+                "A default rule cannot specify a category or campus."
+            )
+
+        if (
+            campus
+            and destination_campus
+            and campus.pk != destination_campus.pk
+            and not is_default
+        ):
+            # Routing to a different campus is intentional.
+            pass
+
+        matching_rules = RoutingRule.objects.filter(
+            ticket_type=ticket_type,
+            category=category,
+            campus=campus,
+            is_default=is_default,
+        )
+
+        if self.instance:
+            matching_rules = matching_rules.exclude(pk=self.instance.pk)
+
+        if matching_rules.exists():
+            raise serializers.ValidationError(
+                "A matching routing rule already exists."
+            )
+
+        return attrs
+
+class SLATargetSerializer(serializers.ModelSerializer):
+    category_name = serializers.CharField(
+        source="category.name",
+        read_only=True,
+    )
+
+    class Meta:
+        model = SLATarget
+        fields = [
+            "id",
+            "category",
+            "category_name",
+            "priority",
+            "target_minutes",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "created_at", "updated_at"]
+
+    def validate_target_minutes(self, value):
+        if value <= 0:
+            raise serializers.ValidationError(
+                "Target minutes must be greater than zero."
+            )
+        return value

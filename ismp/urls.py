@@ -11,9 +11,6 @@ from ismp.views import (
     IncidentSubmissionView,
     ServiceCategoryDetailView,
     ServiceCategoryListView,
-    ServiceCategorySubcategoryListView,
-    ServiceSubcategoryDetailView,
-    ServiceSubcategoryListView,
     SubcategoryDetailView,
     SubcategoryListView,
     download_incident_attachment,
@@ -22,6 +19,19 @@ from ismp.views import (
 )
 
 from . import views
+from ismp.work_notes import TicketWorkNoteView
+from ismp.ticket_status import TicketStatusUpdateView
+from ismp.campus_queue import CampusQueueView
+from ismp.executive_report import ExecutiveReportView
+from ismp.rca import (
+    RcaDetailView,
+    RcaListCreateView,
+    RcaReturnView,
+    RcaSignOffView,
+    RcaSubmitView,
+)
+from ismp.requisitions import TicketRequisitionView
+from ismp.ticket_assignment import AcceptTicketView, SelfAssignTicketView
 
 urlpatterns = [
     path(
@@ -58,21 +68,6 @@ urlpatterns = [
         "categories/<int:category_id>/subcategories/",
         SubcategoryListView.as_view(),
         name="subcategory-list",
-    ),
-    path(
-        "categories/<int:category_id>/service-subcategories/",
-        ServiceSubcategoryListView.as_view(),
-        name="service-subcategory-list",
-    ),
-    path(
-        "service-categories/<int:service_category_id>/service-subcategories/",
-        ServiceCategorySubcategoryListView.as_view(),
-        name="service-category-subcategory-list",
-    ),
-    path(
-        "service-subcategories/<int:pk>/",
-        ServiceSubcategoryDetailView.as_view(),
-        name="service-subcategory-detail",
     ),
     path(
         "subcategories/<int:pk>/",
@@ -121,7 +116,7 @@ urlpatterns = [
     ),
     path(
         "services/<int:pk>/",
-        views.service_details,
+        views.ServiceDetailView.as_view(),
         name="service-details",
     ),
     path(
@@ -161,6 +156,11 @@ urlpatterns = [
         "faqs/popular/",
         views.GeneralFaqListView.as_view(),
         name="general-faq-list",
+    ),
+    path(
+        "departments/<int:pk>/services/",
+        views.DepartmentServiceCreateView.as_view(),
+        name="department-service-create",
     ),
     path(
         "departments/popular/",
@@ -237,4 +237,59 @@ urlpatterns = [
         views.TicketBinActionView.as_view(),
         name="ticket-bin-action",
     ),
+    path(
+        "routing-rules/",
+        views.RoutingRuleListView.as_view(),
+        name="routing-rule-list",
+    ),
+    path(
+        "routing-rules/<int:pk>/",
+        views.RoutingRuleDetailView.as_view(),
+        name="routing-rule-detail",
+    ),
+    path(
+        "sla-targets/",
+        views.SLATargetListView.as_view(),
+        name="sla-target-list",
+    ),
+    path(
+        "sla-targets/<int:pk>/",
+        views.SLATargetDetailView.as_view(),
+        name="sla-target-detail",
+    ),
+    path(
+        "technician/queue/",
+        CampusQueueView.as_view(),
+        name="campus-queue"),
+    path(
+        "technician/tickets/<str:ticket_number>/status/",
+        TicketStatusUpdateView.as_view(),
+        name="ticket-status-update",
+    ),
+    path(
+        "technician/tickets/<str:ticket_number>/assign-to-me/",
+        SelfAssignTicketView.as_view(),
+        name="ticket-self-assign",
+    ),
+    path(
+        "technician/tickets/<str:ticket_number>/accept/",
+        AcceptTicketView.as_view(),
+        name="ticket-accept",
+    ),
+    path(
+        "technician/tickets/<str:ticket_number>/notes/",
+        TicketWorkNoteView.as_view(),
+        name="technician-ticket-notes",
+    ),
+    path(
+        "technician/tickets/<str:ticket_number>/requisitions/",
+        TicketRequisitionView.as_view(),
+        name="technician-ticket-requisitions",
+    ),
+    path("rcas/", RcaListCreateView.as_view(), name="rca-list"),
+    path("rcas/<int:pk>/", RcaDetailView.as_view(), name="rca-detail"),
+    path("rcas/<int:pk>/submit/", RcaSubmitView.as_view(), name="rca-submit"),
+    path("rcas/<int:pk>/sign-off/", RcaSignOffView.as_view(), name="rca-sign-off"),
+    path("rcas/<int:pk>/return/", RcaReturnView.as_view(), name="rca-return"),
+    path("reports/executive/", ExecutiveReportView.as_view(), name="executive-report"),
 ]

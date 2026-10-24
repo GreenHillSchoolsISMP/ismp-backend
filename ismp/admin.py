@@ -18,7 +18,7 @@ from ismp.models import (
     Service,
     IncidentAttachment,
     ServiceRequestAttachment,
-    Ticket,
+    ServiceRequest,
     UserProfile,
     UserSession,
 )
@@ -153,8 +153,8 @@ class ServiceRequestAttachmentInline(admin.TabularInline):
         return format_html('<a href="{}">Download evidence</a>', url)
 
 
-@admin.register(Ticket)
-class TicketAdmin(admin.ModelAdmin):
+@admin.register(ServiceRequest)
+class ServiceRequestAdmin(admin.ModelAdmin):
     inlines = [ServiceRequestAttachmentInline]
 
     list_display = (

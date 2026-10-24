@@ -1,303 +1,165 @@
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management.base import BaseCommand
 from django.db import transaction
 
-from ismp.models import Department, ServiceCategory, Service
+from ismp.management.commands.seed_initial_configuration import (
+    DEPARTMENT_PRESENTATION,
+)
+from ismp.models import Category, Department, Service, ServiceCategory
 
 
-# Categories and services are derived from the GreenHill
-# service catalogue supplied for this project.
-#
-# Each service entry contains:
-# (service name, category, requirements)
-#
-# Descriptions initially use the supplied service name.
-# Requirements remain blank unless advance notice was specified.
-
-SERVICE_CATALOGUE = {
-    "ICT": {
-        "approval": "Line Manager / Head of Department",
-        "target": "2–5 business days",
-        "services": [
-            ("New staff hardware provisioning", "Hardware & Equipment", ""),
-            ("Software license / installation request", "Software & Licensing", ""),
-            ("Shared folder / system access permission", "Access & Permissions", ""),
-            (
-                "Classroom A/V setup for an upcoming event",
-                "Events & A/V",
-                "48 hours' notice for event setups.",
-            ),
+# department -> (approval, target, requirements, [services])
+CATALOGUE = {
+    "ICT": (
+        "Line Manager / Head of Department",
+        "2–5 business days",
+        "48 hours' notice for event setups.",
+        [
+            "New staff hardware provisioning",
+            "Software license / installation request",
+            "Shared folder / system access permission",
+            "Classroom A/V setup for an upcoming event",
         ],
-    },
-    "Facilities Management": {
-        "approval": "Campus Operations Lead / Facilities Manager",
-        "target": "3–7 business days",
-        "services": [
-            (
-                "Event furniture arrangement (hall setup, extra chairs)",
-                "Events & Furniture",
-                "Minimum 3 days advance notice for events.",
-            ),
-            (
-                "Office or classroom painting / refurbishment",
-                "Maintenance & Refurbishment",
-                "",
-            ),
-            (
-                "Room signage / notice board installation",
-                "Signage",
-                "",
-            ),
-            (
-                "Additional office furniture allocation",
-                "Office Furniture",
-                "",
-            ),
+    ),
+    "Facilities Management": (
+        "Campus Operations Lead / Facilities Manager",
+        "3–7 business days",
+        "Minimum 3 days advance notice for events.",
+        [
+            "Event furniture arrangement (hall setup, extra chairs)",
+            "Office or classroom painting / refurbishment",
+            "Room signage / notice board installation",
+            "Additional office furniture allocation",
         ],
-    },
-    "Security": {
-        "approval": "Campus Administrator or Head of Security",
-        "target": "24–48 hours",
-        "services": [
-            (
-                "Access management: visitor clearance pass, contractor badge provisioning, parking decal issuance",
-                "Access Management",
-                "",
-            ),
-            (
-                "Event security detail reservation (date, location, amount of security)",
-                "Event Security",
-                "",
-            ),
-            (
-                "Extended campus access outside normal hours",
-                "Extended Access",
-                "",
-            ),
-            (
-                "Public relation and customer care communication",
-                "Communication & Customer Care",
-                "",
-            ),
+    ),
+    "Security": (
+        "Campus Administrator or Head of Security",
+        "24–48 hours",
+        "",
+        [
+            "Access management: visitor clearance pass, contractor badge provisioning, parking decal issuance",
+            "Event security detail reservation (date, location, amount of security)",
+            "Extended campus access outside normal hours",
+            "Public relation and customer care communication",
         ],
-    },
-    "Transport": {
-        "approval": "School Principal / Transport Coordinator",
-        "target": "3–5 business days",
-        "services": [
-            (
-                "School bus booking for field trip or sport fixture",
-                "Transport Booking",
-                "Advance notice required.",
-            ),
-            (
-                "Special staff transit/ transfer",
-                "Staff Transit",
-                "Advance notice required.",
-            ),
-            (
-                "Route adjustment for temporary student pickup",
-                "Route Changes",
-                "Advance notice required.",
-            ),
+    ),
+    "Transport": (
+        "School Principal / Transport Coordinator",
+        "3–5 business days",
+        "Advance notice required.",
+        [
+            "School bus booking for field trip or sport fixture",
+            "Special staff transit/ transfer",
+            "Route adjustment for temporary student pickup",
         ],
-    },
-    "Student Affairs": {
-        "approval": "Dean of Students / Boarding Master",
-        "target": "2–4 business days",
-        "services": [
-            (
-                "New student locker allocation",
-                "Student Facilities",
-                "",
-            ),
-            (
-                "Student ID card replacement",
-                "Student Identification",
-                "",
-            ),
-            (
-                "Hostel / room swap request",
-                "Accommodation",
-                "",
-            ),
-            (
-                "Student club event space booking",
-                "Student Activities",
-                "",
-            ),
+    ),
+    "Student Affairs": (
+        "Dean of Students / Boarding Master",
+        "2–4 business days",
+        "",
+        [
+            "New student locker allocation",
+            "Student ID card replacement",
+            "Hostel / room swap request",
+            "Student club event space booking",
         ],
-    },
-    "Administration": {
-        "approval": "Campus Admin / Operations Lead",
-        "target": "1–3 business days",
-        "services": [
-            (
-                "Business card / ID printing",
-                "Printing & Stationery",
-                "",
-            ),
-            (
-                "Stationery and printer paper bulk order",
-                "Printing & Stationery",
-                "",
-            ),
-            (
-                "Executive boardroom reservation & catering setup",
-                "Meetings & Catering",
-                "",
-            ),
-            (
-                "Official school stamp / document notarization",
-                "Official Documents",
-                "",
-            ),
+    ),
+    "Administration": (
+        "Campus Admin / Operations Lead",
+        "1–3 business days",
+        "",
+        [
+            "Business card / ID printing",
+            "Stationery and printer paper bulk order",
+            "Executive boardroom reservation & catering setup",
+            "Official school stamp / document notarization",
         ],
-    },
-    "HR": {
-        "approval": "HR Business Partner",
-        "target": "3–5 business days",
-        "services": [
-            (
-                "Employment / salary confirmation letter",
-                "Employment Documents",
-                "",
-            ),
-            (
-                "Leave application adjustments",
-                "Leave Administration",
-                "",
-            ),
-            (
-                "Medical insurance dependant addition",
-                "Benefits",
-                "",
-            ),
-            (
-                "Staff loan / salary advance documentation",
-                "Staff Financial Documentation",
-                "",
-            ),
-            (
-                "Letters of undertaking",
-                "Employment Documents",
-                "",
-            ),
-            (
-                "Reviews",
-                "Reviews",
-                "",
-            ),
+    ),
+    "HR": (
+        "HR Business Partner",
+        "3–5 business days",
+        "",
+        [
+            "Employment / salary confirmation letter",
+            "Leave application adjustments",
+            "Medical insurance dependant addition",
+            "Staff loan / salary advance documentation",
+            "Letters of undertaking",
+            "Reviews",
         ],
-    },
-    "Marketing & Communication": {
-        "approval": "Head of Marketing",
-        "target": "5–7 business days",
-        "services": [
-            (
-                "Graphic design for school events (posters, banners)",
-                "Graphic Design",
-                "",
-            ),
-            (
-                "Campus photographer / videographer booking",
-                "Photography & Videography",
-                "",
-            ),
-            (
-                "Parent newsletter announcement blast",
-                "Parent Communications",
-                "",
-            ),
-            (
-                "Website/social media content updates",
-                "Digital Content",
-                "",
-            ),
+    ),
+    "Marketing & Communication": (
+        "Head of Marketing",
+        "5–7 business days",
+        "",
+        [
+            "Graphic design for school events (posters, banners)",
+            "Campus photographer / videographer booking",
+            "Parent newsletter announcement blast",
+            "Website/social media content updates",
         ],
-    },
-    "Boarding & Pastoral": {
-        "approval": "Boarding Master / Head Matron",
-        "target": "2 business days",
-        "services": [
-            (
-                "Boarding room swap request",
-                "Accommodation",
-                "",
-            ),
-            (
-                "Boarder weekend leave / exeat pass authorisation",
-                "Leave Authorisation",
-                "",
-            ),
-            (
-                "Special dietary notice to boarding kitchen",
-                "Dietary Notices",
-                "",
-            ),
-            (
-                "Boarding storage locker assignment",
-                "Storage",
-                "",
-            ),
+    ),
+    "Boarding & Pastoral": (
+        "Boarding Master / Head Matron",
+        "2 business days",
+        "",
+        [
+            "Boarding room swap request",
+            "Boarder weekend leave / exeat pass authorisation",
+            "Special dietary notice to boarding kitchen",
+            "Boarding storage locker assignment",
         ],
-    },
+    ),
 }
 
+# Requirements apply to individual services, not whole departments.
+SERVICE_REQUIREMENTS = {
+    "Classroom A/V setup for an upcoming event": "48 hours' notice for event setups.",
+    "Event furniture arrangement (hall setup, extra chairs)": "Minimum 3 days advance notice for events.",
+    "School bus booking for field trip or sport fixture": "Advance notice required.",
+    "Special staff transit/ transfer": "Advance notice required.",
+    "Route adjustment for temporary student pickup": "Advance notice required.",
+}
 
 class Command(BaseCommand):
-    help = "Seed the GreenHill service catalogue."
+    help = "Create departments, link incident categories, seed services."
 
     @transaction.atomic
     def handle(self, *args, **options):
-        created_categories = 0
-        created_services = 0
-        updated_services = 0
+        new_services = 0
+        for dept_name, (approver, target, reqs, services) in CATALOGUE.items():
+            department, _ = Department.objects.get_or_create(
+                name=dept_name,
+                defaults={
+                    "description": "",
+                    **DEPARTMENT_PRESENTATION.get(dept_name, {}),
+                },
+            )
 
-        try:
-            for department_name, configuration in SERVICE_CATALOGUE.items():
-                department = Department.objects.get(name=department_name)
+            # Link the global incident category with the same name.
+            Category.objects.filter(
+                name=dept_name, department__isnull=True
+            ).update(department=department)
 
-                for service_name, category_name, requirements in (
-                    configuration["services"]
-                ):
-                    category, category_created = (
-                        ServiceCategory.objects.update_or_create(
-                            name=category_name,
-                            defaults={"description": ""},
-                        )
-                    )
+            svc_cat, _ = ServiceCategory.objects.get_or_create(name=dept_name)
 
-                    if category_created:
-                        created_categories += 1
-
-                    _, service_created = Service.objects.update_or_create(
-                        department=department,
-                        name=service_name,
-                        defaults={
-                            "description": service_name,
-                            "category": category,
-                            "approval_person": configuration["approval"],
-                            "fulfilment_target": configuration["target"],
-                            "requirements": requirements,
-                            "eligibility": "",
-                        },
-                    )
-
-                    if service_created:
-                        created_services += 1
-                    else:
-                        updated_services += 1
-
-        except Department.DoesNotExist as exc:
-            raise CommandError(
-                f"Required department is missing: {exc}"
-            ) from exc
+            for name in services:
+                _, created = Service.objects.get_or_create(
+                    department=department,
+                    name=name,
+                    defaults={
+                        "description": name,
+                        "category": svc_cat,
+                        "approval_person": approver,
+                        "fulfilment_target": target,
+                        "requirements": SERVICE_REQUIREMENTS.get(name, ""),
+                        "is_active": True,
+                    },
+                )
+                new_services += created
 
         self.stdout.write(
             self.style.SUCCESS(
-                "Service catalogue seeded successfully. "
-                f"New categories: {created_categories}; "
-                f"new services: {created_services}; "
-                f"updated services: {updated_services}."
+                f"Done. {new_services} services created, "
+                f"{Service.objects.count()} total."
             )
         )

@@ -1,142 +1,216 @@
-
 from django.core.management.base import BaseCommand
+from django.db import transaction
 
-from ismp.models import Department, Category, Subcategory, Campus
+from ismp.models import (
+    Campus,
+    Category,
+    Department,
+    Subcategory,
+)
 
 
-# Structure: Department -> Category -> Subcategory details.
-# Existing subcategory names, priorities, and SLAs are preserved.
 INITIAL_CONFIGURATION = {
     "ICT": {
         "Network & Connectivity": [
-            ("Campus Outage", "P1", "2–4 hours"),
+            ("Internet or network down across campus", "P1", "2–4 hours"),
         ],
         "Classroom Technology": [
-            ("Classroom Tech Failure", "P2", "4–8 hours"),
+            (
+                "Projector, screen or classroom device not working",
+                "P2",
+                "4–8 hours",
+            ),
         ],
         "Hardware & Devices": [
-            ("Individual Hardware", "P3", "24 hours"),
+            ("My laptop, computer or printer has a problem", "P3", "24 hours"),
         ],
         "Accounts & Software": [
-            ("Access/Software Provisioning", "P4", "48 hours"),
+            ("I need an account, access or software", "P4", "48 hours"),
         ],
     },
 
     "Facilities Management": {
         "Utilities": [
-            ("Critical Utility Breakdown", "P1", "2–4 hours"),
+            ("No power, water or other essential service", "P1", "2–4 hours"),
         ],
         "Health & Safety": [
-            ("Health & Structural Hazard", "P2", "6–8 hours"),
+            ("Unsafe building or health hazard", "P2", "6–8 hours"),
         ],
         "Maintenance & Repairs": [
-            ("Routine Maintenance/Repair", "P3", "24–48 hours"),
+            ("Something needs fixing", "P3", "24–48 hours"),
         ],
         "Appearance & Improvements": [
-            ("Minor Aesthetic Requests", "P4", "3–5 days"),
+            ("Painting, decor or small improvements", "P4", "3–5 days"),
         ],
     },
 
     "Security": {
         "Safety & Emergencies": [
-            ("Active Safety Breach", "P1", "Immediate (< 1 hour)"),
-            ("Crime Scene Management", "P3", "24 hours"),
+            (
+                "Emergency: someone is in danger or has broken in",
+                "P1",
+                "Immediate (< 1 hour)",
+            ),
+            ("Theft or crime to report", "P3", "24 hours"),
         ],
         "Access Control": [
-            ("Electronic Access Failure", "P2", "2–4 hours"),
+            ("Door, gate or access card not working", "P2", "2–4 hours"),
         ],
         "Parking & Traffic": [
-            ("Parking Management", "P2", "2–4 hours"),
+            ("Parking problem", "P2", "2–4 hours"),
         ],
     },
 
     "Transport": {
         "Transport Operations": [
-            ("Active Transit Breakdown", "P1", "Immediate (< 1 hour)"),
-            ("Scheduled Run Unavailability", "P2", "2–4 hours"),
+            ("Bus has broken down on the road", "P1", "Immediate (< 1 hour)"),
+            ("Bus did not turn up for a planned trip", "P2", "2–4 hours"),
         ],
         "Fleet Maintenance": [
-            ("Fleet Maintenance/Repair", "P3", "2–3 days"),
+            ("Bus needs repair or servicing", "P3", "2–3 days"),
         ],
         "Routes & Scheduling": [
-            ("Route & Schedule Changes", "P4", "3–5 days"),
+            ("Request to change a route or timetable", "P4", "3–5 days"),
         ],
     },
 
     "Student Affairs": {
         "Health & Emergencies": [
-            ("Student Health/Crisis", "P1", "Immediate (< 1 hour)"),
+            (
+                "Student is sick, hurt or in crisis",
+                "P1",
+                "Immediate (< 1 hour)",
+            ),
         ],
         "Discipline & Conduct": [
-            ("Disciplinary & Behaviour Case", "P3", "24–48 hours"),
+            ("Student behaviour or discipline concern", "P3", "24–48 hours"),
         ],
         "Student Support": [
-            ("Welfare Inquiries & Requests", "P4", "3–5 days"),
+            ("Student support question or request", "P4", "3–5 days"),
         ],
     },
 
     "Administration": {
         "Academic Operations": [
-            ("Core Exam/Academic Blocker", "P1", "2–4 hours"),
+            ("Problem stopping exams or lessons", "P1", "2–4 hours"),
         ],
         "Meetings & Events": [
-            ("Executive Meeting Logistics", "P2", "4 hours"),
+            ("Set up a leadership meeting", "P2", "4 hours"),
         ],
         "Records & Documentation": [
-            ("Document Processing & Records", "P3", "24–48 hours"),
+            ("Documents, letters or records request", "P3", "24–48 hours"),
         ],
         "Office Supplies": [
-            ("General Office Supplies", "P4", "3–5 days"),
+            ("Request for office supplies", "P4", "3–5 days"),
         ],
     },
 
     "HR": {
         "Payroll & Contracts": [
-            ("Payroll/Contract Blocker", "P1", "2–4 hours"),
+            ("Salary or contract problem", "P1", "2–4 hours"),
         ],
         "Workplace Safety": [
-            ("Physical altercation", "P1", "2–4 hours"),
-            ("Accidents (on/off campus)", "P1", "2–4 hours"),
+            ("Fight or physical conflict between staff", "P1", "2–4 hours"),
+            ("Accident or injury (at school or away)", "P1", "2–4 hours"),
         ],
         "Recruitment & Onboarding": [
-            ("Onboarding/Covering", "P4", "8 hours"),
+            ("New staff setup or cover for absent staff", "P4", "8 hours"),
         ],
         "Employee Relations": [
-            (
-                "Staff Disciplinary/Grievance/Lack of compliance",
-                "P3",
-                "3–5 days",
-            ),
+            ("Staff complaint or rule-breaking", "P3", "3–5 days"),
         ],
         "HR Records & Support": [
-            ("Routine Inquiries & Records", "P4", "5 days"),
+            ("General HR question or record request", "P4", "5 days"),
         ],
     },
 
     "Marketing & Communication": {
         "Brand & Public Relations": [
-            ("Severe Brand/PR Emergency", "P1", "1–2 hours"),
+            ("Serious issue harming the school's image", "P1", "1–2 hours"),
         ],
         "Parent Communications": [
-            ("Escalated Parent Relations", "P2", "4–8 hours"),
+            ("Upset parent needs urgent attention", "P2", "4–8 hours"),
         ],
         "Digital Platforms": [
-            ("Digital Platform Outage", "P2", "4 hours"),
+            ("Website or social media not working", "P2", "4 hours"),
         ],
     },
 
     "Boarding & Pastoral": {
         "Residential Safety & Facilities": [
-            ("Residential Emergency", "P1", "Immediate (< 30 min)"),
-            ("Living Condition Failure", "P1", "2–4 hours"),
+            ("Emergency in the dormitory", "P1", "Immediate (< 30 min)"),
+            (
+                "Dormitory not livable (water, power, beds)",
+                "P1",
+                "2–4 hours",
+            ),
         ],
         "Pastoral Care": [
-            ("Pastoral & Matron Care Issue", "P2", "8–12 hours"),
+            ("Matron or care concern", "P2", "8–12 hours"),
         ],
         "Boarder Welfare": [
-            ("Boarder Welfare/Conflict", "P3", "24–48 hours"),
+            ("Boarder wellbeing or conflict", "P3", "24–48 hours"),
         ],
     },
+}
+
+
+# Old technical name -> new plain-language name.
+# Used to rename EXISTING rows in place, so their IDs, tickets, priorities
+# and SLAs stay exactly as they are. Safe to leave here permanently:
+# once the old names are gone, these entries simply do nothing.
+SUBCATEGORY_RENAMES = {
+    # ICT
+    "Campus Outage": "Internet or network down across campus",
+    "Classroom Tech Failure": (
+        "Projector, screen or classroom device not working"
+    ),
+    "Individual Hardware": "My laptop, computer or printer has a problem",
+    "Access/Software Provisioning": "I need an account, access or software",
+    # Facilities Management
+    "Critical Utility Breakdown": "No power, water or other essential service",
+    "Health & Structural Hazard": "Unsafe building or health hazard",
+    "Routine Maintenance/Repair": "Something needs fixing",
+    "Minor Aesthetic Requests": "Painting, decor or small improvements",
+    # Security
+    "Active Safety Breach": (
+        "Emergency: someone is in danger or has broken in"
+    ),
+    "Crime Scene Management": "Theft or crime to report",
+    "Electronic Access Failure": "Door, gate or access card not working",
+    "Parking Management": "Parking problem",
+    # Transport
+    "Active Transit Breakdown": "Bus has broken down on the road",
+    "Scheduled Run Unavailability": "Bus did not turn up for a planned trip",
+    "Fleet Maintenance/Repair": "Bus needs repair or servicing",
+    "Route & Schedule Changes": "Request to change a route or timetable",
+    # Student Affairs
+    "Student Health/Crisis": "Student is sick, hurt or in crisis",
+    "Disciplinary & Behaviour Case": "Student behaviour or discipline concern",
+    "Welfare Inquiries & Requests": "Student support question or request",
+    # Administration
+    "Core Exam/Academic Blocker": "Problem stopping exams or lessons",
+    "Executive Meeting Logistics": "Set up a leadership meeting",
+    "Document Processing & Records": "Documents, letters or records request",
+    "General Office Supplies": "Request for office supplies",
+    # HR
+    "Payroll/Contract Blocker": "Salary or contract problem",
+    "Physical altercation": "Fight or physical conflict between staff",
+    "Accidents (on/off campus)": "Accident or injury (at school or away)",
+    "Onboarding/Covering": "New staff setup or cover for absent staff",
+    "Staff Disciplinary/Grievance/Lack of compliance": (
+        "Staff complaint or rule-breaking"
+    ),
+    "Routine Inquiries & Records": "General HR question or record request",
+    # Marketing & Communication
+    "Severe Brand/PR Emergency": "Serious issue harming the school's image",
+    "Escalated Parent Relations": "Upset parent needs urgent attention",
+    "Digital Platform Outage": "Website or social media not working",
+    # Boarding & Pastoral
+    "Residential Emergency": "Emergency in the dormitory",
+    "Living Condition Failure": "Dormitory not livable (water, power, beds)",
+    "Pastoral & Matron Care Issue": "Matron or care concern",
+    "Boarder Welfare/Conflict": "Boarder wellbeing or conflict",
 }
 
 
@@ -238,54 +312,126 @@ DEPARTMENT_PRESENTATION = {
 class Command(BaseCommand):
     help = (
         "Seed initial Greenhill departments, categories, "
-        "subcategories, and campuses."
+        "subcategories, and campuses. Existing subcategories with the old "
+        "technical names are renamed in place to plain-language names."
     )
 
+    def rename_existing_subcategories(self, department):
+        """
+        Rename old-named subcategories of this department in place.
+
+        Only the name changes: the row keeps its ID, tickets, priority and
+        SLA. If a row with the new name already exists in the same category,
+        the old row is left untouched (and a warning is shown) so that no
+        duplicate or unique-constraint clash can happen.
+        """
+        renamed = 0
+
+        for old_name, new_name in SUBCATEGORY_RENAMES.items():
+            old_rows = Subcategory.objects.filter(
+                category__department=department,
+                name=old_name,
+            )
+
+            for row in old_rows:
+                clash = Subcategory.objects.filter(
+                    category=row.category,
+                    name=new_name,
+                ).exists()
+
+                if clash:
+                    self.stderr.write(
+                        self.style.WARNING(
+                            f"Skipped renaming '{old_name}' (id={row.pk}): "
+                            f"'{new_name}' already exists in the same "
+                            "category. Please review manually."
+                        )
+                    )
+                    continue
+
+                row.name = new_name
+                row.save(update_fields=["name"])
+                renamed += 1
+
+        return renamed
+
     def handle(self, *args, **options):
-        for department_name, categories in INITIAL_CONFIGURATION.items():
-            presentation = DEPARTMENT_PRESENTATION.get(
-                department_name,
-                {},
-            )
+        total_renamed = 0
 
-            department, _ = Department.objects.update_or_create(
-                name=department_name,
-                defaults={
-                    "description": "",
-                    **presentation,
-                },
-            )
+        with transaction.atomic():
+            for department_name, groups in INITIAL_CONFIGURATION.items():
+                presentation = DEPARTMENT_PRESENTATION.get(
+                    department_name, {}
+                )
 
-            for category_name, subcategories in categories.items():
-                category, _ = Category.objects.update_or_create(
-                    department=department,
-                    name=category_name,
+                department, _ = Department.objects.get_or_create(
+                    name=department_name,
                     defaults={
                         "description": "",
+                        **presentation,
                     },
                 )
 
-                for name, priority, sla in subcategories:
-                    Subcategory.objects.update_or_create(
-                        category=category,
-                        name=name,
-                        defaults={
-                            "priority": priority,
-                            "sla": sla,
-                            "description": "",
-                        },
-                    )
+                # Keep one parent Category for each department.
+                parent, _ = Category.objects.get_or_create(
+                    department=department,
+                    name=department_name,
+                    defaults={"description": ""},
+                )
 
-        for campus_data in INITIAL_CAMPUSES:
-            Campus.objects.update_or_create(
-                name=campus_data["name"],
-                defaults={
-                    "location": campus_data["location"],
-                },
-            )
+                # Step 1: rename existing rows BEFORE creating anything, so
+                # the create step below finds them under their new names
+                # and does not insert duplicates.
+                total_renamed += self.rename_existing_subcategories(
+                    department
+                )
+
+                # Step 2: create any subcategory that is still missing.
+                # The old grouping labels are only configuration
+                # organization. Each detail is a direct Subcategory.
+                # The lookup covers the whole department so a row that sits
+                # in another category of the same department is never
+                # duplicated.
+                for details in groups.values():
+                    for name, priority, sla in details:
+                        exists = Subcategory.objects.filter(
+                            category__department=department,
+                            name=name,
+                        ).exists()
+
+                        if not exists:
+                            Subcategory.objects.create(
+                                category=parent,
+                                name=name,
+                                priority=priority,
+                                sla=sla,
+                                description="",
+                            )
+
+                # Preserve existing department presentation details
+                # while filling in any missing values.
+                updates = {}
+                for field, value in presentation.items():
+                    if not getattr(department, field):
+                        updates[field] = value
+
+                if updates:
+                    for field, value in updates.items():
+                        setattr(department, field, value)
+                    department.save(update_fields=list(updates))
+
+            for campus_data in INITIAL_CAMPUSES:
+                Campus.objects.get_or_create(
+                    name=campus_data["name"],
+                    defaults={
+                        "location": campus_data["location"],
+                    },
+                )
 
         self.stdout.write(
             self.style.SUCCESS(
-                "Initial incident configuration seeded successfully."
+                "Initial departments, categories, subcategories, "
+                "and campuses are configured. "
+                f"Subcategories renamed: {total_renamed}."
             )
         )

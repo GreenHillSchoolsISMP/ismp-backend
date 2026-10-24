@@ -4,6 +4,9 @@ from django.contrib.auth.models import User
 from rest_framework.test import APIClient
 
 from ismp.models import Campus, Category, Subcategory, Incident
+from django.utils import timezone
+
+from ismp.models import  Department,  ServiceRequest
 
 
 @pytest.fixture
@@ -129,4 +132,109 @@ def test_track_ticket_progress_message_matches_status(
     assert response.status_code == 200
     assert response.data["status"] == incident_status
     assert response.data["progress_message"] == expected_message
+
+# Service request tracking 
+@pytest.fixture
+def service_world(db):
+    department = Department.objects.create(name="TT Service ICT")
+    campus = Campus.objects.create(name="TT Service Kibuli")
+    return department, campus
+
+
+def make_service_request(service_world, **overrides):
+    department, campus = service_world
+    fields = {
+        "ticket_type": "SERVICE",
+        "department": department,
+        "campus": campus,
+        "category": "Software request",
+        "title": "Install software",
+        "description": "Please install",
+        "reportedBy": "Requester",
+        "status": "SUBMITTED",
+    }
+    fields.update(overrides)
+    return ServiceRequest.objects.create(**fields)
+
+
+def track_number(number):
+    return APIClient().get(f"/api/v1/tickets/track/{number}/")
+
+
+def test_service_request_number_is_tracked(service_world):
+    service_request = make_service_request(service_world)
+
+    response = track_number(service_request.ticketNumber)
+
+    assert response.status_code == 200
+    assert response.data["kind"] == "service"
+    assert response.data["ticket_number"] == service_request.ticketNumber
+    assert response.data["title"] == "Install software"
+    assert response.data["priority"] is None
+    assert response.data["sla"] is None
+    assert response.data["campus_name"] == "TT Service Kibuli"
+    assert response.data["progress_message"] == "Your request has been received."
+
+
+@pytest.mark.parametrize(
+    ("request_status", "expected_message"),
+    [
+        ("SUBMITTED", "Your request has been received."),
+        ("PENDING_APPROVAL", "Your request is waiting for approval."),
+        ("OPEN", "Your request is open and awaiting action."),
+        ("IN_PROGRESS", "Your request is being worked on by the service team."),
+        ("RESOLVED", "Your request has been fulfilled."),
+    ],
+)
+def test_service_request_progress_message_matches_status(
+    service_world, request_status, expected_message
+):
+    service_request = make_service_request(service_world, status=request_status)
+
+    response = track_number(service_request.ticketNumber)
+
+    assert response.data["progress_message"] == expected_message
+
+
+def test_service_request_without_a_campus_is_tracked(service_world):
+    service_request = make_service_request(service_world, campus=None)
+
+    response = track_number(service_request.ticketNumber)
+
+    assert response.status_code == 200
+    assert response.data["campus_name"] is None
+
+
+def test_binned_service_request_is_not_found(service_world):
+    service_request = make_service_request(
+        service_world, deleted_at=timezone.now()
+    )
+
+    response = track_number(service_request.ticketNumber)
+
+    assert response.status_code == 404
+
+
+def test_legacy_incident_type_ticket_is_not_found(service_world):
+    legacy = make_service_request(service_world, ticket_type="INCIDENT")
+
+    response = track_number(legacy.ticketNumber)
+
+    assert response.status_code == 404
+
+
+def test_unrecognised_prefix_falls_back_to_both_tables(service_world):
+    make_service_request(service_world, ticketNumber="OLD-123")
+
+    response = track_number("OLD-123")
+
+    assert response.status_code == 200
+    assert response.data["kind"] == "service"
+
+
+def test_unknown_service_request_number_is_not_found(service_world):
+    response = track_number("REQ-20990101-9999")
+
+    assert response.status_code == 404
+    assert response.data == {"error": "Ticket not found"}
 

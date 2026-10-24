@@ -10,7 +10,7 @@ from ismp.models import (
     Department,
     Service,
     ServiceCategory,
-    Ticket,
+    ServiceRequest,
 )
 from ismp.serviceformvalidation import collect_service_detail_errors
 
@@ -54,7 +54,7 @@ def valid_form():
 
 
 @pytest.mark.django_db
-def test_service_request_requires_title_location_urgency_and_justification():
+def test_service_request_requires_title_and_location():
     service, campus, _ = create_service()
 
     response = APIClient().post(
@@ -71,24 +71,21 @@ def test_service_request_requires_title_location_urgency_and_justification():
 
     assert response.status_code == 400, response.data
 
-    for field in (
-        "title",
-        "service_location",
-        "urgency",
-        "business_justification",
-    ):
+    for field in ("title", "service_location"):
         assert field in response.data, response.data
 
-    assert not Ticket.objects.filter(ticket_type="SERVICE").exists()
+    assert "urgency" not in response.data
+    assert "business_justification" not in response.data
 
+    assert not ServiceRequest.objects.filter(ticket_type="SERVICE").exists()
 
 @pytest.mark.django_db
-def test_service_request_rejects_blank_title_and_justification():
+def test_service_request_rejects_blank_title_and_location():
     service, campus, _ = create_service()
 
     form = valid_form()
     form["title"] = "   "
-    form["business_justification"] = ""
+    form["service_location"] = ""
 
     response = APIClient().post(
         "/api/v1/services/",
@@ -105,7 +102,7 @@ def test_service_request_rejects_blank_title_and_justification():
 
     assert response.status_code == 400, response.data
     assert "title" in response.data
-    assert "business_justification" in response.data
+    assert "service_location" in response.data
 
 
 @pytest.mark.django_db
@@ -152,7 +149,7 @@ def test_service_request_defaults_department_from_selected_service():
     assert response.status_code == 201, response.data
     assert response.data["department"] == department.id
 
-    ticket = Ticket.objects.get(
+    ticket = ServiceRequest.objects.get(
         ticketNumber=response.data["ticketNumber"],
     )
 
