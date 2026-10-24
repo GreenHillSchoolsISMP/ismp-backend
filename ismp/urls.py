@@ -23,6 +23,7 @@ from ismp.work_notes import TicketWorkNoteView
 from ismp.ticket_status import TicketStatusUpdateView
 from ismp.campus_queue import CampusQueueView
 from ismp.rca import RcaDetailView, RcaListCreateView
+from ismp.requisitions import TicketRequisitionView
 
 urlpatterns = [
     path(
@@ -261,6 +262,11 @@ urlpatterns = [
        "technician/tickets/<str:ticket_number>/notes/",
        TicketWorkNoteView.as_view(),
        name="technician-ticket-notes",
+    ),
+        path(
+        "technician/tickets/<str:ticket_number>/requisitions/",
+        TicketRequisitionView.as_view(),
+        name="technician-ticket-requisitions",
     ),
     path("rcas/", RcaListCreateView.as_view(), name="rca-list"),
     path("rcas/<int:pk>/", RcaDetailView.as_view(), name="rca-detail"),
