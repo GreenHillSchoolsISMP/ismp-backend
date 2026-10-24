@@ -306,3 +306,139 @@ def test_a_returned_rca_can_be_edited(world):
     assert response.status_code == 200
     rca.refresh_from_db()
     assert rca.root_cause == "Revised cause"
+
+
+# Submit
+
+
+def submit_url(rca):
+    return reverse("rca-submit", args=[rca.pk])
+
+
+def submit_rca(client, rca):
+    return client.post(submit_url(rca))
+
+
+def make_complete_rca(incident, status=RootCauseAnalysis.STATUS_DRAFT):
+    return RootCauseAnalysis.objects.create(
+        incident=incident,
+        root_cause="Core switch failed",
+        impact="No internet for the campus",
+        corrective_actions="Replace the switch",
+        status=status,
+    )
+
+
+def test_supervisor_submits_a_complete_draft(world):
+    rca = make_complete_rca(world.incident)
+
+    response = submit_rca(client_for(world.supervisor), rca)
+
+    assert response.status_code == 200
+    assert response.data["status"] == RootCauseAnalysis.STATUS_SUBMITTED
+    assert response.data["submitted_at"] is not None
+    rca.refresh_from_db()
+    assert rca.status == RootCauseAnalysis.STATUS_SUBMITTED
+    assert rca.submitted_at is not None
+
+
+def test_submit_requires_every_field_to_be_filled_in(world):
+    rca = make_rca(world.incident)  # only the root cause is filled in
+
+    response = submit_rca(client_for(world.supervisor), rca)
+
+    assert response.status_code == 400
+    assert "impact" in response.data
+    assert "corrective_actions" in response.data
+    assert "root_cause" not in response.data
+    rca.refresh_from_db()
+    assert rca.status == RootCauseAnalysis.STATUS_DRAFT
+    assert rca.submitted_at is None
+
+
+def test_whitespace_only_text_counts_as_empty(world):
+    rca = make_complete_rca(world.incident)
+    rca.impact = "   "
+    rca.save()
+
+    response = submit_rca(client_for(world.supervisor), rca)
+
+    assert response.status_code == 400
+    assert "impact" in response.data
+    rca.refresh_from_db()
+    assert rca.status == RootCauseAnalysis.STATUS_DRAFT
+
+
+def test_resubmitting_a_returned_rca_clears_the_review_note(world):
+    from django.utils import timezone
+
+    reviewer = make_user("Administrator")
+    rca = make_complete_rca(
+        world.incident, status=RootCauseAnalysis.STATUS_RETURNED
+    )
+    rca.reviewed_by = reviewer
+    rca.reviewed_at = timezone.now()
+    rca.review_comment = "Add more detail on impact"
+    rca.save()
+
+    response = submit_rca(client_for(world.supervisor), rca)
+
+    assert response.status_code == 200
+    assert response.data["status"] == RootCauseAnalysis.STATUS_SUBMITTED
+    assert response.data["review_comment"] == ""
+    assert response.data["reviewed_by_username"] is None
+    rca.refresh_from_db()
+    assert rca.reviewed_by is None
+    assert rca.reviewed_at is None
+    assert rca.review_comment == ""
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        RootCauseAnalysis.STATUS_SUBMITTED,
+        RootCauseAnalysis.STATUS_SIGNED_OFF,
+    ],
+)
+def test_submitted_or_signed_off_rca_cannot_be_submitted(world, status):
+    rca = make_complete_rca(world.incident, status=status)
+
+    response = submit_rca(client_for(world.supervisor), rca)
+
+    assert response.status_code == 409
+    rca.refresh_from_db()
+    assert rca.status == status
+    assert rca.submitted_at is None
+
+
+def test_officer_cannot_submit(world):
+    officer = make_user(
+        "Campus Action Officer", world.campus_a, world.ict.department
+    )
+    rca = make_complete_rca(world.incident)
+
+    response = submit_rca(client_for(officer), rca)
+
+    assert response.status_code == 403
+    rca.refresh_from_db()
+    assert rca.status == RootCauseAnalysis.STATUS_DRAFT
+
+
+def test_cannot_submit_an_rca_outside_the_scope(world):
+    rca = make_complete_rca(make_incident(world.campus_b, world.ict))
+
+    response = submit_rca(client_for(world.supervisor), rca)
+
+    assert response.status_code == 404
+    rca.refresh_from_db()
+    assert rca.status == RootCauseAnalysis.STATUS_DRAFT
+
+
+def test_unauthenticated_user_cannot_submit(world):
+    rca = make_complete_rca(world.incident)
+
+    response = submit_rca(client_for(), rca)
+
+    assert response.status_code in (401, 403)
+    rca.refresh_from_db()
+    assert rca.status == RootCauseAnalysis.STATUS_DRAFT
