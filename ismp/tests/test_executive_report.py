@@ -57,10 +57,9 @@ def test_administrator_can_open_the_report():
         "Parent",
         "Campus Action Officer",
         "Department Supervisor",
-        "Department Head",
     ],
 )
-def test_only_an_administrator_can_open_the_report(role):
+def test_other_roles_cannot_open_the_report(role):
     response = get_report(client_for(make_user(role)))
 
     assert response.status_code == 403
@@ -418,3 +417,62 @@ def test_no_unassigned_block_when_every_ticket_has_a_campus():
 
     names = [block["name"] for block in campuses_of(response)]
     assert names == ["North Campus"]
+
+
+# Department Head
+
+
+def make_department(name):
+    from ismp.models import Department
+
+    return Department.objects.create(name=name)
+
+
+def make_head(department):
+    user = make_user("Department Head")
+    profile = user.profile
+    profile.department = department
+    profile.save()
+    return user
+
+
+def test_a_department_head_can_open_the_report():
+    ict = make_department("ICT")
+
+    response = get_report(client_for(make_head(ict)))
+
+    assert response.status_code == 200
+    assert response.data["scope"] == {"department": "ICT"}
+
+
+def test_an_administrator_has_no_department_scope():
+    response = get_report(client_for(make_user("Administrator")))
+
+    assert response.data["scope"] == {"department": None}
+
+
+def test_a_department_head_without_a_department_is_refused():
+    response = get_report(client_for(make_user("Department Head")))
+
+    assert response.status_code == 403
+
+
+def test_a_department_head_sees_only_their_own_department():
+    ict = make_department("ICT")
+    facilities = make_department("Facilities")
+    north = make_campus("North Campus")
+    make_incident(north, department=ict)
+    make_incident(north, department=facilities)
+    make_ticket(north, department=ict)
+    make_ticket(north, department=facilities)
+    make_ticket(north)
+
+    head = get_report(client_for(make_head(ict)))
+    admin = get_report(client_for(make_user("Administrator")))
+
+    assert volumes_of(head, "North Campus") == {
+        "incidents": 1, "tickets": 1, "total": 2,
+    }
+    assert volumes_of(admin, "North Campus") == {
+        "incidents": 2, "tickets": 3, "total": 5,
+    }

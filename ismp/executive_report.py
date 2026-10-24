@@ -1,7 +1,8 @@
 """Consolidated executive performance report (DH-05).
 
 Leadership compares performance across campuses. This module holds the
-report endpoint. It is for Administrators only and covers every campus.
+report endpoint. Administrators see every department on every campus.
+Department Heads see only their own department, on every campus.
 """
 
 import re
@@ -20,23 +21,33 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ismp.campus_queue import ROLE_ADMINISTRATOR
+from ismp.campus_queue import ROLE_ADMINISTRATOR, ROLE_DEPARTMENT_HEAD
 from ismp.models import Campus, Incident, ServiceRequest
 
 DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
-class IsAdministrator(BasePermission):
-    message = "Only an Administrator can view executive reports."
+REPORT_ROLES = {ROLE_ADMINISTRATOR, ROLE_DEPARTMENT_HEAD}
+
+
+def report_role(user):
+    """Return the user's role if they may open the report, else None."""
+    if user is None or not user.is_authenticated:
+        return None
+    try:
+        role = user.profile.role
+    except ObjectDoesNotExist:
+        return None
+    return role if role in REPORT_ROLES else None
+
+
+class CanViewExecutiveReport(BasePermission):
+    message = (
+        "Only an Administrator or Department Head can view executive reports."
+    )
 
     def has_permission(self, request, view):
-        user = request.user
-        if user is None or not user.is_authenticated:
-            return False
-        try:
-            return user.profile.role == ROLE_ADMINISTRATOR
-        except ObjectDoesNotExist:
-            return False
+        return report_role(request.user) is not None
 
 
 def parse_date(value):
@@ -101,15 +112,21 @@ def count_by_campus(model, date_field, start, end, **extra):
     return {row["campus_id"]: row["total"] for row in rows}
 
 
-def campus_blocks(start, end):
+def campus_blocks(start, end, department=None):
     """Return one block per campus, including campuses with no tickets.
 
     Records without a campus are gathered in an extra Unassigned block,
     which appears only when there are some.
     """
-    incidents = count_by_campus(Incident, "created_at", start, end)
+    scope = {"department": department} if department else {}
+    incidents = count_by_campus(Incident, "created_at", start, end, **scope)
     tickets = count_by_campus(
-        ServiceRequest, "createdAt", start, end, ticket_type="SERVICE"
+        ServiceRequest,
+        "createdAt",
+        start,
+        end,
+        ticket_type="SERVICE",
+        **scope,
     )
 
     def block(campus_id, name, location):
@@ -141,13 +158,13 @@ def campus_blocks(start, end):
     return blocks
 
 class ExecutiveReportView(APIView):
-    permission_classes = [IsAdministrator]
+    permission_classes = [CanViewExecutiveReport]
 
     @extend_schema(
         tags=["Executive Reports"],
         summary="Consolidated executive performance report",
         description=(
-            "Administrator only. Compares performance across all campuses: "
+            "Administrator or Department Head (own department only). Compares performance across all campuses: "
             "volumes, SLA compliance, resolution times and spend. Use the "
             "optional from and to dates to limit the period."
         ),
@@ -169,11 +186,20 @@ class ExecutiveReportView(APIView):
                 description="A date is invalid or the range is backwards."
             ),
             403: OpenApiResponse(
-                description="Only an Administrator can view executive reports."
+                description="Only an Administrator or Department Head."
             ),
         },
     )
     def get(self, request):
+        department = None
+        if report_role(request.user) == ROLE_DEPARTMENT_HEAD:
+            department = request.user.profile.department
+            if department is None:
+                return Response(
+                    {"detail": "Your profile has no department."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
         start, end, errors = parse_period(request.query_params)
         if errors:
             return Response(errors, status=status.HTTP_400_BAD_REQUEST)
@@ -185,6 +211,9 @@ class ExecutiveReportView(APIView):
                     "from": start.isoformat() if start else None,
                     "to": end.isoformat() if end else None,
                 },
-                "campuses": campus_blocks(start, end),
+                "scope": {
+                    "department": department.name if department else None,
+                },
+                "campuses": campus_blocks(start, end, department),
             }
         )
