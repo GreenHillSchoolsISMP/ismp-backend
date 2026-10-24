@@ -217,7 +217,12 @@ def test_a_campus_without_tickets_still_appears():
 
     assert response.status_code == 200
     assert campuses_of(response) == [
-        {"id": campus.id, "name": "North Campus", "location": "Kampala"}
+        {
+            "id": campus.id,
+            "name": "North Campus",
+            "location": "Kampala",
+            "volumes": {"incidents": 0, "tickets": 0, "total": 0},
+        }
     ]
 
 
@@ -244,3 +249,172 @@ def test_the_date_range_does_not_hide_campuses():
 
     assert response.status_code == 200
     assert len(campuses_of(response)) == 1
+
+
+# Volumes
+
+
+def at(year, month, day):
+    from django.utils import timezone
+
+    return timezone.now().replace(
+        year=year, month=month, day=day, hour=12, minute=0, second=0,
+        microsecond=0,
+    )
+
+
+def backdate(record, when):
+    field = "created_at" if hasattr(record, "created_at") else "createdAt"
+    type(record).objects.filter(pk=record.pk).update(**{field: when})
+
+
+def make_incident(campus, when=None, **extra):
+    from ismp.models import Category, Incident, Subcategory
+
+    category, _ = Category.objects.get_or_create(name="Test category")
+    subcategory, _ = Subcategory.objects.get_or_create(
+        category=category,
+        name="Test subcategory",
+        defaults={"priority": "P3", "sla": "4 hours"},
+    )
+    incident = Incident.objects.create(
+        category=category,
+        subcategory=subcategory,
+        campus=campus,
+        title="Test incident",
+        location="Block A",
+        description="Test",
+        priority="P3",
+        sla="4 hours",
+        ticket_number=f"INC-T{Incident.objects.count() + 1:05d}",
+        **extra,
+    )
+    if when:
+        backdate(incident, when)
+    return incident
+
+
+def make_ticket(campus=None, when=None, ticket_type="SERVICE", **extra):
+    from ismp.models import ServiceRequest
+
+    ticket = ServiceRequest.objects.create(
+        ticket_type=ticket_type,
+        campus=campus,
+        category="General",
+        description="Test",
+        reportedBy="tester",
+        **extra,
+    )
+    if when:
+        backdate(ticket, when)
+    return ticket
+
+
+def volumes_of(response, name):
+    for block in campuses_of(response):
+        if block["name"] == name:
+            return block["volumes"]
+    return None
+
+
+@pytest.mark.django_db
+def test_volumes_count_incidents_and_tickets_per_campus():
+    north = make_campus("North Campus")
+    south = make_campus("South Campus")
+    make_incident(north)
+    make_incident(north)
+    make_ticket(north)
+    make_ticket(south)
+
+    response = get_report(client_for(make_user("Administrator")))
+
+    assert volumes_of(response, "North Campus") == {
+        "incidents": 2, "tickets": 1, "total": 3,
+    }
+    assert volumes_of(response, "South Campus") == {
+        "incidents": 0, "tickets": 1, "total": 1,
+    }
+
+
+@pytest.mark.django_db
+def test_volumes_only_count_the_chosen_period():
+    north = make_campus("North Campus")
+    make_incident(north, when=at(2026, 2, 10))
+    make_incident(north, when=at(2026, 3, 10))
+    make_ticket(north, when=at(2026, 3, 20))
+    make_ticket(north, when=at(2026, 4, 5))
+
+    response = get_report(
+        client_for(make_user("Administrator")),
+        **{"from": "2026-03-01", "to": "2026-03-31"},
+    )
+
+    assert volumes_of(response, "North Campus") == {
+        "incidents": 1, "tickets": 1, "total": 2,
+    }
+
+
+@pytest.mark.django_db
+def test_the_end_date_includes_the_whole_day():
+    north = make_campus("North Campus")
+    make_ticket(north, when=at(2026, 3, 31))
+    make_ticket(north, when=at(2026, 4, 1))
+
+    response = get_report(
+        client_for(make_user("Administrator")),
+        **{"to": "2026-03-31"},
+    )
+
+    assert volumes_of(response, "North Campus")["tickets"] == 1
+
+
+@pytest.mark.django_db
+def test_soft_deleted_records_are_not_counted():
+    from django.utils import timezone
+
+    north = make_campus("North Campus")
+    make_incident(north, deleted_at=timezone.now())
+    make_ticket(north, deleted_at=timezone.now())
+    make_ticket(north)
+
+    response = get_report(client_for(make_user("Administrator")))
+
+    assert volumes_of(response, "North Campus") == {
+        "incidents": 0, "tickets": 1, "total": 1,
+    }
+
+
+@pytest.mark.django_db
+def test_legacy_incident_type_service_rows_are_not_counted():
+    north = make_campus("North Campus")
+    make_ticket(north, ticket_type="INCIDENT")
+    make_ticket(north)
+
+    response = get_report(client_for(make_user("Administrator")))
+
+    assert volumes_of(response, "North Campus")["tickets"] == 1
+
+
+@pytest.mark.django_db
+def test_tickets_without_a_campus_appear_as_unassigned():
+    make_campus("North Campus")
+    make_ticket(campus=None)
+
+    response = get_report(client_for(make_user("Administrator")))
+
+    names = [block["name"] for block in campuses_of(response)]
+    assert names == ["North Campus", "Unassigned"]
+    assert volumes_of(response, "Unassigned") == {
+        "incidents": 0, "tickets": 1, "total": 1,
+    }
+
+
+@pytest.mark.django_db
+def test_no_unassigned_block_when_every_ticket_has_a_campus():
+    north = make_campus("North Campus")
+    make_ticket(north)
+
+    response = get_report(client_for(make_user("Administrator")))
+
+    names = [block["name"] for block in campuses_of(response)]
+    assert names == ["North Campus"]

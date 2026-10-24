@@ -8,6 +8,7 @@ import re
 from datetime import datetime
 
 from django.core.exceptions import ObjectDoesNotExist
+from django.db.models import Count
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import (
     OpenApiParameter,
@@ -20,7 +21,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ismp.campus_queue import ROLE_ADMINISTRATOR
-from ismp.models import Campus
+from ismp.models import Campus, Incident, ServiceRequest
 
 DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -75,20 +76,69 @@ def parse_period(query_params):
     return start, end, errors
 
 
-def campus_blocks():
-    """Return one block per campus, including campuses with no tickets."""
+def period_filter(field, start, end):
+    """Return queryset filters limiting a date field to the period."""
+    conditions = {}
+    if start:
+        conditions[f"{field}__date__gte"] = start
+    if end:
+        conditions[f"{field}__date__lte"] = end
+    return conditions
+
+
+def count_by_campus(model, date_field, start, end, **extra):
+    """Return {campus_id: count} for live records created in the period."""
+    rows = (
+        model.objects.filter(
+            deleted_at__isnull=True,
+            **extra,
+            **period_filter(date_field, start, end),
+        )
+        .order_by()
+        .values("campus_id")
+        .annotate(total=Count("id"))
+    )
+    return {row["campus_id"]: row["total"] for row in rows}
+
+
+def campus_blocks(start, end):
+    """Return one block per campus, including campuses with no tickets.
+
+    Records without a campus are gathered in an extra Unassigned block,
+    which appears only when there are some.
+    """
+    incidents = count_by_campus(Incident, "created_at", start, end)
+    tickets = count_by_campus(
+        ServiceRequest, "createdAt", start, end, ticket_type="SERVICE"
+    )
+
+    def block(campus_id, name, location):
+        incident_count = incidents.get(campus_id, 0)
+        ticket_count = tickets.get(campus_id, 0)
+        return {
+            "id": campus_id,
+            "name": name,
+            "location": location,
+            "volumes": {
+                "incidents": incident_count,
+                "tickets": ticket_count,
+                "total": incident_count + ticket_count,
+            },
+        }
+
     campuses = Campus.objects.order_by("name", "id").values(
         "id", "name", "location"
     )
-    return [
-        {
-            "id": campus["id"],
-            "name": campus["name"],
-            "location": campus["location"],
-        }
+    blocks = [
+        block(campus["id"], campus["name"], campus["location"])
         for campus in campuses
     ]
 
+    unassigned = block(None, "Unassigned", "")
+    if unassigned["volumes"]["total"]:
+        blocks.append(unassigned)
+
+    return blocks
 
 class ExecutiveReportView(APIView):
     permission_classes = [IsAdministrator]
@@ -135,6 +185,6 @@ class ExecutiveReportView(APIView):
                     "from": start.isoformat() if start else None,
                     "to": end.isoformat() if end else None,
                 },
-                "campuses": campus_blocks(),
+                "campuses": campus_blocks(start, end),
             }
         )
