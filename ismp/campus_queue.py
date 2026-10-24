@@ -132,6 +132,7 @@ SORT_KEYS = {
     "required_by": lambda item: item["required_by"],
 }
 MAX_OLDER_THAN_DAYS = 3650
+ASSIGNED_FILTERS = {"ME", "UNASSIGNED"}
 
 
 def _parse_choices(params, name, allowed):
@@ -205,8 +206,27 @@ def _parse_ordering(params):
         )
     return raw
 
+def _parse_assigned(params):
+    raw = (params.get("assigned") or "").strip()
+    if not raw:
+        return None
 
-def parse_queue_params(query_params):
+    value = raw.upper().replace("-", "_").replace(" ", "_")
+    if value not in ASSIGNED_FILTERS:
+        raise ValidationError(
+            {
+                "assigned": [
+                    (
+                        f"Unsupported value '{raw}'. "
+                        "Allowed: me, unassigned."
+                    )
+                ]
+            }
+        )
+    return value
+
+
+def parse_queue_params(query_params, user=None):
     """Validate the query string. Unknown parameters are ignored."""
 
     return {
@@ -214,16 +234,27 @@ def parse_queue_params(query_params):
         "priorities": _parse_choices(query_params, "priority", PRIORITIES),
         "older_than_days": _parse_older_than_days(query_params),
         "ordering": _parse_ordering(query_params),
+        "assigned": _parse_assigned(query_params),
+        "user": user,
     }
 
 
-# --- Querysets --------------------------------------------------------------
+  # --- Querysets --------------------------------------------------------------
+def _apply_assignment(queryset, params):
+    """Apply the ``assigned`` filter: my tickets, or unclaimed tickets."""
 
+    assigned = params.get("assigned")
+    if assigned == "ME":
+        return queryset.filter(assigned_to=params.get("user"))
+    if assigned == "UNASSIGNED":
+        return queryset.filter(assigned_to__isnull=True)
+    return queryset
 
 def _incident_queryset(scope, params, now):
     queryset = Incident.objects.select_related(
-        "department", "category", "subcategory", "campus", "requester"
+        "department", "category", "subcategory", "campus", "requester","assigned_to__profile"
     ).filter(deleted_at__isnull=True, **scope)
+    queryset = _apply_assignment(queryset, params)
 
     if params["statuses"] is not None:
         statuses = params["statuses"] & INCIDENT_STATUSES
@@ -245,8 +276,9 @@ def _service_queryset(scope, params, now):
     # Legacy ticket_type="INCIDENT" rows are left out: incidents live in the
     # Incident table, so including them would duplicate tickets.
     queryset = ServiceRequest.objects.select_related(
-        "service", "department", "campus", "requester"
+        "service", "department", "campus", "requester","assigned_to__profile"
     ).filter(ticket_type="SERVICE", deleted_at__isnull=True, **scope)
+    queryset = _apply_assignment(queryset, params)
 
     # Service requests have no priority, so a priority filter excludes them.
     if params["priorities"] is not None:
@@ -271,10 +303,18 @@ def _service_queryset(scope, params, now):
 def _age_days(created_at, now):
     return max((now - created_at).days, 0)
 
+def _assignee_name(user):
+    if user is None:
+        return ""
+    # A user without a profile has no ``profile`` attribute at all.
+    profile = getattr(user, "profile", None)
+    full_name = profile.full_name if profile is not None else ""
+    return full_name or user.get_username()
 
 def _serialize_incident(incident, now):
     if incident.reporter_name:
         reported_by = incident.reporter_name
+        
     elif incident.requester_id:
         reported_by = incident.requester.get_username()
     else:
@@ -298,6 +338,9 @@ def _serialize_incident(incident, now):
             incident.department.name if incident.department_id else ""
         ),
         "reported_by": reported_by,
+        "assigned_to_id": incident.assigned_to_id,
+        "assigned_to_name": _assignee_name(incident.assigned_to),
+        "accepted_at": incident.accepted_at,
         "created_at": incident.created_at,
         "age_days": _age_days(incident.created_at, now),
     }
@@ -322,6 +365,9 @@ def _serialize_service(ticket, now):
             ticket.department.name if ticket.department_id else ""
         ),
         "reported_by": ticket.reportedBy,
+        "assigned_to_id": ticket.assigned_to_id,
+        "assigned_to_name": _assignee_name(ticket.assigned_to),
+        "accepted_at": ticket.accepted_at,
         "created_at": ticket.createdAt,
         "age_days": _age_days(ticket.createdAt, now),
     }
@@ -379,6 +425,9 @@ QueueResponseSerializer = inline_serializer(
                 "department_id": serializers.IntegerField(allow_null=True),
                 "department": serializers.CharField(),
                 "reported_by": serializers.CharField(),
+                "assigned_to_id": serializers.IntegerField(allow_null=True),
+                "assigned_to_name": serializers.CharField(),
+                "accepted_at": serializers.DateTimeField(allow_null=True),
                 "created_at": serializers.DateTimeField(),
                 "age_days": serializers.IntegerField(),
             },
@@ -432,6 +481,16 @@ class CampusQueueView(APIView):
                 ),
             ),
             OpenApiParameter(
+                "assigned",
+                OpenApiTypes.STR,
+                description=(
+                    "me returns only tickets assigned to the signed-in user "
+                    "(for a 'My Tickets' view); unassigned returns tickets "
+                    "nobody has claimed. Leave empty for every ticket in "
+                    "scope."
+                ),
+            ),
+            OpenApiParameter(
                 "ordering",
                 OpenApiTypes.STR,
                 description=(
@@ -458,7 +517,7 @@ class CampusQueueView(APIView):
     )
     def get(self, request):
         profile, scope = get_queue_scope(request.user)
-        params = parse_queue_params(request.query_params)
+        params = parse_queue_params(request.query_params, request.user)
         now = timezone.now()
 
         items = [
