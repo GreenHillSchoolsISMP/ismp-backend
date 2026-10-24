@@ -221,6 +221,11 @@ def test_a_campus_without_tickets_still_appears():
             "name": "North Campus",
             "location": "Kampala",
             "volumes": {"incidents": 0, "tickets": 0, "total": 0},
+            "resolution_times": {
+                "resolved": 0,
+                "average_hours": None,
+                "median_hours": None,
+            },
         }
     ]
 
@@ -476,3 +481,107 @@ def test_a_department_head_sees_only_their_own_department():
     assert volumes_of(admin, "North Campus") == {
         "incidents": 2, "tickets": 3, "total": 5,
     }
+
+
+# Resolution times
+
+
+def hours_later(when, hours):
+    from datetime import timedelta
+
+    return when + timedelta(hours=hours)
+
+
+def resolution_of(response, name):
+    for block in campuses_of(response):
+        if block["name"] == name:
+            return block["resolution_times"]
+    return None
+
+
+def test_resolution_times_give_average_and_median_hours():
+    north = make_campus("North Campus")
+    created = at(2026, 3, 1)
+    make_incident(north, when=created, resolved_at=hours_later(created, 2))
+    make_incident(north, when=created, resolved_at=hours_later(created, 4))
+    make_ticket(north, when=created, resolved_at=hours_later(created, 12))
+
+    response = get_report(client_for(make_user("Administrator")))
+
+    assert resolution_of(response, "North Campus") == {
+        "resolved": 3,
+        "average_hours": 6.0,
+        "median_hours": 4.0,
+    }
+
+
+def test_unresolved_records_are_left_out_of_resolution_times():
+    north = make_campus("North Campus")
+    make_incident(north)
+    make_ticket(north)
+
+    response = get_report(client_for(make_user("Administrator")))
+
+    assert resolution_of(response, "North Campus") == {
+        "resolved": 0,
+        "average_hours": None,
+        "median_hours": None,
+    }
+
+
+def test_the_period_filters_on_the_resolved_date():
+    north = make_campus("North Campus")
+    created = at(2026, 2, 20)
+    make_incident(north, when=created, resolved_at=hours_later(created, 312))
+
+    in_march = get_report(
+        client_for(make_user("Administrator")),
+        **{"from": "2026-03-01", "to": "2026-03-31"},
+    )
+    in_february = get_report(
+        client_for(make_user("Administrator")),
+        **{"from": "2026-02-01", "to": "2026-02-28"},
+    )
+
+    assert resolution_of(in_march, "North Campus")["resolved"] == 1
+    assert resolution_of(in_march, "North Campus")["average_hours"] == 312.0
+    assert resolution_of(in_february, "North Campus")["resolved"] == 0
+
+
+def test_soft_deleted_records_are_left_out_of_resolution_times():
+    from django.utils import timezone
+
+    north = make_campus("North Campus")
+    created = at(2026, 3, 1)
+    make_incident(
+        north,
+        when=created,
+        resolved_at=hours_later(created, 2),
+        deleted_at=timezone.now(),
+    )
+
+    response = get_report(client_for(make_user("Administrator")))
+
+    assert resolution_of(response, "North Campus")["resolved"] == 0
+
+
+def test_a_department_head_sees_resolution_times_for_their_department():
+    ict = make_department("ICT")
+    facilities = make_department("Facilities")
+    north = make_campus("North Campus")
+    created = at(2026, 3, 1)
+    make_incident(
+        north, when=created, department=ict,
+        resolved_at=hours_later(created, 2),
+    )
+    make_incident(
+        north, when=created, department=facilities,
+        resolved_at=hours_later(created, 10),
+    )
+
+    head = get_report(client_for(make_head(ict)))
+    admin = get_report(client_for(make_user("Administrator")))
+
+    assert resolution_of(head, "North Campus")["resolved"] == 1
+    assert resolution_of(head, "North Campus")["average_hours"] == 2.0
+    assert resolution_of(admin, "North Campus")["resolved"] == 2

@@ -6,6 +6,7 @@ Department Heads see only their own department, on every campus.
 """
 
 import re
+import statistics
 from datetime import datetime
 
 from django.core.exceptions import ObjectDoesNotExist
@@ -112,6 +113,33 @@ def count_by_campus(model, date_field, start, end, **extra):
     return {row["campus_id"]: row["total"] for row in rows}
 
 
+def resolved_hours_by_campus(model, created_field, start, end, **extra):
+    """Return {campus_id: [hours, ...]} for records resolved in the period."""
+    rows = model.objects.filter(
+        deleted_at__isnull=True,
+        resolved_at__isnull=False,
+        **extra,
+        **period_filter("resolved_at", start, end),
+    ).values_list("campus_id", "resolved_at", created_field)
+
+    hours = {}
+    for campus_id, resolved_at, created in rows:
+        seconds = (resolved_at - created).total_seconds()
+        hours.setdefault(campus_id, []).append(seconds / 3600)
+    return hours
+
+
+def resolution_summary(hours):
+    """Return the count, average and median of a list of hours."""
+    if not hours:
+        return {"resolved": 0, "average_hours": None, "median_hours": None}
+    return {
+        "resolved": len(hours),
+        "average_hours": round(sum(hours) / len(hours), 2),
+        "median_hours": round(statistics.median(hours), 2),
+    }
+
+
 def campus_blocks(start, end, department=None):
     """Return one block per campus, including campuses with no tickets.
 
@@ -121,6 +149,18 @@ def campus_blocks(start, end, department=None):
     scope = {"department": department} if department else {}
     incidents = count_by_campus(Incident, "created_at", start, end, **scope)
     tickets = count_by_campus(
+        ServiceRequest,
+        "createdAt",
+        start,
+        end,
+        ticket_type="SERVICE",
+        **scope,
+    )
+
+    incident_hours = resolved_hours_by_campus(
+        Incident, "created_at", start, end, **scope
+    )
+    ticket_hours = resolved_hours_by_campus(
         ServiceRequest,
         "createdAt",
         start,
@@ -141,6 +181,10 @@ def campus_blocks(start, end, department=None):
                 "tickets": ticket_count,
                 "total": incident_count + ticket_count,
             },
+            "resolution_times": resolution_summary(
+                incident_hours.get(campus_id, [])
+                + ticket_hours.get(campus_id, [])
+            ),
         }
 
     campuses = Campus.objects.order_by("name", "id").values(
@@ -152,7 +196,10 @@ def campus_blocks(start, end, department=None):
     ]
 
     unassigned = block(None, "Unassigned", "")
-    if unassigned["volumes"]["total"]:
+    if (
+        unassigned["volumes"]["total"]
+        or unassigned["resolution_times"]["resolved"]
+    ):
         blocks.append(unassigned)
 
     return blocks
