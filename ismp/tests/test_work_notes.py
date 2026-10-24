@@ -230,8 +230,47 @@ class WorkNoteTests(APITestCase):
             self.post_note(incident.ticket_number, body="x").status_code, 404
         )
 
-    # Database rule 
+    def test_requester_endpoints_never_contain_work_note_text(self):
+        incident = self.make_incident()
+        service = self.make_service()
+        markers = ["WN-SECRET-INCIDENT-7f3a", "WN-SECRET-SERVICE-9c1d"]
+        self.post_note(incident.ticket_number, body=markers[0])
+        self.post_note(service.ticketNumber, body=markers[1])
+        self.assertEqual(WorkNote.objects.count(), 2)
 
+        requester_urls = [
+            reverse("incident-history"),
+            reverse("track-ticket", args=[incident.ticket_number]),
+            reverse("track-ticket", args=[service.ticketNumber]),
+            reverse("service-request-details", args=[service.ticketNumber]),
+            reverse("service-request-history"),
+            reverse(
+                "service-request-history-details", args=[service.ticketNumber]
+            ),
+            reverse("my-ticket-list"),
+            reverse("notification-list"),
+        ]
+        # incident_details is IsAdminUser (is_staff), so requesters get 403.
+        # It still serializes the whole Incident, so check it as staff.
+        staff = make_user("staff_admin", "Administrator")
+        staff.is_staff = True
+        staff.save()
+        cases = [(self.requester, url) for url in requester_urls]
+        cases.append(
+            (staff, reverse("incident-details", args=[incident.ticket_number]))
+        )
+
+        for user, url in cases:
+            with self.subTest(url=url):
+                self.client.force_authenticate(user)
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 200)
+                body = response.content.decode()
+                for marker in markers:
+                    self.assertNotIn(marker, body)
+                self.assertNotIn("work_notes", body)
+
+    # Database rule 
     def test_database_rejects_note_attached_to_both_ticket_types(self):
         incident = self.make_incident()
         service = self.make_service()
