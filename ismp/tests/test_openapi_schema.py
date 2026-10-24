@@ -61,6 +61,7 @@ def test_openapi_schema_groups_endpoints_by_resource():
         "RCAs",
         "Routing Rules",
         "SLA Targets",
+        "Executive Reports",
     ]
 
     assert [tag["name"] for tag in schema["tags"]] == expected_tags
