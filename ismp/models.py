@@ -295,6 +295,14 @@ class Incident(models.Model):
     resolved_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    assigned_to = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="assigned_incidents",
+        null=True,
+        blank=True,
+    )
+    accepted_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         verbose_name = "Incident"
@@ -464,6 +472,14 @@ class ServiceRequest(models.Model):
     resolved_at = models.DateTimeField(null=True, blank=True)
     createdAt = models.DateTimeField(auto_now_add=True)
     updatedAt = models.DateTimeField(auto_now=True)
+    assigned_to = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="assigned_service_requests",
+        null=True,
+        blank=True,
+    )
+    accepted_at = models.DateTimeField(null=True, blank=True)
 
     def save(self, *args, **kwargs):
         if not self.ticketNumber:
@@ -661,6 +677,70 @@ class PurchaseRequisition(models.Model):
 
     def __str__(self):
         return f"Requisition #{self.pk}: {self.item}"
+
+class TicketAuditEntry(models.Model):
+    """One recorded change to a ticket (CA-02 onwards).
+
+    Append-only: entries are never edited or deleted by application code.
+    ``action`` is plain text with no fixed choices, so other stories add
+    their own actions (reassigned, priority changed, ...) without a
+    migration. A change to a field is recorded as one entry with its
+    before and after values.
+    """
+
+    ACTION_SELF_ASSIGNED = "SELF_ASSIGNED"
+    ACTION_ACCEPTED = "ACCEPTED"
+
+    incident = models.ForeignKey(
+        Incident,
+        on_delete=models.PROTECT,
+        related_name="audit_entries",
+        null=True,
+        blank=True,
+    )
+    service_request = models.ForeignKey(
+        ServiceRequest,
+        on_delete=models.PROTECT,
+        related_name="audit_entries",
+        null=True,
+        blank=True,
+    )
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="audit_entries",
+        null=True,
+        blank=True,
+    )
+    action = models.CharField(max_length=40)
+    field = models.CharField(max_length=60, blank=True)
+    old_value = models.TextField(blank=True)
+    new_value = models.TextField(blank=True)
+    reason = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Ticket audit entry"
+        verbose_name_plural = "Ticket audit entries"
+        ordering = ["created_at", "id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        incident__isnull=False,
+                        service_request__isnull=True,
+                    )
+                    | models.Q(
+                        incident__isnull=True,
+                        service_request__isnull=False,
+                    )
+                ),
+                name="audit_entry_has_exactly_one_ticket",
+            )
+        ]
+
+    def __str__(self):
+        return f"Audit #{self.pk}: {self.action}"
 
 class UserProfile(models.Model):
     """The signed-in user's profile and account details."""
