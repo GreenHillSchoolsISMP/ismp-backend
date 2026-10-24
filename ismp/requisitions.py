@@ -25,9 +25,11 @@ from rest_framework import serializers, status
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
-
+from ismp.accounts import create_approval_request_notification
 from ismp.campus_queue import ROLE_OFFICER, ROLE_SUPERVISOR, get_queue_scope
-from ismp.models import PurchaseRequisition
+from ismp.models import PurchaseRequisition, UserProfile
+
+
 from ismp.ticket_status import (
     KIND_INCIDENT,
     LOCKED_STATUSES,
@@ -56,6 +58,37 @@ def display_name(user):
     profile = getattr(user, "profile", None)
     full_name = profile.full_name if profile is not None else ""
     return full_name or user.get_username()
+
+def notify_supervisors(kind, ticket, requisition):
+    """Alert the Campus Leads who can decide this requisition.
+
+    Campus Leads are the active Department Supervisors of the ticket's
+    campus and department. Nobody in scope is fine: the requisition is
+    still raised.
+    """
+
+    if kind == KIND_INCIDENT:
+        number, title = ticket.ticket_number, ticket.title
+    else:
+        number, title = ticket.ticketNumber, ticket.title or ticket.category
+
+    supervisors = UserProfile.objects.filter(
+        role=ROLE_SUPERVISOR,
+        campus=requisition.campus,
+        department=requisition.department,
+        user__is_active=True,
+    ).select_related("user")
+
+    for profile in supervisors:
+        create_approval_request_notification(
+            user=profile.user,
+            ticket_number=number,
+            ticket_title=title,
+            item=requisition.item,
+            quantity=requisition.quantity,
+            estimated_cost=requisition.estimated_cost,
+            requested_by=display_name(requisition.requested_by),
+        )
 
 
 class CanUseRequisitions(BasePermission):
@@ -266,6 +299,8 @@ class TicketRequisitionView(APIView):
                     department=ticket.department,
                     **owner,
                 )
+                '''Campus Leads in scope are notified in the same transaction'''
+                notify_supervisors(kind, ticket, requisition)
         except IntegrityError:
             # Two requests raced past the check above.
             return Response(
