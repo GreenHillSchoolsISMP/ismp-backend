@@ -22,7 +22,13 @@ from . import views
 from ismp.work_notes import TicketWorkNoteView
 from ismp.ticket_status import TicketStatusUpdateView
 from ismp.campus_queue import CampusQueueView
-from ismp.rca import RcaDetailView, RcaListCreateView
+from ismp.rca import (
+    RcaDetailView,
+    RcaListCreateView,
+    RcaReturnView,
+    RcaSignOffView,
+    RcaSubmitView,
+)
 from ismp.requisitions import TicketRequisitionView
 
 urlpatterns = [
@@ -270,5 +276,7 @@ urlpatterns = [
     ),
     path("rcas/", RcaListCreateView.as_view(), name="rca-list"),
     path("rcas/<int:pk>/", RcaDetailView.as_view(), name="rca-detail"),
-
+    path("rcas/<int:pk>/submit/", RcaSubmitView.as_view(), name="rca-submit"),
+    path("rcas/<int:pk>/sign-off/", RcaSignOffView.as_view(), name="rca-sign-off"),
+    path("rcas/<int:pk>/return/", RcaReturnView.as_view(), name="rca-return"),
 ]
