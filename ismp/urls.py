@@ -259,11 +259,11 @@ urlpatterns = [
         name="ticket-status-update",
     ),
     path(
-       "technician/tickets/<str:ticket_number>/notes/",
-       TicketWorkNoteView.as_view(),
-       name="technician-ticket-notes",
+        "technician/tickets/<str:ticket_number>/notes/",
+        TicketWorkNoteView.as_view(),
+        name="technician-ticket-notes",
     ),
-        path(
+    path(
         "technician/tickets/<str:ticket_number>/requisitions/",
         TicketRequisitionView.as_view(),
         name="technician-ticket-requisitions",
