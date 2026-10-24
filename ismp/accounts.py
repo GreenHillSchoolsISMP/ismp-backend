@@ -253,6 +253,22 @@ def create_ticket_notification(user, ticket_number, title, category_name):
     )
     return notification
 
+def create_status_notification(
+    user, ticket_number, title, status_label, resolution_summary=""
+):
+    """Tell a requester that their ticket moved to a new status."""
+
+    message = f'"{title}" is now {status_label}.'
+    if resolution_summary:
+        message += f" Resolution: {resolution_summary}"
+
+    return Notification.objects.create(
+        user=user,
+        kind="ticket",
+        title=f"Ticket {ticket_number} is now {status_label}",
+        message=message,
+        ticket_number=ticket_number or "",
+    )
 
 def forbidden_profile_changes(profile, data):
     """Field errors for a profile update that would grant or move access.
