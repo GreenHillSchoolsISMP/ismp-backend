@@ -229,6 +229,7 @@ class Incident(models.Model):
         ("OPEN", "Open"),
         ("IN_PROGRESS", "In Progress"),
         ("PENDING", "Pending"),
+        ("PENDING_PARTS", "Pending Parts"),
         ("RESOLVED", "Resolved"),
         ("CLOSED", "Closed"),
     )
@@ -287,6 +288,10 @@ class Incident(models.Model):
     )
 
     deleted_at = models.DateTimeField(null=True, blank=True)
+
+    # Set by the ticket status update endpoint (CA-03).
+    resolution_summary = models.TextField(blank=True, default="")
+    resolved_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -352,6 +357,7 @@ class ServiceRequest(models.Model):
         ("PENDING_APPROVAL", "Pending Approval"),
         ("OPEN", "Open"),
         ("IN_PROGRESS", "In Progress"),
+        ("PENDING_PARTS", "Pending Parts"),
         ("RESOLVED", "Resolved"),
     )
 
@@ -452,6 +458,9 @@ class ServiceRequest(models.Model):
     # Soft delete.
     deleted_at = models.DateTimeField(null=True, blank=True)
 
+    # Set by the ticket status update endpoint (CA-03).
+    resolution_summary = models.TextField(blank=True, default="")
+    resolved_at = models.DateTimeField(null=True, blank=True)
     createdAt = models.DateTimeField(auto_now_add=True)
     updatedAt = models.DateTimeField(auto_now=True)
 
