@@ -28,6 +28,7 @@ from ismp.ticket_status import (
     KIND_INCIDENT,
     UPDATED_FIELD,
     find_ticket,
+    notify_requester,
 )
 
 # Widen this set if supervisors or administrators should claim tickets too.
@@ -40,6 +41,11 @@ UNASSIGNABLE_STATUSES = {
     "PENDING_APPROVAL": "This request is still waiting for approval.",
 }
 
+# Tickets in these statuses have not been started. Claiming or accepting one
+# moves it to In Progress. Waiting statuses (Pending, Pending Parts) and
+# tickets already In Progress keep the status they have.
+NOT_STARTED_STATUSES = {"OPEN", "SUBMITTED"}
+STARTED_STATUS = "IN_PROGRESS"
 
 class CanAssignTickets(BasePermission):
     message = "Only a Campus Action Officer can assign or accept tickets."
@@ -82,6 +88,38 @@ def _payload(kind, ticket):
 def _conflict(detail):
     return Response({"detail": detail}, status=status.HTTP_409_CONFLICT)
 
+def _start_work(kind, ticket, actor, now):
+    """Move a ticket that has not started to In Progress.
+
+    Runs inside the claim's transaction. The update only matches while the
+    ticket still has the status we read, so a concurrent change is never
+    overwritten. Returns True if the status changed.
+    """
+
+    old_status = ticket.status
+    if old_status not in NOT_STARTED_STATUSES:
+        return False
+
+    moved = (
+        _model_for(kind)
+        .objects.filter(pk=ticket.pk, status=old_status)
+        .update(status=STARTED_STATUS, **{UPDATED_FIELD[kind]: now})
+    )
+    if not moved:
+        return False
+
+    ticket.refresh_from_db()
+    record_audit(
+        kind,
+        ticket,
+        actor,
+        TicketAuditEntry.ACTION_STATUS_CHANGED,
+        field="status",
+        old_value=old_status,
+        new_value=STARTED_STATUS,
+    )
+    notify_requester(kind, ticket, STARTED_STATUS, "")
+    return True
 
 class TicketAssignmentBaseView(APIView):
     permission_classes = [CanAssignTickets]
@@ -149,6 +187,7 @@ class SelfAssignTicketView(TicketAssignmentBaseView):
                     field="assigned_to",
                     new_value=request.user.get_username(),
                 )
+                _start_work(kind, ticket, request.user, now)
 
         if not claimed:
             ticket.refresh_from_db()
@@ -210,6 +249,7 @@ class AcceptTicketView(TicketAssignmentBaseView):
                     field="accepted_at",
                     new_value=now.isoformat(),
                 )
+                _start_work(kind, ticket, request.user, now)
 
         if not accepted:
             ticket.refresh_from_db()
