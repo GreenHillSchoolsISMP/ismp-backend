@@ -200,7 +200,37 @@ class WorkNoteTests(APITestCase):
         response = self.get_notes(incident.ticket_number)
         self.assertIn(response.status_code, (401, 403))
 
-    # --- database rule ------------------------------------------------
+    def test_other_queue_roles_can_read_but_not_add(self):
+        incident = self.make_incident()
+        self.post_note(incident.ticket_number, body="Team note.")
+        cases = [
+            ("supervisor", "Department Supervisor", self.campus, self.department),
+            ("head", "Department Head", None, self.department),
+            ("admin", "Administrator", None, None),
+        ]
+        for username, role, campus, department in cases:
+            with self.subTest(role=role):
+                user = make_user(username, role, campus, department)
+                self.client.force_authenticate(user)
+                read = self.get_notes(incident.ticket_number)
+                self.assertEqual(read.status_code, 200)
+                self.assertEqual(len(read.data), 1)
+                write = self.post_note(incident.ticket_number, body="Nope.")
+                self.assertEqual(write.status_code, 403)
+        self.assertEqual(WorkNote.objects.count(), 1)
+
+    def test_officer_in_other_department_gets_404(self):
+        incident = self.make_incident()
+        outsider = make_user(
+            "ict_officer", OFFICER_ROLE, self.campus, self.other_department
+        )
+        self.client.force_authenticate(outsider)
+        self.assertEqual(self.get_notes(incident.ticket_number).status_code, 404)
+        self.assertEqual(
+            self.post_note(incident.ticket_number, body="x").status_code, 404
+        )
+
+    # Database rule 
 
     def test_database_rejects_note_attached_to_both_ticket_types(self):
         incident = self.make_incident()
