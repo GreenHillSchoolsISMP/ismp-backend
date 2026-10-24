@@ -239,7 +239,7 @@ def parse_queue_params(query_params, user=None):
     }
 
 
-  # --- Querysets --------------------------------------------------------------
+# --- Querysets --------------------------------------------------------------
 def _apply_assignment(queryset, params):
     """Apply the ``assigned`` filter: my tickets, or unclaimed tickets."""
 
@@ -252,7 +252,7 @@ def _apply_assignment(queryset, params):
 
 def _incident_queryset(scope, params, now):
     queryset = Incident.objects.select_related(
-        "department", "category", "subcategory", "campus", "requester","assigned_to__profile"
+        "department", "category", "subcategory", "campus", "requester", "assigned_to__profile"
     ).filter(deleted_at__isnull=True, **scope)
     queryset = _apply_assignment(queryset, params)
 
@@ -276,7 +276,7 @@ def _service_queryset(scope, params, now):
     # Legacy ticket_type="INCIDENT" rows are left out: incidents live in the
     # Incident table, so including them would duplicate tickets.
     queryset = ServiceRequest.objects.select_related(
-        "service", "department", "campus", "requester","assigned_to__profile"
+        "service", "department", "campus", "requester", "assigned_to__profile"
     ).filter(ticket_type="SERVICE", deleted_at__isnull=True, **scope)
     queryset = _apply_assignment(queryset, params)
 
