@@ -4,6 +4,7 @@ import uuid
 from datetime import date
 
 from django.conf import settings
+from django.core.validators import MinValueValidator
 from django.db import models
 
 
@@ -229,6 +230,7 @@ class Incident(models.Model):
         ("OPEN", "Open"),
         ("IN_PROGRESS", "In Progress"),
         ("PENDING", "Pending"),
+        ("PENDING_PARTS", "Pending Parts"),
         ("RESOLVED", "Resolved"),
         ("CLOSED", "Closed"),
     )
@@ -287,6 +289,10 @@ class Incident(models.Model):
     )
 
     deleted_at = models.DateTimeField(null=True, blank=True)
+
+    # Set by the ticket status update endpoint (CA-03).
+    resolution_summary = models.TextField(blank=True, default="")
+    resolved_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -352,6 +358,7 @@ class ServiceRequest(models.Model):
         ("PENDING_APPROVAL", "Pending Approval"),
         ("OPEN", "Open"),
         ("IN_PROGRESS", "In Progress"),
+        ("PENDING_PARTS", "Pending Parts"),
         ("RESOLVED", "Resolved"),
     )
 
@@ -452,6 +459,9 @@ class ServiceRequest(models.Model):
     # Soft delete.
     deleted_at = models.DateTimeField(null=True, blank=True)
 
+    # Set by the ticket status update endpoint (CA-03).
+    resolution_summary = models.TextField(blank=True, default="")
+    resolved_at = models.DateTimeField(null=True, blank=True)
     createdAt = models.DateTimeField(auto_now_add=True)
     updatedAt = models.DateTimeField(auto_now=True)
 
@@ -498,6 +508,159 @@ class ServiceRequestAttachment(models.Model):
     def __str__(self):
         return self.original_name
 
+class WorkNote(models.Model):
+    """An internal work note on a ticket (CA-04).
+
+    Staff only. Never add this model to a requester-facing serializer or
+    view: requesters must not see work notes.
+    """
+
+    incident = models.ForeignKey(
+        Incident,
+        on_delete=models.CASCADE,
+        related_name="work_notes",
+        null=True,
+        blank=True,
+    )
+    service_request = models.ForeignKey(
+        ServiceRequest,
+        on_delete=models.CASCADE,
+        related_name="work_notes",
+        null=True,
+        blank=True,
+    )
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="work_notes",
+        null=True,
+        blank=True,
+    )
+    body = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Work note"
+        verbose_name_plural = "Work notes"
+        ordering = ["created_at", "id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        incident__isnull=False,
+                        service_request__isnull=True,
+                    )
+                    | models.Q(
+                        incident__isnull=True,
+                        service_request__isnull=False,
+                    )
+                ),
+                name="work_note_has_exactly_one_ticket",
+            )
+        ]
+
+    def __str__(self):
+        return f"Work note #{self.pk}"
+
+class PurchaseRequisition(models.Model):
+    """A request to buy parts or supplies for a ticket (CA-05).
+
+    Created by a Campus Action Officer. It is routed to the Campus Lead
+    (Department Supervisor) of the ticket's campus and department, who
+    approve or reject it in a later story.
+    """
+
+    STATUS_PENDING = "PENDING_APPROVAL"
+    STATUS_APPROVED = "APPROVED"
+    STATUS_REJECTED = "REJECTED"
+    STATUS_CHOICES = (
+        (STATUS_PENDING, "Pending Approval"),
+        (STATUS_APPROVED, "Approved"),
+        (STATUS_REJECTED, "Rejected"),
+    )
+
+    incident = models.ForeignKey(
+        Incident,
+        on_delete=models.CASCADE,
+        related_name="requisitions",
+        null=True,
+        blank=True,
+    )
+    service_request = models.ForeignKey(
+        ServiceRequest,
+        on_delete=models.CASCADE,
+        related_name="requisitions",
+        null=True,
+        blank=True,
+    )
+    # Copied from the ticket when the requisition is created, so the
+    # Campus Lead's approval queue can be filtered by scope.
+    campus = models.ForeignKey(
+        Campus,
+        on_delete=models.PROTECT,
+        related_name="requisitions",
+    )
+    department = models.ForeignKey(
+        Department,
+        on_delete=models.PROTECT,
+        related_name="requisitions",
+    )
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="requisitions",
+        null=True,
+        blank=True,
+    )
+    item = models.CharField(max_length=200)
+    quantity = models.PositiveIntegerField(
+        validators=[MinValueValidator(1)]
+    )
+    estimated_cost = models.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        validators=[MinValueValidator(0)],
+    )
+    justification = models.TextField()
+    status = models.CharField(
+        max_length=20,
+        choices=STATUS_CHOICES,
+        default=STATUS_PENDING,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Purchase requisition"
+        verbose_name_plural = "Purchase requisitions"
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        incident__isnull=False,
+                        service_request__isnull=True,
+                    )
+                    | models.Q(
+                        incident__isnull=True,
+                        service_request__isnull=False,
+                    )
+                ),
+                name="requisition_has_exactly_one_ticket",
+            ),
+            models.UniqueConstraint(
+                fields=["incident"],
+                condition=models.Q(status="PENDING_APPROVAL"),
+                name="one_pending_requisition_per_incident",
+            ),
+            models.UniqueConstraint(
+                fields=["service_request"],
+                condition=models.Q(status="PENDING_APPROVAL"),
+                name="one_pending_requisition_per_service_request",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Requisition #{self.pk}: {self.item}"
 
 class UserProfile(models.Model):
     """The signed-in user's profile and account details."""

@@ -1,0 +1,230 @@
+"""Ticket status updates for Campus Action Officers (CA-03).
+
+PATCH technician/tickets/<ticket_number>/status/ moves an incident or service
+request to In Progress, Pending Parts or Resolved. Like the queue (CA-01), it
+uses ``request.user`` and the role, campus and department on the officer's
+UserProfile: an officer can only update tickets they could see in their queue.
+"""
+
+from django.db import transaction
+from django.utils import timezone
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiResponse, extend_schema
+from rest_framework import serializers, status
+from rest_framework.permissions import BasePermission
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from ismp.accounts import create_status_notification, get_default_user
+from ismp.campus_queue import ROLE_OFFICER, get_queue_scope
+from ismp.models import Incident, ServiceRequest, UserProfile
+
+# Widen this set if supervisors or administrators should update tickets too.
+STATUS_UPDATE_ROLES = {ROLE_OFFICER}
+
+RESOLVED = "RESOLVED"
+STATUS_LABELS = {
+    "IN_PROGRESS": "In Progress",
+    "PENDING_PARTS": "Pending Parts",
+    RESOLVED: "Resolved",
+}
+
+# Current statuses an officer cannot move a ticket out of.
+LOCKED_STATUSES = {
+    "CLOSED": "A closed ticket can no longer be updated.",
+    "PENDING_APPROVAL": "This request is still waiting for approval.",
+}
+
+KIND_INCIDENT = "incident"
+KIND_SERVICE = "service"
+UPDATED_FIELD = {KIND_INCIDENT: "updated_at", KIND_SERVICE: "updatedAt"}
+MAX_SUMMARY_LENGTH = 2000
+
+
+class CanUpdateTicketStatus(BasePermission):
+    message = "Only a Campus Action Officer can update ticket status."
+
+    def has_permission(self, request, view):
+        scope = get_queue_scope(request.user)
+        return scope is not None and scope[0].role in STATUS_UPDATE_ROLES
+
+
+class TicketStatusUpdateSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(
+        choices=list(STATUS_LABELS.items()),
+        error_messages={
+            "invalid_choice": (
+                "Status must be one of: In Progress, Pending Parts, Resolved."
+            )
+        },
+    )
+    resolution_summary = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=MAX_SUMMARY_LENGTH,
+    )
+
+    def validate(self, attrs):
+        summary = attrs.get("resolution_summary", "")
+        if attrs["status"] == RESOLVED and not summary:
+            raise serializers.ValidationError(
+                {
+                    "resolution_summary": [
+                        (
+                        "Enter a resolution summary before resolving "
+                        "this ticket."
+                     )
+                    ]
+                }
+            )
+        attrs["resolution_summary"] = summary
+        return attrs
+
+
+def find_ticket(ticket_number, scope):
+    """Return ``(kind, ticket)`` inside the officer's scope, or ``None``.
+
+    The prefix says which table to search, as in ``track_ticket``; binned
+    tickets and legacy incident-type service rows are never updatable.
+    """
+
+    prefix = ticket_number.upper()
+
+    if not prefix.startswith("REQ-"):
+        incident = Incident.objects.filter(
+            ticket_number=ticket_number, deleted_at__isnull=True, **scope
+        ).first()
+        if incident is not None:
+            return KIND_INCIDENT, incident
+
+    if not prefix.startswith("INC-"):
+        ticket = ServiceRequest.objects.filter(
+            ticketNumber=ticket_number,
+            ticket_type="SERVICE",
+            deleted_at__isnull=True,
+            **scope,
+        ).first()
+        if ticket is not None:
+            return KIND_SERVICE, ticket
+
+    return None
+
+
+def notify_requester(kind, ticket, new_status, summary):
+    """Send the requester an in-app notification about the new status."""
+
+    # Anonymous submissions belong to the shared demo account, matching how
+    # the submission notification is addressed.
+    owner = ticket.requester or get_default_user()
+
+    wants_updates = (
+        UserProfile.objects.filter(user=owner)
+        .values_list("notify_ticket_updates", flat=True)
+        .first()
+    )
+    if wants_updates is False:
+        return
+
+    if kind == KIND_INCIDENT:
+        number, title = ticket.ticket_number, ticket.title
+    else:
+        number, title = ticket.ticketNumber, ticket.title or ticket.category
+
+    create_status_notification(
+        user=owner,
+        ticket_number=number,
+        title=title,
+        status_label=STATUS_LABELS[new_status],
+        resolution_summary=summary if new_status == RESOLVED else "",
+    )
+
+class TicketStatusUpdateView(APIView):
+    permission_classes = [CanUpdateTicketStatus]
+
+    @extend_schema(
+        tags=["Tickets"],
+        summary="Update a ticket's status (Campus Action Officer)",
+        request=TicketStatusUpdateSerializer,
+        responses={
+            200: OpenApiTypes.OBJECT,
+            400: OpenApiResponse(
+                description="Invalid status, or resolution summary missing."
+            ),
+            403: OpenApiResponse(description="Not a Campus Action Officer."),
+            404: OpenApiResponse(
+                description=(
+                    "No such ticket in the officer's campus and department."
+                )
+            ),
+            409: OpenApiResponse(
+                description=(
+                    "The ticket is closed, awaiting approval, or already "
+                    "in the requested status."
+                )
+            ),
+        },
+    )
+    def patch(self, request, ticket_number):
+        _, scope = get_queue_scope(request.user)
+
+        found = find_ticket(ticket_number.strip(), scope)
+        if found is None:
+            return Response(
+                {"detail": "Ticket not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        kind, ticket = found
+
+        serializer = TicketStatusUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        new_status = serializer.validated_data["status"]
+        summary = serializer.validated_data["resolution_summary"]
+
+        old_status = ticket.status
+        if old_status in LOCKED_STATUSES:
+            return Response(
+                {"detail": LOCKED_STATUSES[old_status]},
+                status=status.HTTP_409_CONFLICT,
+            )
+        if new_status == old_status:
+            return Response(
+                {
+                    "detail": (
+                        f"The ticket is already {STATUS_LABELS[new_status]}."
+                    )
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        # auto_now fields are only refreshed when listed in update_fields.
+        update_fields = ["status", UPDATED_FIELD[kind]]
+        ticket.status = new_status
+        if new_status == RESOLVED:
+            ticket.resolution_summary = summary
+            ticket.resolved_at = timezone.now()
+            update_fields += ["resolution_summary", "resolved_at"]
+        elif old_status == RESOLVED:
+            # Reopened: it is no longer resolved.
+            ticket.resolved_at = None
+            update_fields.append("resolved_at")
+
+        # The status change and its notification succeed or fail together.
+        with transaction.atomic():
+            ticket.save(update_fields=update_fields)
+            notify_requester(kind, ticket, new_status, summary)
+
+        return Response(
+            {
+                "ticket_number": (
+                    ticket.ticket_number
+                    if kind == KIND_INCIDENT
+                    else ticket.ticketNumber
+                ),
+                "kind": kind,
+                "status": ticket.status,
+                "status_label": STATUS_LABELS[new_status],
+                "resolution_summary": ticket.resolution_summary,
+                "resolved_at": ticket.resolved_at,
+                "last_updated": getattr(ticket, UPDATED_FIELD[kind]),
+            }
+        )
