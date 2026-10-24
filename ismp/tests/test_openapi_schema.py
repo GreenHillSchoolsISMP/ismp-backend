@@ -58,6 +58,7 @@ def test_openapi_schema_groups_endpoints_by_resource():
         "FAQs",
         "Settings",
         "Tickets",
+        "RCAs",
         "Routing Rules",
         "SLA Targets",
     ]

@@ -1,0 +1,308 @@
+"""Tests for the RCA list, create, read and edit endpoints (DH-03)."""
+
+import itertools
+from types import SimpleNamespace
+
+import pytest
+from django.contrib.auth import get_user_model
+from django.urls import reverse
+from rest_framework.test import APIClient
+
+from ismp.models import (
+    Campus,
+    Category,
+    Department,
+    Incident,
+    RootCauseAnalysis,
+    Subcategory,
+    UserProfile,
+)
+
+pytestmark = pytest.mark.django_db
+
+_counter = itertools.count(1)
+
+
+# Factories
+
+
+def make_unit(label):
+    n = next(_counter)
+    department = Department.objects.create(name=f"RT {label} {n}")
+    category = Category.objects.create(
+        department=department, name=f"RT {label} category {n}"
+    )
+    subcategory = Subcategory.objects.create(
+        category=category, name=f"RT {label} subcategory {n}", priority="P1"
+    )
+    return SimpleNamespace(
+        department=department, category=category, subcategory=subcategory
+    )
+
+
+def make_incident(campus, unit):
+    n = next(_counter)
+    return Incident.objects.create(
+        campus=campus,
+        department=unit.department,
+        category=unit.category,
+        subcategory=unit.subcategory,
+        title=f"Major incident {n}",
+        location="Main block",
+        description="Campus outage",
+        priority="P1",
+        sla="2-4 hours",
+        ticket_number=f"RT-INC-{n}",
+        status="OPEN",
+    )
+
+
+def make_user(role, campus=None, department=None):
+    n = next(_counter)
+    user = get_user_model().objects.create(username=f"rt-user-{n}")
+    UserProfile.objects.update_or_create(
+        user=user,
+        defaults={"role": role, "campus": campus, "department": department},
+    )
+    return user
+
+
+def make_rca(incident, status=RootCauseAnalysis.STATUS_DRAFT):
+    return RootCauseAnalysis.objects.create(
+        incident=incident, root_cause="Core switch failed", status=status
+    )
+
+
+def client_for(user=None):
+    client = APIClient()
+    if user is not None:
+        client.force_authenticate(user=user)
+    return client
+
+
+def detail_url(rca):
+    return reverse("rca-detail", args=[rca.pk])
+
+
+def post_rca(client, incident, **extra):
+    payload = {
+        "ticket_number": incident.ticket_number,
+        "root_cause": "Core switch failed",
+        "impact": "No internet for the campus",
+        "corrective_actions": "Replace the switch",
+    }
+    payload.update(extra)
+    return client.post(reverse("rca-list"), payload, format="json")
+
+
+def patch_rca(client, rca, data):
+    return client.patch(detail_url(rca), data, format="json")
+
+
+@pytest.fixture
+def world():
+    ict = make_unit("ICT")
+    facilities = make_unit("Facilities")
+    campus_a = Campus.objects.create(name="RT Kibuli")
+    campus_b = Campus.objects.create(name="RT Entebbe")
+    return SimpleNamespace(
+        ict=ict,
+        facilities=facilities,
+        campus_a=campus_a,
+        campus_b=campus_b,
+        incident=make_incident(campus_a, ict),
+        supervisor=make_user(
+            "Department Supervisor", campus_a, ict.department
+        ),
+    )
+
+
+# Access
+
+
+def test_unauthenticated_user_cannot_use_rca_endpoints(world):
+    response = client_for().get(reverse("rca-list"))
+
+    assert response.status_code in (401, 403)
+
+
+@pytest.mark.parametrize("role", ["Staff", "Teacher", "Student", "Parent"])
+def test_roles_without_queue_access_are_refused(world, role):
+    user = make_user(role, world.campus_a, world.ict.department)
+
+    response = client_for(user).get(reverse("rca-list"))
+
+    assert response.status_code == 403
+
+
+def test_officer_can_read_but_not_write(world):
+    officer = make_user(
+        "Campus Action Officer", world.campus_a, world.ict.department
+    )
+    rca = make_rca(world.incident)
+    client = client_for(officer)
+
+    assert client.get(reverse("rca-list")).status_code == 200
+    assert client.get(detail_url(rca)).status_code == 200
+    other = make_incident(world.campus_a, world.ict)
+    assert post_rca(client, other).status_code == 403
+    assert patch_rca(client, rca, {"root_cause": "x"}).status_code == 403
+
+
+# Create
+
+
+def test_supervisor_creates_a_draft_rca(world):
+    response = post_rca(client_for(world.supervisor), world.incident)
+
+    assert response.status_code == 201
+    assert response.data["status"] == RootCauseAnalysis.STATUS_DRAFT
+    assert response.data["ticket_number"] == world.incident.ticket_number
+    assert response.data["is_locked"] is False
+    assert (
+        response.data["created_by_username"] == world.supervisor.username
+    )
+    assert RootCauseAnalysis.objects.count() == 1
+
+
+def test_client_cannot_set_the_status_on_create(world):
+    response = post_rca(
+        client_for(world.supervisor), world.incident, status="SIGNED_OFF"
+    )
+
+    assert response.status_code == 201
+    assert response.data["status"] == RootCauseAnalysis.STATUS_DRAFT
+
+
+def test_cannot_create_for_an_incident_outside_the_scope(world):
+    other_campus = make_incident(world.campus_b, world.ict)
+    other_department = make_incident(world.campus_a, world.facilities)
+    client = client_for(world.supervisor)
+
+    assert post_rca(client, other_campus).status_code == 400
+    assert post_rca(client, other_department).status_code == 400
+    assert RootCauseAnalysis.objects.count() == 0
+
+
+def test_unknown_ticket_number_is_rejected(world):
+    response = client_for(world.supervisor).post(
+        reverse("rca-list"),
+        {"ticket_number": "NOT-A-TICKET", "root_cause": "x"},
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert "ticket_number" in response.data
+
+
+def test_an_incident_cannot_get_a_second_rca(world):
+    make_rca(world.incident)
+
+    response = post_rca(client_for(world.supervisor), world.incident)
+
+    assert response.status_code == 400
+    assert RootCauseAnalysis.objects.count() == 1
+
+
+# Read
+
+
+def test_list_is_limited_to_the_users_scope(world):
+    rca_a = make_rca(world.incident)
+    rca_b = make_rca(make_incident(world.campus_b, world.ict))
+    rca_f = make_rca(make_incident(world.campus_a, world.facilities))
+    head = make_user("Department Head", department=world.ict.department)
+    admin = make_user("Administrator")
+
+    def listed(user):
+        response = client_for(user).get(reverse("rca-list"))
+        assert response.status_code == 200
+        return {item["id"] for item in response.data}
+
+    assert listed(world.supervisor) == {rca_a.pk}
+    assert listed(head) == {rca_a.pk, rca_b.pk}
+    assert listed(admin) == {rca_a.pk, rca_b.pk, rca_f.pk}
+
+
+def test_detail_outside_the_scope_is_not_found(world):
+    rca = make_rca(make_incident(world.campus_b, world.ict))
+
+    response = client_for(world.supervisor).get(detail_url(rca))
+
+    assert response.status_code == 404
+
+
+# Edit
+
+
+def test_editing_a_draft_updates_the_text(world):
+    rca = make_rca(world.incident)
+
+    response = patch_rca(
+        client_for(world.supervisor),
+        rca,
+        {"root_cause": "Power supply fault", "impact": "Exams delayed"},
+    )
+
+    assert response.status_code == 200
+    rca.refresh_from_db()
+    assert rca.root_cause == "Power supply fault"
+    assert rca.impact == "Exams delayed"
+
+
+def test_editing_cannot_change_the_status(world):
+    rca = make_rca(world.incident)
+
+    response = patch_rca(
+        client_for(world.supervisor), rca, {"status": "SIGNED_OFF"}
+    )
+
+    assert response.status_code == 200
+    rca.refresh_from_db()
+    assert rca.status == RootCauseAnalysis.STATUS_DRAFT
+
+
+def test_editing_cannot_move_the_rca_to_another_ticket(world):
+    rca = make_rca(world.incident)
+    other = make_incident(world.campus_a, world.ict)
+
+    response = patch_rca(
+        client_for(world.supervisor),
+        rca,
+        {"ticket_number": other.ticket_number},
+    )
+
+    assert response.status_code == 400
+    rca.refresh_from_db()
+    assert rca.incident_id == world.incident.pk
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        RootCauseAnalysis.STATUS_SUBMITTED,
+        RootCauseAnalysis.STATUS_SIGNED_OFF,
+    ],
+)
+def test_a_submitted_or_signed_off_rca_cannot_be_edited(world, status):
+    rca = make_rca(world.incident, status=status)
+
+    response = patch_rca(
+        client_for(world.supervisor), rca, {"root_cause": "Changed"}
+    )
+
+    assert response.status_code == 409
+    rca.refresh_from_db()
+    assert rca.root_cause == "Core switch failed"
+
+
+def test_a_returned_rca_can_be_edited(world):
+    rca = make_rca(world.incident, status=RootCauseAnalysis.STATUS_RETURNED)
+
+    response = patch_rca(
+        client_for(world.supervisor), rca, {"root_cause": "Revised cause"}
+    )
+
+    assert response.status_code == 200
+    rca.refresh_from_db()
+    assert rca.root_cause == "Revised cause"

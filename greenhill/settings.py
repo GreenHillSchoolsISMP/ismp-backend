@@ -231,6 +231,7 @@ SPECTACULAR_SETTINGS = {
         {"name": "FAQs"},
         {"name": "Settings"},
         {"name": "Tickets"},
+        {"name": "RCAs"},
         {"name": "Routing Rules"},
         {"name": "SLA Targets"},
     ],
