@@ -6,8 +6,14 @@ uses ``request.user`` and the role, campus and department on the officer's
 UserProfile: an officer can only update tickets they could see in their queue.
 """
 
-from rest_framework import serializers
+from django.db import transaction
+from django.utils import timezone
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiResponse, extend_schema
+from rest_framework import serializers, status
 from rest_framework.permissions import BasePermission
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from ismp.accounts import create_status_notification, get_default_user
 from ismp.campus_queue import ROLE_OFFICER, get_queue_scope
@@ -131,3 +137,94 @@ def notify_requester(kind, ticket, new_status, summary):
         status_label=STATUS_LABELS[new_status],
         resolution_summary=summary if new_status == RESOLVED else "",
     )
+
+class TicketStatusUpdateView(APIView):
+    permission_classes = [CanUpdateTicketStatus]
+
+    @extend_schema(
+        tags=["Tickets"],
+        summary="Update a ticket's status (Campus Action Officer)",
+        request=TicketStatusUpdateSerializer,
+        responses={
+            200: OpenApiTypes.OBJECT,
+            400: OpenApiResponse(
+                description="Invalid status, or resolution summary missing."
+            ),
+            403: OpenApiResponse(description="Not a Campus Action Officer."),
+            404: OpenApiResponse(
+                description=(
+                    "No such ticket in the officer's campus and department."
+                )
+            ),
+            409: OpenApiResponse(
+                description=(
+                    "The ticket is closed, awaiting approval, or already "
+                    "in the requested status."
+                )
+            ),
+        },
+    )
+    def patch(self, request, ticket_number):
+        _, scope = get_queue_scope(request.user)
+
+        found = find_ticket(ticket_number.strip(), scope)
+        if found is None:
+            return Response(
+                {"detail": "Ticket not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        kind, ticket = found
+
+        serializer = TicketStatusUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        new_status = serializer.validated_data["status"]
+        summary = serializer.validated_data["resolution_summary"]
+
+        old_status = ticket.status
+        if old_status in LOCKED_STATUSES:
+            return Response(
+                {"detail": LOCKED_STATUSES[old_status]},
+                status=status.HTTP_409_CONFLICT,
+            )
+        if new_status == old_status:
+            return Response(
+                {
+                    "detail": (
+                        f"The ticket is already {STATUS_LABELS[new_status]}."
+                    )
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        # auto_now fields are only refreshed when listed in update_fields.
+        update_fields = ["status", UPDATED_FIELD[kind]]
+        ticket.status = new_status
+        if new_status == RESOLVED:
+            ticket.resolution_summary = summary
+            ticket.resolved_at = timezone.now()
+            update_fields += ["resolution_summary", "resolved_at"]
+        elif old_status == RESOLVED:
+            # Reopened: it is no longer resolved.
+            ticket.resolved_at = None
+            update_fields.append("resolved_at")
+
+        # The status change and its notification succeed or fail together.
+        with transaction.atomic():
+            ticket.save(update_fields=update_fields)
+            notify_requester(kind, ticket, new_status, summary)
+
+        return Response(
+            {
+                "ticket_number": (
+                    ticket.ticket_number
+                    if kind == KIND_INCIDENT
+                    else ticket.ticketNumber
+                ),
+                "kind": kind,
+                "status": ticket.status,
+                "status_label": STATUS_LABELS[new_status],
+                "resolution_summary": ticket.resolution_summary,
+                "resolved_at": ticket.resolved_at,
+                "last_updated": getattr(ticket, UPDATED_FIELD[kind]),
+            }
+        )
