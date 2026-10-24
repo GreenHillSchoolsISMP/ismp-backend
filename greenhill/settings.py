@@ -234,5 +234,6 @@ SPECTACULAR_SETTINGS = {
         {"name": "RCAs"},
         {"name": "Routing Rules"},
         {"name": "SLA Targets"},
+        {"name": "Executive Reports"},
     ],
 }
