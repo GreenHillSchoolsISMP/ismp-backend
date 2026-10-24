@@ -788,6 +788,7 @@ INCIDENT_PROGRESS = {
     "OPEN": "Your incident has been received and is awaiting action.",
     "IN_PROGRESS": "Your incident is being worked on by the service team.",
     "PENDING": "Your incident is pending further action or information.",
+    "PENDING_PARTS": "Your incident is on hold while parts are being sourced.",
     "RESOLVED": "Your incident has been resolved.",
     "CLOSED": "Your incident has been closed.",
 }
@@ -797,6 +798,7 @@ SERVICE_PROGRESS = {
     "PENDING_APPROVAL": "Your request is waiting for approval.",
     "OPEN": "Your request is open and awaiting action.",
     "IN_PROGRESS": "Your request is being worked on by the service team.",
+    "PENDING_PARTS": "Your request is on hold while parts are being sourced.",
     "RESOLVED": "Your request has been fulfilled.",
 }
 

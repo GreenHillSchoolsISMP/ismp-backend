@@ -116,6 +116,7 @@ STATUS_RANK = {
     "OPEN": 2,
     "IN_PROGRESS": 3,
     "PENDING": 4,
+    "PENDING_PARTS": 4,
     "RESOLVED": 5,
     "CLOSED": 6,
 }
