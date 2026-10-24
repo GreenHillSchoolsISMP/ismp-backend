@@ -15,6 +15,7 @@ Who can do what:
 
 from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied
@@ -238,3 +239,68 @@ class RcaDetailView(APIView):
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(serializer.data)
+
+
+SUBMIT_REQUIRED_FIELDS = ("root_cause", "impact", "corrective_actions")
+
+
+def _already_response(rca):
+    if rca.is_locked:
+        detail = "This RCA has been signed off."
+    else:
+        detail = "This RCA has already been submitted for review."
+    return Response({"detail": detail}, status=status.HTTP_409_CONFLICT)
+
+
+class RcaSubmitView(APIView):
+    permission_classes = [CanViewRcas]
+
+    @extend_schema(
+        tags=["RCAs"],
+        summary="Submit a root cause analysis for review",
+        description=(
+            "Moves a draft or returned RCA to SUBMITTED so an Administrator "
+            "can review it. Root cause, impact and corrective actions must "
+            "all be filled in. Any earlier review decision is cleared."
+        ),
+        request=None,
+        responses={
+            200: RootCauseAnalysisSerializer,
+            400: OpenApiResponse(description="A required field is empty."),
+            403: OpenApiResponse(description="Role cannot write RCAs."),
+            404: OpenApiResponse(description="Not found, or out of scope."),
+            409: OpenApiResponse(
+                description="Already submitted or signed off."
+            ),
+        },
+    )
+    def post(self, request, pk):
+        profile, scope = get_queue_scope(request.user)
+        rca = get_object_or_404(_scoped_rcas(scope), pk=pk)
+        _require_author(profile)
+
+        with transaction.atomic():
+            locked = RootCauseAnalysis.objects.select_for_update().get(
+                pk=rca.pk
+            )
+
+            if locked.status not in EDITABLE_STATUSES:
+                return _already_response(locked)
+
+            missing = {
+                field: ["This field is required before submitting."]
+                for field in SUBMIT_REQUIRED_FIELDS
+                if not getattr(locked, field).strip()
+            }
+            if missing:
+                return Response(missing, status=status.HTTP_400_BAD_REQUEST)
+
+            locked.status = RootCauseAnalysis.STATUS_SUBMITTED
+            locked.submitted_at = timezone.now()
+            locked.reviewed_by = None
+            locked.reviewed_at = None
+            locked.review_comment = ""
+            locked.save()
+
+        rca = get_object_or_404(_scoped_rcas(scope), pk=pk)
+        return Response(RootCauseAnalysisSerializer(rca).data)
