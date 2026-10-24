@@ -356,8 +356,12 @@ def test_incident_and_service_results_share_one_shape(world, officer_client):
         "department_id",
         "department",
         "reported_by",
+        "assigned_to_id",
+        "assigned_to_name",
+        "accepted_at",
         "created_at",
         "age_days",
+    
     }
     incident_item = by_number[number_of(incident)]
     service_item = by_number[number_of(service)]
@@ -614,3 +618,119 @@ def test_empty_queue_returns_an_empty_list(world, officer_client):
     assert response.status_code == 200
     assert response.data["count"] == 0
     assert response.data["results"] == []
+
+# Ownership
+def test_unassigned_ticket_has_empty_ownership_fields(world, officer_client):
+    make_incident(world)
+    make_service(world)
+
+    response = get_queue(officer_client)
+
+    assert response.data["count"] == 2
+    for item in response.data["results"]:
+        assert item["assigned_to_id"] is None
+        assert item["assigned_to_name"] == ""
+        assert item["accepted_at"] is None
+
+
+def test_assigned_ticket_shows_the_assignee_and_acceptance(world, officer_client):
+    colleague = make_user("Campus Action Officer", world.campus_a, world.ict)
+    UserProfile.objects.filter(user=colleague).update(full_name="Grace Akello")
+    accepted = timezone.now()
+    incident = make_incident(world, assigned_to=colleague, accepted_at=accepted)
+    service = make_service(world, assigned_to=colleague)
+
+    response = get_queue(officer_client)
+    by_number = {item["ticket_number"]: item for item in response.data["results"]}
+
+    incident_item = by_number[number_of(incident)]
+    assert incident_item["assigned_to_id"] == colleague.pk
+    assert incident_item["assigned_to_name"] == "Grace Akello"
+    assert incident_item["accepted_at"] == accepted
+    service_item = by_number[number_of(service)]
+    assert service_item["assigned_to_id"] == colleague.pk
+    assert service_item["accepted_at"] is None
+
+
+def test_assignee_name_falls_back_to_the_username(world, officer_client):
+    no_profile = make_user("Staff", with_profile=False)
+    blank_name = make_user("Campus Action Officer", world.campus_a, world.ict)
+    incident = make_incident(world, assigned_to=no_profile)
+    service = make_service(world, assigned_to=blank_name)
+
+    response = get_queue(officer_client)
+    by_number = {item["ticket_number"]: item for item in response.data["results"]}
+
+    assert by_number[number_of(incident)]["assigned_to_name"] == no_profile.username
+    assert by_number[number_of(service)]["assigned_to_name"] == blank_name.username
+
+
+# Assigned filter
+def test_assigned_me_returns_only_my_tickets(world, officer_client):
+    colleague = make_user("Campus Action Officer", world.campus_a, world.ict)
+    mine_incident = make_incident(world, assigned_to=world.officer)
+    mine_service = make_service(world, assigned_to=world.officer)
+    make_incident(world, assigned_to=colleague)
+    make_service(world)
+    make_incident(world)
+
+    response = get_queue(officer_client, assigned="me")
+
+    assert set(numbers(response)) == {
+        number_of(mine_incident),
+        number_of(mine_service),
+    }
+
+
+def test_assigned_unassigned_returns_only_unclaimed_tickets(world, officer_client):
+    colleague = make_user("Campus Action Officer", world.campus_a, world.ict)
+    unclaimed_incident = make_incident(world)
+    unclaimed_service = make_service(world)
+    make_incident(world, assigned_to=world.officer)
+    make_service(world, assigned_to=colleague)
+
+    response = get_queue(officer_client, assigned="unassigned")
+
+    assert set(numbers(response)) == {
+        number_of(unclaimed_incident),
+        number_of(unclaimed_service),
+    }
+
+
+def test_assigned_filter_ignores_case_and_empty_means_no_filter(
+    world, officer_client
+):
+    mine = make_incident(world, assigned_to=world.officer)
+    other = make_incident(world)
+
+    assert numbers(get_queue(officer_client, assigned="ME")) == [number_of(mine)]
+    assert set(numbers(get_queue(officer_client, assigned=""))) == {
+        number_of(mine),
+        number_of(other),
+    }
+
+
+def test_unknown_assigned_value_is_rejected(world, officer_client):
+    response = get_queue(officer_client, assigned="everyone")
+
+    assert response.status_code == 400
+    assert "assigned" in response.data
+
+
+def test_assigned_me_cannot_widen_the_scope(world, officer_client):
+    mine = make_incident(world, assigned_to=world.officer)
+    make_incident(world, campus=world.campus_b, assigned_to=world.officer)
+
+    response = get_queue(officer_client, assigned="me")
+
+    assert numbers(response) == [number_of(mine)]
+
+
+def test_assigned_me_combines_with_other_filters(world, officer_client):
+    open_mine = make_incident(world, assigned_to=world.officer, status="OPEN")
+    make_incident(world, assigned_to=world.officer, status="RESOLVED")
+    make_incident(world, status="OPEN")
+
+    response = get_queue(officer_client, assigned="me", status="OPEN")
+
+    assert numbers(response) == [number_of(open_mine)]
