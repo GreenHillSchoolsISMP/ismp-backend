@@ -11,6 +11,7 @@ from datetime import datetime
 
 from django.core.exceptions import ObjectDoesNotExist
 from django.db.models import Count
+from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import (
     OpenApiParameter,
@@ -140,6 +141,45 @@ def resolution_summary(hours):
     }
 
 
+def sla_by_campus(start, end, **extra):
+    """Return {campus_id: counts} for incidents created in the period."""
+    rows = Incident.objects.filter(
+        deleted_at__isnull=True,
+        **extra,
+        **period_filter("created_at", start, end),
+    ).values_list("campus_id", "sla_due_at", "resolved_at", "status")
+
+    now = timezone.now()
+    counts = {}
+    for campus_id, due, resolved, state in rows:
+        entry = counts.setdefault(
+            campus_id,
+            {"met": 0, "breached": 0, "pending": 0, "not_measured": 0},
+        )
+        if due is None:
+            entry["not_measured"] += 1
+        elif resolved is not None:
+            entry["met" if resolved <= due else "breached"] += 1
+        elif state in ("RESOLVED", "CLOSED"):
+            entry["not_measured"] += 1
+        elif now > due:
+            entry["breached"] += 1
+        else:
+            entry["pending"] += 1
+    return counts
+
+
+def sla_summary(entry):
+    """Add the compliance rate (a percentage) to a campus's SLA counts."""
+    empty = {"met": 0, "breached": 0, "pending": 0, "not_measured": 0}
+    entry = dict(entry or empty)
+    measured = entry["met"] + entry["breached"]
+    entry["compliance_rate"] = (
+        round(entry["met"] * 100 / measured, 1) if measured else None
+    )
+    return entry
+
+
 def campus_blocks(start, end, department=None):
     """Return one block per campus, including campuses with no tickets.
 
@@ -169,6 +209,8 @@ def campus_blocks(start, end, department=None):
         **scope,
     )
 
+    sla = sla_by_campus(start, end, **scope)
+
     def block(campus_id, name, location):
         incident_count = incidents.get(campus_id, 0)
         ticket_count = tickets.get(campus_id, 0)
@@ -185,6 +227,7 @@ def campus_blocks(start, end, department=None):
                 incident_hours.get(campus_id, [])
                 + ticket_hours.get(campus_id, [])
             ),
+            "sla": sla_summary(sla.get(campus_id)),
         }
 
     campuses = Campus.objects.order_by("name", "id").values(

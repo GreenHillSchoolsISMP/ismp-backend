@@ -226,6 +226,13 @@ def test_a_campus_without_tickets_still_appears():
                 "average_hours": None,
                 "median_hours": None,
             },
+            "sla": {
+                "met": 0,
+                "breached": 0,
+                "pending": 0,
+                "not_measured": 0,
+                "compliance_rate": None,
+            },
         }
     ]
 
@@ -585,3 +592,126 @@ def test_a_department_head_sees_resolution_times_for_their_department():
     assert resolution_of(head, "North Campus")["resolved"] == 1
     assert resolution_of(head, "North Campus")["average_hours"] == 2.0
     assert resolution_of(admin, "North Campus")["resolved"] == 2
+
+
+# SLA compliance
+
+
+def sla_of(response, name):
+    for block in campuses_of(response):
+        if block["name"] == name:
+            return block["sla"]
+    return None
+
+
+def test_sla_counts_met_and_breached_and_gives_a_rate():
+    north = make_campus("North Campus")
+    created = at(2026, 3, 1)
+    due = hours_later(created, 4)
+    make_incident(north, when=created, sla_due_at=due, resolved_at=due)
+    make_incident(
+        north, when=created, sla_due_at=due,
+        resolved_at=hours_later(created, 3),
+    )
+    make_incident(
+        north, when=created, sla_due_at=due,
+        resolved_at=hours_later(created, 6),
+    )
+
+    response = get_report(client_for(make_user("Administrator")))
+
+    assert sla_of(response, "North Campus") == {
+        "met": 2,
+        "breached": 1,
+        "pending": 0,
+        "not_measured": 0,
+        "compliance_rate": 66.7,
+    }
+
+
+def test_open_incidents_are_late_only_after_their_due_time():
+    from datetime import timedelta
+    from django.utils import timezone
+
+    north = make_campus("North Campus")
+    now = timezone.now()
+    make_incident(north, sla_due_at=now - timedelta(hours=1))
+    make_incident(north, sla_due_at=now + timedelta(hours=5))
+
+    response = get_report(client_for(make_user("Administrator")))
+
+    assert sla_of(response, "North Campus") == {
+        "met": 0,
+        "breached": 1,
+        "pending": 1,
+        "not_measured": 0,
+        "compliance_rate": 0.0,
+    }
+
+
+def test_incidents_without_an_sla_are_not_measured():
+    from datetime import timedelta
+    from django.utils import timezone
+
+    north = make_campus("North Campus")
+    make_incident(north)
+    make_incident(
+        north,
+        sla_due_at=timezone.now() + timedelta(hours=1),
+        status="CLOSED",
+    )
+
+    response = get_report(client_for(make_user("Administrator")))
+
+    assert sla_of(response, "North Campus") == {
+        "met": 0,
+        "breached": 0,
+        "pending": 0,
+        "not_measured": 2,
+        "compliance_rate": None,
+    }
+
+
+def test_sla_only_counts_incidents_created_in_the_period():
+    north = make_campus("North Campus")
+    feb = at(2026, 2, 10)
+    mar = at(2026, 3, 10)
+    make_incident(
+        north, when=feb, sla_due_at=hours_later(feb, 4),
+        resolved_at=hours_later(feb, 2),
+    )
+    make_incident(
+        north, when=mar, sla_due_at=hours_later(mar, 4),
+        resolved_at=hours_later(mar, 9),
+    )
+
+    response = get_report(
+        client_for(make_user("Administrator")),
+        **{"from": "2026-03-01", "to": "2026-03-31"},
+    )
+
+    sla = sla_of(response, "North Campus")
+    assert sla["met"] == 0
+    assert sla["breached"] == 1
+
+
+def test_a_department_head_sees_sla_for_their_department():
+    ict = make_department("ICT")
+    facilities = make_department("Facilities")
+    north = make_campus("North Campus")
+    created = at(2026, 3, 1)
+    due = hours_later(created, 4)
+    make_incident(
+        north, when=created, department=ict, sla_due_at=due,
+        resolved_at=hours_later(created, 2),
+    )
+    make_incident(
+        north, when=created, department=facilities, sla_due_at=due,
+        resolved_at=hours_later(created, 8),
+    )
+
+    head = get_report(client_for(make_head(ict)))
+    admin = get_report(client_for(make_user("Administrator")))
+
+    assert sla_of(head, "North Campus")["compliance_rate"] == 100.0
+    assert sla_of(admin, "North Campus")["compliance_rate"] == 50.0
