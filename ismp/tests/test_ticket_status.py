@@ -1,6 +1,8 @@
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 from rest_framework.test import APITestCase
+from django.utils import timezone
+from ismp.accounts import DEMO_USERNAME
 
 from ismp.models import (
     Campus,
@@ -144,3 +146,97 @@ class TicketStatusUpdateTests(APITestCase):
                 self.assertEqual(response.status_code, 400)
         incident.refresh_from_db()
         self.assertEqual(incident.status, "OPEN")
+
+    def test_only_campus_action_officers_can_update(self):
+        incident = self.make_incident()
+        supervisor = make_user(
+            "supervisor",
+            "Department Supervisor",
+            self.campus,
+            self.department,
+        )
+        for user in (self.requester, supervisor, None):
+            with self.subTest(user=user):
+                self.client.force_authenticate(user)
+                response = self.patch(
+                    incident.ticket_number, status="IN_PROGRESS"
+                )
+                self.assertIn(response.status_code, (401, 403))
+        incident.refresh_from_db()
+        self.assertEqual(incident.status, "OPEN")
+
+    def test_tickets_outside_the_officers_scope_are_not_found(self):
+        other_campus = self.make_incident(
+            campus=self.other_campus, ticket_number="INC-20261024-0002"
+        )
+        other_department = self.make_service(
+            department=self.other_department
+        )
+        for number in (
+            other_campus.ticket_number,
+            other_department.ticketNumber,
+            "INC-20261024-9999",
+        ):
+            with self.subTest(ticket=number):
+                response = self.patch(number, status="IN_PROGRESS")
+                self.assertEqual(response.status_code, 404)
+
+    def test_locked_and_unchanged_statuses_conflict(self):
+        closed = self.make_incident(status="CLOSED")
+        awaiting = self.make_service(status="PENDING_APPROVAL")
+        unchanged = self.make_incident(
+            status="IN_PROGRESS", ticket_number="INC-20261024-0002"
+        )
+        for number in (
+            closed.ticket_number,
+            awaiting.ticketNumber,
+            unchanged.ticket_number,
+        ):
+            with self.subTest(ticket=number):
+                response = self.patch(number, status="IN_PROGRESS")
+                self.assertEqual(response.status_code, 409)
+
+    def test_reopening_a_resolved_ticket_clears_resolved_at(self):
+        incident = self.make_incident(
+            status="RESOLVED",
+            resolution_summary="Replaced the bulb.",
+            resolved_at=timezone.now(),
+        )
+        response = self.patch(incident.ticket_number, status="IN_PROGRESS")
+        self.assertEqual(response.status_code, 200)
+        incident.refresh_from_db()
+        self.assertEqual(incident.status, "IN_PROGRESS")
+        self.assertIsNone(incident.resolved_at)
+
+    def test_requester_who_opted_out_is_not_notified(self):
+        UserProfile.objects.filter(user=self.requester).update(
+            notify_ticket_updates=False
+        )
+        incident = self.make_incident()
+        response = self.patch(incident.ticket_number, status="IN_PROGRESS")
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(
+            Notification.objects.filter(
+                ticket_number=incident.ticket_number
+            ).exists()
+        )
+
+    def test_anonymous_incident_notifies_the_shared_demo_account(self):
+        incident = self.make_incident(requester=None)
+        response = self.patch(incident.ticket_number, status="IN_PROGRESS")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(
+            Notification.objects.filter(
+                user__username=DEMO_USERNAME,
+                ticket_number=incident.ticket_number,
+            ).exists()
+        )
+
+    def test_tracking_shows_the_pending_parts_message(self):
+        incident = self.make_incident()
+        self.patch(incident.ticket_number, status="PENDING_PARTS")
+        response = self.client.get(
+            reverse("track-ticket", args=[incident.ticket_number])
+        )
+        self.assertEqual(response.data["status"], "PENDING_PARTS")
+        self.assertIn("parts", response.data["progress_message"])
