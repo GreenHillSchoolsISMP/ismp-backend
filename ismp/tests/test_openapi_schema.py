@@ -337,3 +337,15 @@ def test_openapi_schema_documents_work_notes_endpoint():
 
     assert "get" in notes
     assert "post" in notes
+
+@pytest.mark.django_db
+def test_openapi_schema_documents_requisitions_endpoint():
+    response = APIClient().get("/schema/", HTTP_ACCEPT="application/json")
+
+    assert response.status_code == 200
+
+    paths = response.json()["paths"]
+    requisitions = paths["/api/v1/technician/tickets/{ticket_number}/requisitions/"]
+
+    assert "get" in requisitions
+    assert "post" in requisitions
