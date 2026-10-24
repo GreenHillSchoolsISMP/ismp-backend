@@ -454,3 +454,118 @@ class RequisitionTests(APITestCase):
             self.make_requisition(service, item="Second")
         # A decided requisition does not count as pending.
         self.make_requisition(incident, status="APPROVED", item="Done")
+
+
+     # supervisor alerts or notifications
+    def approval_alerts(self, user):
+        return Notification.objects.filter(
+            user=user, title__startswith="Approval needed"
+        )
+
+    def make_lead(self, username, **overrides):
+        fields = dict(
+            role="Department Supervisor",
+            campus=self.campus,
+            department=self.department,
+        )
+        fields.update(overrides)
+        return make_user(username, **fields)
+
+    def test_supervisors_in_scope_are_alerted(self):
+        incident = self.make_incident()
+        lead_one = self.make_lead("lead_one")
+        lead_two = self.make_lead("lead_two")
+        self.post_requisition(incident.ticket_number)
+        for lead in (lead_one, lead_two):
+            with self.subTest(user=lead.username):
+                alerts = self.approval_alerts(lead)
+                self.assertEqual(alerts.count(), 1)
+                alert = alerts.get()
+                self.assertEqual(alert.ticket_number, incident.ticket_number)
+                self.assertIn(incident.ticket_number, alert.title)
+                for text in ("LED bulbs", "6", "25,000.50", "officer"):
+                    self.assertIn(text, alert.message)
+
+    def test_service_request_requisition_alerts_supervisors_too(self):
+        ticket = self.make_service()
+        lead = self.make_lead("lead_one")
+        self.post_requisition(ticket.ticketNumber)
+        alert = self.approval_alerts(lead).get()
+        self.assertEqual(alert.ticket_number, ticket.ticketNumber)
+
+    def test_only_the_right_people_are_alerted(self):
+        incident = self.make_incident()
+        outsiders = [
+            self.make_lead("lead_other_campus", campus=self.other_campus),
+            self.make_lead(
+                "lead_other_dept", department=self.other_department
+            ),
+            make_user("head", "Department Head", None, self.department),
+            make_user("admin", "Administrator"),
+            self.requester,
+            self.officer,
+        ]
+        inactive = self.make_lead("lead_inactive")
+        inactive.is_active = False
+        inactive.save()
+        self.make_lead("lead_one")
+        self.post_requisition(incident.ticket_number)
+        for user in outsiders + [inactive]:
+            with self.subTest(user=user.username):
+                self.assertEqual(self.approval_alerts(user).count(), 0)
+        self.assertEqual(Notification.objects.filter(
+            title__startswith="Approval needed").count(), 1)
+
+    def test_supervisor_is_alerted_even_with_ticket_updates_switched_off(self):
+        incident = self.make_incident()
+        lead = self.make_lead("lead_one")
+        lead.profile.notify_ticket_updates = False
+        lead.profile.save()
+        self.post_requisition(incident.ticket_number)
+        self.assertEqual(self.approval_alerts(lead).count(), 1)
+
+    def test_requisition_still_raised_when_no_supervisor_exists(self):
+        incident = self.make_incident()
+        response = self.post_requisition(incident.ticket_number)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(
+            Notification.objects.filter(
+                title__startswith="Approval needed"
+            ).count(),
+            0,
+        )
+
+    def test_refused_requisition_sends_no_alert(self):
+        incident = self.make_incident()
+        lead = self.make_lead("lead_one")
+        self.post_requisition(incident.ticket_number)
+        self.post_requisition(incident.ticket_number, item="Second")  # 409
+        self.post_requisition(incident.ticket_number, quantity=0)  # 400
+        self.assertEqual(self.approval_alerts(lead).count(), 1)
+
+    def test_alert_failure_rolls_everything_back(self):
+        incident = self.make_incident()
+        lead = self.make_lead("lead_one")
+        with patch(
+            "ismp.requisitions.notify_supervisors",
+            side_effect=RuntimeError("boom"),
+        ):
+            with self.assertRaises(RuntimeError):
+                self.post_requisition(incident.ticket_number)
+        incident.refresh_from_db()
+        self.assertEqual(incident.status, "OPEN")
+        self.assertEqual(PurchaseRequisition.objects.count(), 0)
+        self.assertEqual(Notification.objects.filter(user=lead).count(), 0)
+
+    def test_requester_never_sees_the_supervisor_alert(self):
+        incident = self.make_incident()
+        self.make_lead("lead_one")
+        self.post_requisition(
+            incident.ticket_number, item="ALERT-SECRET-ITEM-9z8y"
+        )
+        self.client.force_authenticate(self.requester)
+        response = self.client.get(reverse("notification-list"))
+        self.assertEqual(response.status_code, 200)
+        body = response.content.decode()
+        self.assertNotIn("ALERT-SECRET-ITEM-9z8y", body)
+        self.assertNotIn("Approval needed", body)

@@ -270,6 +270,26 @@ def create_status_notification(
         ticket_number=ticket_number or "",
     )
 
+
+def create_approval_request_notification(
+    user, ticket_number, ticket_title, item, quantity, estimated_cost,
+    requested_by,
+):
+    """Tell a Campus Lead that a purchase requisition needs a decision."""
+
+    message = (
+        f"{requested_by} needs approval to buy {quantity} x {item} "
+        f"(estimated cost {estimated_cost:,.2f}) for \"{ticket_title}\"."
+    )
+
+    return Notification.objects.create(
+        user=user,
+        kind="ticket",
+        title=f"Approval needed for ticket {ticket_number}",
+        message=message,
+        ticket_number=ticket_number or "",
+    )
+
 def forbidden_profile_changes(profile, data):
     """Field errors for a profile update that would grant or move access.
 
