@@ -304,3 +304,73 @@ class RcaSubmitView(APIView):
 
         rca = get_object_or_404(_scoped_rcas(scope), pk=pk)
         return Response(RootCauseAnalysisSerializer(rca).data)
+
+
+def _require_administrator(profile):
+    if profile.role != ROLE_ADMINISTRATOR:
+        raise PermissionDenied("Only an Administrator can do this.")
+
+
+class RcaSignOffSerializer(serializers.Serializer):
+    comment = serializers.CharField(
+        required=False, allow_blank=True, max_length=2000
+    )
+
+
+def _not_reviewable_response(rca):
+    if rca.is_locked:
+        detail = "This RCA has already been signed off."
+    else:
+        detail = "Only a submitted RCA can be reviewed."
+    return Response({"detail": detail}, status=status.HTTP_409_CONFLICT)
+
+
+class RcaSignOffView(APIView):
+    permission_classes = [CanViewRcas]
+
+    @extend_schema(
+        tags=["RCAs"],
+        summary="Sign off a submitted root cause analysis",
+        description=(
+            "Administrator only. Marks a SUBMITTED RCA as SIGNED_OFF and "
+            "locks it: a signed-off RCA can no longer be edited, "
+            "resubmitted or returned. An optional comment is stored with "
+            "the decision."
+        ),
+        request=RcaSignOffSerializer,
+        responses={
+            200: RootCauseAnalysisSerializer,
+            400: OpenApiResponse(description="Invalid comment."),
+            403: OpenApiResponse(
+                description="Only an Administrator can sign off."
+            ),
+            404: OpenApiResponse(description="Not found."),
+            409: OpenApiResponse(
+                description="Not submitted, or already signed off."
+            ),
+        },
+    )
+    def post(self, request, pk):
+        profile, scope = get_queue_scope(request.user)
+        _require_administrator(profile)
+        rca = get_object_or_404(_scoped_rcas(scope), pk=pk)
+
+        body = RcaSignOffSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+
+        with transaction.atomic():
+            locked = RootCauseAnalysis.objects.select_for_update().get(
+                pk=rca.pk
+            )
+
+            if locked.status != RootCauseAnalysis.STATUS_SUBMITTED:
+                return _not_reviewable_response(locked)
+
+            locked.status = RootCauseAnalysis.STATUS_SIGNED_OFF
+            locked.reviewed_by = request.user
+            locked.reviewed_at = timezone.now()
+            locked.review_comment = body.validated_data.get("comment", "")
+            locked.save()
+
+        rca = get_object_or_404(_scoped_rcas(scope), pk=pk)
+        return Response(RootCauseAnalysisSerializer(rca).data)

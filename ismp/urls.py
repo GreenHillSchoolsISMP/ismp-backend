@@ -20,7 +20,12 @@ from ismp.views import (
 
 from . import views
 from ismp.campus_queue import CampusQueueView
-from ismp.rca import RcaDetailView, RcaListCreateView, RcaSubmitView
+from ismp.rca import (
+    RcaDetailView,
+    RcaListCreateView,
+    RcaSignOffView,
+    RcaSubmitView,
+)
 
 urlpatterns = [
     path(
@@ -253,4 +258,5 @@ urlpatterns = [
     path("rcas/", RcaListCreateView.as_view(), name="rca-list"),
     path("rcas/<int:pk>/", RcaDetailView.as_view(), name="rca-detail"),
     path("rcas/<int:pk>/submit/", RcaSubmitView.as_view(), name="rca-submit"),
+    path("rcas/<int:pk>/sign-off/", RcaSignOffView.as_view(), name="rca-sign-off"),
 ]
