@@ -507,6 +507,59 @@ class ServiceRequestAttachment(models.Model):
     def __str__(self):
         return self.original_name
 
+class WorkNote(models.Model):
+    """An internal work note on a ticket (CA-04).
+
+    Staff only. Never add this model to a requester-facing serializer or
+    view: requesters must not see work notes.
+    """
+
+    incident = models.ForeignKey(
+        Incident,
+        on_delete=models.CASCADE,
+        related_name="work_notes",
+        null=True,
+        blank=True,
+    )
+    service_request = models.ForeignKey(
+        ServiceRequest,
+        on_delete=models.CASCADE,
+        related_name="work_notes",
+        null=True,
+        blank=True,
+    )
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="work_notes",
+        null=True,
+        blank=True,
+    )
+    body = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Work note"
+        verbose_name_plural = "Work notes"
+        ordering = ["created_at", "id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        incident__isnull=False,
+                        service_request__isnull=True,
+                    )
+                    | models.Q(
+                        incident__isnull=True,
+                        service_request__isnull=False,
+                    )
+                ),
+                name="work_note_has_exactly_one_ticket",
+            )
+        ]
+
+    def __str__(self):
+        return f"Work note #{self.pk}"
 
 class UserProfile(models.Model):
     """The signed-in user's profile and account details."""
