@@ -20,6 +20,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ismp.campus_queue import ROLE_ADMINISTRATOR
+from ismp.models import Campus
 
 DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -74,6 +75,21 @@ def parse_period(query_params):
     return start, end, errors
 
 
+def campus_blocks():
+    """Return one block per campus, including campuses with no tickets."""
+    campuses = Campus.objects.order_by("name", "id").values(
+        "id", "name", "location"
+    )
+    return [
+        {
+            "id": campus["id"],
+            "name": campus["name"],
+            "location": campus["location"],
+        }
+        for campus in campuses
+    ]
+
+
 class ExecutiveReportView(APIView):
     permission_classes = [IsAdministrator]
 
@@ -119,6 +135,6 @@ class ExecutiveReportView(APIView):
                     "from": start.isoformat() if start else None,
                     "to": end.isoformat() if end else None,
                 },
-                "campuses": [],
+                "campuses": campus_blocks(),
             }
         )

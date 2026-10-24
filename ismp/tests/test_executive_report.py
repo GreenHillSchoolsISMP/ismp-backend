@@ -186,3 +186,61 @@ def test_a_non_administrator_gets_403_before_any_date_checking():
     )
 
     assert response.status_code == 403
+
+
+# Campus list
+
+
+def make_campus(name, location=""):
+    from ismp.models import Campus
+
+    return Campus.objects.create(name=name, location=location)
+
+
+def campuses_of(response):
+    return response.data["campuses"]
+
+
+@pytest.mark.django_db
+def test_no_campuses_gives_an_empty_list():
+    response = get_report(client_for(make_user("Administrator")))
+
+    assert response.status_code == 200
+    assert campuses_of(response) == []
+
+
+@pytest.mark.django_db
+def test_a_campus_without_tickets_still_appears():
+    campus = make_campus("North Campus", "Kampala")
+
+    response = get_report(client_for(make_user("Administrator")))
+
+    assert response.status_code == 200
+    assert campuses_of(response) == [
+        {"id": campus.id, "name": "North Campus", "location": "Kampala"}
+    ]
+
+
+@pytest.mark.django_db
+def test_campuses_are_ordered_by_name():
+    make_campus("Zebra Campus")
+    make_campus("Alpha Campus")
+    make_campus("Middle Campus")
+
+    response = get_report(client_for(make_user("Administrator")))
+
+    names = [block["name"] for block in campuses_of(response)]
+    assert names == ["Alpha Campus", "Middle Campus", "Zebra Campus"]
+
+
+@pytest.mark.django_db
+def test_the_date_range_does_not_hide_campuses():
+    make_campus("North Campus")
+
+    response = get_report(
+        client_for(make_user("Administrator")),
+        **{"from": "2026-01-01", "to": "2026-01-31"},
+    )
+
+    assert response.status_code == 200
+    assert len(campuses_of(response)) == 1
