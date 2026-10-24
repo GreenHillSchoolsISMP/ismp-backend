@@ -180,11 +180,21 @@ def sla_summary(entry):
     return entry
 
 
-def campus_blocks(start, end, department=None):
-    """Return one block per campus, including campuses with no tickets.
+def merge_sla(sla):
+    """Add up the SLA counts of every campus."""
+    total = {"met": 0, "breached": 0, "pending": 0, "not_measured": 0}
+    for entry in sla.values():
+        for key in total:
+            total[key] += entry[key]
+    return total
 
-    Records without a campus are gathered in an extra Unassigned block,
-    which appears only when there are some.
+
+def build_report(start, end, department=None):
+    """Return ``(blocks, totals)`` for the report.
+
+    ``blocks`` has one block per campus, including campuses with no
+    tickets, plus an Unassigned block when records have no campus.
+    ``totals`` covers every record, worked out from the records themselves.
     """
     scope = {"department": department} if department else {}
     incidents = count_by_campus(Incident, "created_at", start, end, **scope)
@@ -245,7 +255,53 @@ def campus_blocks(start, end, department=None):
     ):
         blocks.append(unassigned)
 
-    return blocks
+    all_hours = [
+        hours
+        for group in (incident_hours, ticket_hours)
+        for campus_hours in group.values()
+        for hours in campus_hours
+    ]
+    totals = {
+        "volumes": {
+            "incidents": sum(incidents.values()),
+            "tickets": sum(tickets.values()),
+            "total": sum(incidents.values()) + sum(tickets.values()),
+        },
+        "resolution_times": resolution_summary(all_hours),
+        "sla": sla_summary(merge_sla(sla)),
+    }
+    return blocks, totals
+
+
+def compare_campuses(blocks):
+    """Rank the real campuses (not Unassigned) on three measures."""
+    campuses = [block for block in blocks if block["id"] is not None]
+
+    def ranked(value_of, highest_first):
+        rows = [
+            (block, value_of(block))
+            for block in campuses
+            if value_of(block) is not None
+        ]
+        rows.sort(
+            key=lambda row: (
+                -row[1] if highest_first else row[1],
+                row[0]["name"],
+            )
+        )
+        return [
+            {"id": block["id"], "name": block["name"], "value": value}
+            for block, value in rows
+        ]
+
+    return {
+        "most_tickets": ranked(lambda b: b["volumes"]["total"], True),
+        "fastest_resolution": ranked(
+            lambda b: b["resolution_times"]["average_hours"], False
+        ),
+        "best_sla": ranked(lambda b: b["sla"]["compliance_rate"], True),
+    }
+
 
 class ExecutiveReportView(APIView):
     permission_classes = [CanViewExecutiveReport]
@@ -294,6 +350,8 @@ class ExecutiveReportView(APIView):
         if errors:
             return Response(errors, status=status.HTTP_400_BAD_REQUEST)
 
+        blocks, totals = build_report(start, end, department)
+
         return Response(
             {
                 "report": "Consolidated Executive Performance Report",
@@ -304,6 +362,8 @@ class ExecutiveReportView(APIView):
                 "scope": {
                     "department": department.name if department else None,
                 },
-                "campuses": campus_blocks(start, end, department),
+                "campuses": blocks,
+                "totals": totals,
+                "comparison": compare_campuses(blocks),
             }
         )

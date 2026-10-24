@@ -715,3 +715,171 @@ def test_a_department_head_sees_sla_for_their_department():
 
     assert sla_of(head, "North Campus")["compliance_rate"] == 100.0
     assert sla_of(admin, "North Campus")["compliance_rate"] == 50.0
+
+
+# Totals and comparison
+
+
+def names_of(ranking):
+    return [row["name"] for row in ranking]
+
+
+def test_totals_add_up_every_campus_and_unassigned():
+    north = make_campus("North Campus")
+    south = make_campus("South Campus")
+    make_incident(north)
+    make_incident(north)
+    make_ticket(north)
+    make_ticket(south)
+    make_ticket(campus=None)
+
+    response = get_report(client_for(make_user("Administrator")))
+
+    assert response.data["totals"]["volumes"] == {
+        "incidents": 2, "tickets": 3, "total": 5,
+    }
+
+
+def test_totals_work_out_resolution_times_from_the_records():
+    north = make_campus("North Campus")
+    south = make_campus("South Campus")
+    created = at(2026, 3, 1)
+    make_incident(north, when=created, resolved_at=hours_later(created, 2))
+    make_incident(south, when=created, resolved_at=hours_later(created, 4))
+    make_ticket(south, when=created, resolved_at=hours_later(created, 12))
+
+    response = get_report(client_for(make_user("Administrator")))
+
+    assert response.data["totals"]["resolution_times"] == {
+        "resolved": 3,
+        "average_hours": 6.0,
+        "median_hours": 4.0,
+    }
+
+
+def test_totals_add_up_sla_counts():
+    north = make_campus("North Campus")
+    south = make_campus("South Campus")
+    created = at(2026, 3, 1)
+    due = hours_later(created, 4)
+    make_incident(
+        north, when=created, sla_due_at=due,
+        resolved_at=hours_later(created, 2),
+    )
+    make_incident(
+        south, when=created, sla_due_at=due,
+        resolved_at=hours_later(created, 9),
+    )
+
+    response = get_report(client_for(make_user("Administrator")))
+
+    assert response.data["totals"]["sla"] == {
+        "met": 1,
+        "breached": 1,
+        "pending": 0,
+        "not_measured": 0,
+        "compliance_rate": 50.0,
+    }
+
+
+def test_empty_report_has_zero_totals_and_empty_rankings():
+    response = get_report(client_for(make_user("Administrator")))
+
+    assert response.data["totals"] == {
+        "volumes": {"incidents": 0, "tickets": 0, "total": 0},
+        "resolution_times": {
+            "resolved": 0, "average_hours": None, "median_hours": None,
+        },
+        "sla": {
+            "met": 0,
+            "breached": 0,
+            "pending": 0,
+            "not_measured": 0,
+            "compliance_rate": None,
+        },
+    }
+    assert response.data["comparison"] == {
+        "most_tickets": [],
+        "fastest_resolution": [],
+        "best_sla": [],
+    }
+
+
+def test_comparison_ranks_campuses_and_skips_missing_values():
+    north = make_campus("North Campus")
+    south = make_campus("South Campus")
+    make_campus("East Campus")
+    created = at(2026, 3, 1)
+    due = hours_later(created, 10)
+    make_incident(
+        north, when=created, sla_due_at=due,
+        resolved_at=hours_later(created, 8),
+    )
+    make_incident(
+        north, when=created, sla_due_at=due,
+        resolved_at=hours_later(created, 12),
+    )
+    make_ticket(north)
+    make_incident(
+        south, when=created, sla_due_at=hours_later(created, 4),
+        resolved_at=hours_later(created, 2),
+    )
+
+    comparison = get_report(
+        client_for(make_user("Administrator"))
+    ).data["comparison"]
+
+    assert names_of(comparison["most_tickets"]) == [
+        "North Campus", "South Campus", "East Campus",
+    ]
+    assert [r["value"] for r in comparison["most_tickets"]] == [3, 1, 0]
+    assert names_of(comparison["fastest_resolution"]) == [
+        "South Campus", "North Campus",
+    ]
+    assert [r["value"] for r in comparison["fastest_resolution"]] == [
+        2.0, 10.0,
+    ]
+    assert names_of(comparison["best_sla"]) == [
+        "South Campus", "North Campus",
+    ]
+    assert [r["value"] for r in comparison["best_sla"]] == [100.0, 50.0]
+
+
+def test_comparison_breaks_ties_by_campus_name():
+    beta = make_campus("Beta Campus")
+    alpha = make_campus("Alpha Campus")
+    make_ticket(beta)
+    make_ticket(alpha)
+
+    comparison = get_report(
+        client_for(make_user("Administrator"))
+    ).data["comparison"]
+
+    assert names_of(comparison["most_tickets"]) == [
+        "Alpha Campus", "Beta Campus",
+    ]
+
+
+def test_comparison_leaves_out_the_unassigned_block():
+    make_campus("North Campus")
+    make_ticket(campus=None)
+
+    comparison = get_report(
+        client_for(make_user("Administrator"))
+    ).data["comparison"]
+
+    assert names_of(comparison["most_tickets"]) == ["North Campus"]
+
+
+def test_a_department_head_gets_totals_for_their_department():
+    ict = make_department("ICT")
+    facilities = make_department("Facilities")
+    north = make_campus("North Campus")
+    make_incident(north, department=ict)
+    make_incident(north, department=facilities)
+
+    head = get_report(client_for(make_head(ict)))
+    admin = get_report(client_for(make_user("Administrator")))
+
+    assert head.data["totals"]["volumes"]["incidents"] == 1
+    assert admin.data["totals"]["volumes"]["incidents"] == 2
