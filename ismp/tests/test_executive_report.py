@@ -883,3 +883,107 @@ def test_a_department_head_gets_totals_for_their_department():
 
     assert head.data["totals"]["volumes"]["incidents"] == 1
     assert admin.data["totals"]["volumes"]["incidents"] == 2
+
+
+# CSV export
+
+
+def csv_rows(response):
+    import csv
+    import io
+
+    text = response.content.decode("utf-8-sig")
+    return list(csv.reader(io.StringIO(text)))
+
+
+def test_csv_export_is_a_download_with_a_header_row():
+    response = get_report(
+        client_for(make_user("Administrator")), export="csv"
+    )
+
+    assert response.status_code == 200
+    assert response["Content-Type"].startswith("text/csv")
+    assert response["Content-Disposition"] == (
+        'attachment; filename="executive-report.csv"'
+    )
+    rows = csv_rows(response)
+    assert rows[0][0] == "Campus"
+    assert rows[-1][0] == "All campuses"
+    assert len(rows) == 2
+
+
+def test_csv_has_one_row_per_campus_and_a_totals_row():
+    north = make_campus("North Campus")
+    make_incident(north)
+    make_ticket(north)
+
+    rows = csv_rows(
+        get_report(client_for(make_user("Administrator")), export="csv")
+    )
+
+    assert rows[1] == [
+        "North Campus", "", "1", "1", "2", "0", "", "", "0", "0", "0", "1", "",
+    ]
+    assert rows[2] == [
+        "All campuses", "", "1", "1", "2", "0", "", "", "0", "0", "0", "1", "",
+    ]
+
+
+def test_csv_file_name_shows_the_period():
+    response = get_report(
+        client_for(make_user("Administrator")),
+        export="csv",
+        **{"from": "2026-01-01", "to": "2026-03-31"},
+    )
+
+    assert response["Content-Disposition"] == (
+        'attachment; filename="executive-report-from-2026-01-01'
+        '-to-2026-03-31.csv"'
+    )
+
+
+def test_an_unsupported_export_is_rejected():
+    response = get_report(
+        client_for(make_user("Administrator")), export="xml"
+    )
+
+    assert response.status_code == 400
+    assert "export" in response.data
+
+
+def test_an_empty_export_value_gives_the_normal_report():
+    response = get_report(
+        client_for(make_user("Administrator")), export=""
+    )
+
+    assert response.status_code == 200
+    assert "campuses" in response.data
+
+
+def test_csv_export_is_refused_for_other_roles():
+    response = get_report(client_for(make_user("Staff")), export="csv")
+
+    assert response.status_code == 403
+
+
+def test_csv_neutralises_text_that_looks_like_a_formula():
+    make_campus('=HYPERLINK("x")')
+
+    rows = csv_rows(
+        get_report(client_for(make_user("Administrator")), export="csv")
+    )
+
+    assert rows[1][0] == "'=HYPERLINK(\"x\")"
+
+
+def test_a_department_head_csv_covers_only_their_department():
+    ict = make_department("ICT")
+    facilities = make_department("Facilities")
+    north = make_campus("North Campus")
+    make_incident(north, department=ict)
+    make_incident(north, department=facilities)
+
+    rows = csv_rows(get_report(client_for(make_head(ict)), export="csv"))
+
+    assert rows[1][2] == "1"
+    assert rows[2][2] == "1"

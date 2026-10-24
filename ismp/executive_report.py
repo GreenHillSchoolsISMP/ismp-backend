@@ -5,12 +5,14 @@ report endpoint. Administrators see every department on every campus.
 Department Heads see only their own department, on every campus.
 """
 
+import csv
 import re
 import statistics
 from datetime import datetime
 
 from django.core.exceptions import ObjectDoesNotExist
 from django.db.models import Count
+from django.http import HttpResponse
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import (
@@ -303,6 +305,79 @@ def compare_campuses(blocks):
     }
 
 
+CSV_COLUMNS = [
+    "Campus",
+    "Location",
+    "Incidents",
+    "Service tickets",
+    "Total tickets",
+    "Resolved",
+    "Average resolution hours",
+    "Median resolution hours",
+    "SLA met",
+    "SLA breached",
+    "SLA pending",
+    "SLA not measured",
+    "SLA compliance %",
+]
+
+
+def safe_cell(value):
+    """Return a CSV cell, stopping spreadsheets from running text as a formula."""
+    if value is None:
+        return ""
+    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + value
+    return value
+
+
+def csv_row(name, location, data):
+    """Return one CSV row from a campus block or from the totals."""
+    volumes = data["volumes"]
+    times = data["resolution_times"]
+    sla = data["sla"]
+    values = (
+        name,
+        location,
+        volumes["incidents"],
+        volumes["tickets"],
+        volumes["total"],
+        times["resolved"],
+        times["average_hours"],
+        times["median_hours"],
+        sla["met"],
+        sla["breached"],
+        sla["pending"],
+        sla["not_measured"],
+        sla["compliance_rate"],
+    )
+    return [safe_cell(value) for value in values]
+
+
+def export_filename(start, end):
+    """Return a file name that shows the period of the report."""
+    parts = ["executive-report"]
+    if start:
+        parts.append("from-" + start.isoformat())
+    if end:
+        parts.append("to-" + end.isoformat())
+    return "-".join(parts) + ".csv"
+
+
+def report_csv(blocks, totals, start, end):
+    """Return the report as a downloadable CSV response."""
+    response = HttpResponse(content_type="text/csv; charset=utf-8")
+    filename = export_filename(start, end)
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    response.write("\ufeff")
+    writer = csv.writer(response)
+    writer.writerow(CSV_COLUMNS)
+    for block in blocks:
+        writer.writerow(csv_row(block["name"], block["location"], block))
+    writer.writerow(csv_row("All campuses", "", totals))
+    return response
+
+
 class ExecutiveReportView(APIView):
     permission_classes = [CanViewExecutiveReport]
 
@@ -324,6 +399,11 @@ class ExecutiveReportView(APIView):
                 "to",
                 OpenApiTypes.DATE,
                 description="Last day of the period, as YYYY-MM-DD.",
+            ),
+            OpenApiParameter(
+                "export",
+                OpenApiTypes.STR,
+                description="Set to csv to download the report as a CSV file.",
             ),
         ],
         responses={
@@ -350,7 +430,17 @@ class ExecutiveReportView(APIView):
         if errors:
             return Response(errors, status=status.HTTP_400_BAD_REQUEST)
 
+        export = (request.query_params.get("export") or "").strip().lower()
+        if export and export != "csv":
+            return Response(
+                {"export": "Only csv is supported."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         blocks, totals = build_report(start, end, department)
+
+        if export == "csv":
+            return report_csv(blocks, totals, start, end)
 
         return Response(
             {
