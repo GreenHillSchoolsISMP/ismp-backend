@@ -106,20 +106,31 @@ class TicketAssignmentTests(APITestCase):
         response = self.assign(incident.ticket_number)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["assigned_to_id"], self.officer.pk)
+        self.assertEqual(response.data["status"], "IN_PROGRESS")
         incident.refresh_from_db()
         self.assertEqual(incident.assigned_to, self.officer)
         self.assertIsNotNone(incident.accepted_at)
-        self.assertEqual(incident.status, "OPEN")
-        entry = TicketAuditEntry.objects.get(incident=incident)
-        self.assertEqual(entry.action, TicketAuditEntry.ACTION_SELF_ASSIGNED)
+        self.assertEqual(incident.status, "IN_PROGRESS")
+
+        entry = TicketAuditEntry.objects.get(
+            incident=incident, action=TicketAuditEntry.ACTION_SELF_ASSIGNED
+        )
         self.assertEqual(entry.actor, self.officer)
         self.assertEqual(entry.field, "assigned_to")
         self.assertEqual(entry.new_value, "officer")
-        self.assertFalse(
-            Notification.objects.filter(
-                ticket_number=incident.ticket_number
-            ).exists()
+
+        status_entry = TicketAuditEntry.objects.get(
+            incident=incident, action=TicketAuditEntry.ACTION_STATUS_CHANGED
         )
+        self.assertEqual(status_entry.actor, self.officer)
+        self.assertEqual(status_entry.field, "status")
+        self.assertEqual(status_entry.old_value, "OPEN")
+        self.assertEqual(status_entry.new_value, "IN_PROGRESS")
+
+        note = Notification.objects.get(
+            user=self.requester, ticket_number=incident.ticket_number
+        )
+        self.assertIn("In Progress", note.title)
 
     def test_officer_can_self_assign_an_unassigned_service_request(self):
         ticket = self.make_service()
@@ -128,13 +139,17 @@ class TicketAssignmentTests(APITestCase):
         ticket.refresh_from_db()
         self.assertEqual(ticket.assigned_to, self.officer)
         self.assertIsNotNone(ticket.accepted_at)
-        entry = TicketAuditEntry.objects.get(service_request=ticket)
-        self.assertEqual(entry.action, TicketAuditEntry.ACTION_SELF_ASSIGNED)
+        self.assertEqual(ticket.status, "IN_PROGRESS")
+        entry = TicketAuditEntry.objects.get(
+            service_request=ticket,
+            action=TicketAuditEntry.ACTION_SELF_ASSIGNED,
+        )
         self.assertEqual(entry.actor, self.officer)
 
     def test_second_officer_cannot_claim_an_assigned_ticket(self):
         incident = self.make_incident()
         self.assertEqual(self.assign(incident.ticket_number).status_code, 200)
+        entries_after_first_claim = TicketAuditEntry.objects.count()
 
         self.client.force_authenticate(self.other_officer)
         response = self.assign(incident.ticket_number)
@@ -142,15 +157,21 @@ class TicketAssignmentTests(APITestCase):
         self.assertIn("someone else", response.data["detail"])
         incident.refresh_from_db()
         self.assertEqual(incident.assigned_to, self.officer)
-        self.assertEqual(TicketAuditEntry.objects.count(), 1)
+        self.assertEqual(
+            TicketAuditEntry.objects.count(), entries_after_first_claim
+        )
 
     def test_officer_cannot_claim_the_same_ticket_twice(self):
         incident = self.make_incident()
         self.assertEqual(self.assign(incident.ticket_number).status_code, 200)
+        entries_after_first_claim = TicketAuditEntry.objects.count()
+
         response = self.assign(incident.ticket_number)
         self.assertEqual(response.status_code, 409)
         self.assertIn("already assigned to you", response.data["detail"])
-        self.assertEqual(TicketAuditEntry.objects.count(), 1)
+        self.assertEqual(
+            TicketAuditEntry.objects.count(), entries_after_first_claim
+        )
 
     def test_stale_read_cannot_double_claim(self):
         """Another officer wins between the lookup and the claim."""
@@ -178,13 +199,25 @@ class TicketAssignmentTests(APITestCase):
         incident = self.make_incident(assigned_to=self.officer)
         response = self.accept(incident.ticket_number)
         self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["status"], "IN_PROGRESS")
         incident.refresh_from_db()
         self.assertEqual(incident.assigned_to, self.officer)
         self.assertIsNotNone(incident.accepted_at)
-        entry = TicketAuditEntry.objects.get(incident=incident)
-        self.assertEqual(entry.action, TicketAuditEntry.ACTION_ACCEPTED)
+        self.assertEqual(incident.status, "IN_PROGRESS")
+
+        entry = TicketAuditEntry.objects.get(
+            incident=incident, action=TicketAuditEntry.ACTION_ACCEPTED
+        )
         self.assertEqual(entry.actor, self.officer)
         self.assertEqual(entry.field, "accepted_at")
+        self.assertTrue(
+            TicketAuditEntry.objects.filter(
+                incident=incident,
+                action=TicketAuditEntry.ACTION_STATUS_CHANGED,
+                old_value="OPEN",
+                new_value="IN_PROGRESS",
+            ).exists()
+        )
 
     def test_officer_can_accept_an_assigned_service_request(self):
         ticket = self.make_service(assigned_to=self.officer)
@@ -192,8 +225,45 @@ class TicketAssignmentTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         ticket.refresh_from_db()
         self.assertIsNotNone(ticket.accepted_at)
-        entry = TicketAuditEntry.objects.get(service_request=ticket)
-        self.assertEqual(entry.action, TicketAuditEntry.ACTION_ACCEPTED)
+        self.assertEqual(ticket.status, "IN_PROGRESS")
+        entry = TicketAuditEntry.objects.get(
+            service_request=ticket, action=TicketAuditEntry.ACTION_ACCEPTED
+        )
+        self.assertEqual(entry.actor, self.officer)
+
+    def test_claiming_a_submitted_service_request_starts_it(self):
+        ticket = self.make_service(status="SUBMITTED")
+        response = self.assign(ticket.ticketNumber)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["status"], "IN_PROGRESS")
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.status, "IN_PROGRESS")
+
+    def test_waiting_and_started_tickets_keep_their_status_when_claimed(self):
+        cases = (
+            ("INC-20261024-0201", "PENDING"),
+            ("INC-20261024-0202", "PENDING_PARTS"),
+            ("INC-20261024-0203", "IN_PROGRESS"),
+        )
+        for number, current_status in cases:
+            with self.subTest(status=current_status):
+                incident = self.make_incident(
+                    status=current_status, ticket_number=number
+                )
+                response = self.assign(number)
+                self.assertEqual(response.status_code, 200)
+                incident.refresh_from_db()
+                self.assertEqual(incident.status, current_status)
+                self.assertEqual(incident.assigned_to, self.officer)
+                self.assertFalse(
+                    TicketAuditEntry.objects.filter(
+                        incident=incident,
+                        action=TicketAuditEntry.ACTION_STATUS_CHANGED,
+                    ).exists()
+                )
+                self.assertFalse(
+                    Notification.objects.filter(ticket_number=number).exists()
+                )
 
     def test_cannot_accept_a_ticket_that_is_not_assigned_to_you(self):
         assigned_elsewhere = self.make_incident(assigned_to=self.other_officer)
