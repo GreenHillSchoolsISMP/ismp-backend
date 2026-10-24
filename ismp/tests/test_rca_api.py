@@ -442,3 +442,154 @@ def test_unauthenticated_user_cannot_submit(world):
     assert response.status_code in (401, 403)
     rca.refresh_from_db()
     assert rca.status == RootCauseAnalysis.STATUS_DRAFT
+
+
+# Sign-off
+
+
+def sign_off_url(rca):
+    return reverse("rca-sign-off", args=[rca.pk])
+
+
+def sign_off_rca(client, rca, **data):
+    return client.post(sign_off_url(rca), data, format="json")
+
+
+def test_administrator_signs_off_a_submitted_rca(world):
+    admin = make_user("Administrator")
+    rca = make_complete_rca(
+        world.incident, status=RootCauseAnalysis.STATUS_SUBMITTED
+    )
+
+    response = sign_off_rca(
+        client_for(admin), rca, comment="Well investigated"
+    )
+
+    assert response.status_code == 200
+    assert response.data["status"] == RootCauseAnalysis.STATUS_SIGNED_OFF
+    assert response.data["is_locked"] is True
+    assert response.data["reviewed_by_username"] == admin.username
+    assert response.data["reviewed_at"] is not None
+    assert response.data["review_comment"] == "Well investigated"
+    rca.refresh_from_db()
+    assert rca.status == RootCauseAnalysis.STATUS_SIGNED_OFF
+    assert rca.reviewed_by == admin
+
+
+def test_sign_off_comment_is_optional(world):
+    admin = make_user("Administrator")
+    rca = make_complete_rca(
+        world.incident, status=RootCauseAnalysis.STATUS_SUBMITTED
+    )
+
+    response = sign_off_rca(client_for(admin), rca)
+
+    assert response.status_code == 200
+    assert response.data["status"] == RootCauseAnalysis.STATUS_SIGNED_OFF
+    assert response.data["review_comment"] == ""
+
+
+@pytest.mark.parametrize(
+    "role",
+    ["Campus Action Officer", "Department Supervisor", "Department Head"],
+)
+def test_only_an_administrator_can_sign_off(world, role):
+    user = make_user(role, world.campus_a, world.ict.department)
+    rca = make_complete_rca(
+        world.incident, status=RootCauseAnalysis.STATUS_SUBMITTED
+    )
+
+    response = sign_off_rca(client_for(user), rca)
+
+    assert response.status_code == 403
+    rca.refresh_from_db()
+    assert rca.status == RootCauseAnalysis.STATUS_SUBMITTED
+    assert rca.reviewed_by is None
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        RootCauseAnalysis.STATUS_DRAFT,
+        RootCauseAnalysis.STATUS_RETURNED,
+    ],
+)
+def test_only_a_submitted_rca_can_be_signed_off(world, status):
+    admin = make_user("Administrator")
+    rca = make_complete_rca(world.incident, status=status)
+
+    response = sign_off_rca(client_for(admin), rca)
+
+    assert response.status_code == 409
+    rca.refresh_from_db()
+    assert rca.status == status
+    assert rca.reviewed_by is None
+
+
+def test_a_signed_off_rca_cannot_be_signed_off_again(world):
+    first_admin = make_user("Administrator")
+    second_admin = make_user("Administrator")
+    rca = make_complete_rca(
+        world.incident, status=RootCauseAnalysis.STATUS_SIGNED_OFF
+    )
+    rca.reviewed_by = first_admin
+    rca.save()
+
+    response = sign_off_rca(client_for(second_admin), rca)
+
+    assert response.status_code == 409
+    rca.refresh_from_db()
+    assert rca.reviewed_by == first_admin
+
+
+def test_signing_off_locks_the_rca(world):
+    admin = make_user("Administrator")
+    rca = make_complete_rca(
+        world.incident, status=RootCauseAnalysis.STATUS_SUBMITTED
+    )
+    assert sign_off_rca(client_for(admin), rca).status_code == 200
+    supervisor_client = client_for(world.supervisor)
+
+    edit = patch_rca(supervisor_client, rca, {"root_cause": "Changed"})
+    resubmit = submit_rca(supervisor_client, rca)
+
+    assert edit.status_code == 409
+    assert resubmit.status_code == 409
+    rca.refresh_from_db()
+    assert rca.status == RootCauseAnalysis.STATUS_SIGNED_OFF
+    assert rca.root_cause == "Core switch failed"
+
+
+def test_signing_off_an_unknown_rca_is_not_found(world):
+    admin = make_user("Administrator")
+
+    response = client_for(admin).post(
+        reverse("rca-sign-off", args=[999999]), {}, format="json"
+    )
+
+    assert response.status_code == 404
+
+
+def test_unauthenticated_user_cannot_sign_off(world):
+    rca = make_complete_rca(
+        world.incident, status=RootCauseAnalysis.STATUS_SUBMITTED
+    )
+
+    response = sign_off_rca(client_for(), rca)
+
+    assert response.status_code in (401, 403)
+    rca.refresh_from_db()
+    assert rca.status == RootCauseAnalysis.STATUS_SUBMITTED
+
+
+def test_an_overlong_sign_off_comment_is_rejected(world):
+    admin = make_user("Administrator")
+    rca = make_complete_rca(
+        world.incident, status=RootCauseAnalysis.STATUS_SUBMITTED
+    )
+
+    response = sign_off_rca(client_for(admin), rca, comment="x" * 2001)
+
+    assert response.status_code == 400
+    rca.refresh_from_db()
+    assert rca.status == RootCauseAnalysis.STATUS_SUBMITTED
