@@ -24,11 +24,13 @@ def record_audit(
     it describes, so the change and its log entry succeed or fail together.
     """
 
-    owner = (
-        {"incident": ticket}
-        if kind == "incident"
-        else {"service_request": ticket}
-    )
+    if kind == "incident":
+        owner = {"incident": ticket}
+    elif kind == "service":
+        owner = {"service_request": ticket}
+    else:
+        raise ValueError(f"Unsupported ticket kind: {kind!r}")
+
     return TicketAuditEntry.objects.create(
         actor=actor,
         action=action,
