@@ -352,3 +352,482 @@ class TicketAssignmentTests(APITestCase):
         other_department.refresh_from_db()
         self.assertIsNone(other_campus.assigned_to_id)
         self.assertIsNone(other_department.assigned_to_id)
+
+
+class TicketReassignmentTests(APITestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.department = Department.objects.create(name="Facilities")
+        cls.other_department = Department.objects.create(name="ICT")
+        cls.campus = Campus.objects.create(name="Kibuli")
+        cls.other_campus = Campus.objects.create(name="Kampala")
+        cls.category = Category.objects.create(
+            department=cls.department, name="Electrical"
+        )
+        cls.subcategory = Subcategory.objects.create(
+            category=cls.category,
+            name="Lighting",
+            priority="P3",
+            sla="24 hours",
+        )
+        cls.requester = make_user("reassign.requester", "Staff")
+        cls.supervisor = make_user(
+            "reassign.supervisor",
+            "Department Supervisor",
+            cls.campus,
+            cls.department,
+        )
+        cls.technician = make_user(
+            "reassign.technician",
+            "Campus Action Officer",
+            cls.campus,
+            cls.department,
+        )
+        cls.other_technician = make_user(
+            "reassign.other",
+            "Campus Action Officer",
+            cls.campus,
+            cls.department,
+        )
+        cls.other_campus_technician = make_user(
+            "reassign.other.campus",
+            "Campus Action Officer",
+            cls.other_campus,
+            cls.department,
+        )
+        cls.other_department_technician = make_user(
+            "reassign.other.department",
+            "Campus Action Officer",
+            cls.campus,
+            cls.other_department,
+        )
+
+    def setUp(self):
+        self.client.force_authenticate(self.supervisor)
+
+    def make_incident(self, **overrides):
+        fields = dict(
+            requester=self.requester,
+            department=self.department,
+            category=self.category,
+            subcategory=self.subcategory,
+            campus=self.campus,
+            title="Broken light",
+            location="Block A",
+            description="The light is out.",
+            priority="P3",
+            sla="24 hours",
+            ticket_number="INC-20261025-0001",
+        )
+        fields.update(overrides)
+        return Incident.objects.create(**fields)
+
+    def make_service(self, **overrides):
+        fields = dict(
+            ticket_type="SERVICE",
+            status="OPEN",
+            requester=self.requester,
+            department=self.department,
+            campus=self.campus,
+            category="Electrical",
+            title="Fit a socket",
+            description="Please fit a socket.",
+            reportedBy="requester",
+        )
+        fields.update(overrides)
+        return ServiceRequest.objects.create(**fields)
+
+    def reassign(self, ticket, data=None):
+        number = getattr(ticket, "ticket_number", None) or ticket.ticketNumber
+        return self.client.post(
+            reverse("ticket-reassign", args=[number]),
+            data if data is not None else {
+                "technician_id": self.technician.pk,
+                "reason": "Workload balancing",
+            },
+            format="json",
+        )
+
+    def eligible_technicians(self, ticket):
+        number = getattr(ticket, "ticket_number", None) or ticket.ticketNumber
+        return self.client.get(
+            reverse("ticket-eligible-technicians", args=[number])
+        )
+
+    def test_supervisor_reassigns_incident_and_records_audit_and_notifications(self):
+        incident = self.make_incident(
+            status="IN_PROGRESS",
+            assigned_to=self.other_technician,
+            accepted_at=timezone.now(),
+        )
+
+        response = self.reassign(incident)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["assigned_to_id"], self.technician.pk)
+        incident.refresh_from_db()
+        self.assertEqual(incident.assigned_to, self.technician)
+        self.assertEqual(incident.status, "IN_PROGRESS")
+        self.assertIsNone(incident.accepted_at)
+
+        entry = TicketAuditEntry.objects.get(
+            incident=incident,
+            action=TicketAuditEntry.ACTION_REASSIGNED,
+        )
+        self.assertEqual(entry.actor, self.supervisor)
+        self.assertEqual(entry.field, "assigned_to")
+        self.assertEqual(entry.old_value, self.other_technician.username)
+        self.assertEqual(entry.new_value, self.technician.username)
+        self.assertEqual(entry.reason, "Workload balancing")
+        self.assertIsNotNone(entry.created_at)
+
+        old_notification = Notification.objects.get(
+            user=self.other_technician,
+            ticket_number=incident.ticket_number,
+        )
+        new_notification = Notification.objects.get(
+            user=self.technician,
+            ticket_number=incident.ticket_number,
+        )
+        self.assertIn("reassigned", old_notification.message)
+        self.assertIn("Reason: Workload balancing", new_notification.message)
+
+    def test_supervisor_reassigns_service_request(self):
+        ticket = self.make_service(
+            status="PENDING_PARTS",
+            assigned_to=self.other_technician,
+            accepted_at=timezone.now(),
+        )
+
+        response = self.reassign(ticket)
+
+        self.assertEqual(response.status_code, 200)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.assigned_to, self.technician)
+        self.assertEqual(ticket.status, "PENDING_PARTS")
+        self.assertIsNone(ticket.accepted_at)
+        self.assertTrue(
+            TicketAuditEntry.objects.filter(
+                service_request=ticket,
+                action=TicketAuditEntry.ACTION_REASSIGNED,
+                reason="Workload balancing",
+            ).exists()
+        )
+        self.assertEqual(
+            Notification.objects.filter(
+                user__in=[self.other_technician, self.technician],
+                ticket_number=ticket.ticketNumber,
+            ).count(),
+            2,
+        )
+
+    def test_reassigning_an_unassigned_ticket_notifies_only_new_assignee(self):
+        incident = self.make_incident(status="OPEN")
+
+        response = self.reassign(incident)
+
+        self.assertEqual(response.status_code, 200)
+        incident.refresh_from_db()
+        self.assertEqual(incident.assigned_to, self.technician)
+        self.assertEqual(incident.status, "OPEN")
+        self.assertIsNone(incident.accepted_at)
+        self.assertFalse(
+            Notification.objects.filter(
+                ticket_number=incident.ticket_number,
+                user=self.other_technician,
+            ).exists()
+        )
+        self.assertTrue(
+            Notification.objects.filter(
+                ticket_number=incident.ticket_number,
+                user=self.technician,
+            ).exists()
+        )
+        entry = TicketAuditEntry.objects.get(
+            incident=incident,
+            action=TicketAuditEntry.ACTION_REASSIGNED,
+        )
+        self.assertEqual(entry.old_value, "")
+
+    def test_only_department_supervisors_can_reassign_or_list_technicians(self):
+        incident = self.make_incident(assigned_to=self.other_technician)
+        administrator = make_user(
+            "reassign.admin",
+            "Administrator",
+            self.campus,
+            self.department,
+        )
+        department_head = make_user(
+            "reassign.head",
+            "Department Head",
+            self.campus,
+            self.department,
+        )
+        for user in (
+            self.requester,
+            self.technician,
+            administrator,
+            department_head,
+            None,
+        ):
+            self.client.force_authenticate(user)
+            with self.subTest(user=user):
+                self.assertIn(self.reassign(incident).status_code, (401, 403))
+                self.assertIn(
+                    self.eligible_technicians(incident).status_code,
+                    (401, 403),
+                )
+        incident.refresh_from_db()
+        self.assertEqual(incident.assigned_to, self.other_technician)
+        self.assertEqual(TicketAuditEntry.objects.count(), 0)
+        self.assertEqual(Notification.objects.count(), 0)
+
+    def test_cross_campus_and_department_targets_are_rejected(self):
+        incident = self.make_incident(assigned_to=self.other_technician)
+        for technician in (
+            self.other_campus_technician,
+            self.other_department_technician,
+        ):
+            with self.subTest(technician=technician):
+                response = self.reassign(
+                    incident,
+                    {
+                        "technician_id": technician.pk,
+                        "reason": "Workload balancing",
+                    },
+                )
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("technician_id", response.data)
+        incident.refresh_from_db()
+        self.assertEqual(incident.assigned_to, self.other_technician)
+        self.assertEqual(TicketAuditEntry.objects.count(), 0)
+        self.assertEqual(Notification.objects.count(), 0)
+
+    def test_target_must_have_the_technician_role_and_be_active(self):
+        staff_user = make_user(
+            "reassign.same.scope.staff",
+            "Staff",
+            self.campus,
+            self.department,
+        )
+        inactive_technician = make_user(
+            "reassign.inactive",
+            "Campus Action Officer",
+            self.campus,
+            self.department,
+        )
+        inactive_technician.is_active = False
+        inactive_technician.save(update_fields=["is_active"])
+        incident = self.make_incident(assigned_to=self.other_technician)
+
+        for target in (staff_user, inactive_technician):
+            with self.subTest(target=target):
+                response = self.reassign(
+                    incident,
+                    {
+                        "technician_id": target.pk,
+                        "reason": "Workload balancing",
+                    },
+                )
+                self.assertEqual(response.status_code, 400)
+
+        self.assertEqual(TicketAuditEntry.objects.count(), 0)
+        self.assertEqual(Notification.objects.count(), 0)
+
+    def test_invalid_target_missing_reason_and_same_assignee_are_rejected(self):
+        incident = self.make_incident(assigned_to=self.other_technician)
+        bad_target = self.reassign(
+            incident,
+            {"technician_id": 999999, "reason": "Workload balancing"},
+        )
+        self.assertEqual(bad_target.status_code, 400)
+
+        missing_reason = self.reassign(
+            incident,
+            {"technician_id": self.technician.pk, "reason": "   "},
+        )
+        self.assertEqual(missing_reason.status_code, 400)
+        same_assignee = self.reassign(
+            incident,
+            {
+                "technician_id": self.other_technician.pk,
+                "reason": "Workload balancing",
+            },
+        )
+        self.assertEqual(same_assignee.status_code, 409)
+        self.assertEqual(TicketAuditEntry.objects.count(), 0)
+        self.assertEqual(Notification.objects.count(), 0)
+
+    def test_non_reassignable_statuses_are_rejected_for_each_ticket_type(self):
+        cases = (
+            self.make_incident(
+                status="RESOLVED",
+                ticket_number="INC-20261025-0101",
+                assigned_to=self.other_technician,
+            ),
+            self.make_incident(
+                status="CLOSED",
+                ticket_number="INC-20261025-0102",
+                assigned_to=self.other_technician,
+            ),
+            self.make_service(
+                status="RESOLVED",
+                assigned_to=self.other_technician,
+            ),
+            self.make_service(
+                status="PENDING_APPROVAL",
+                assigned_to=self.other_technician,
+            ),
+        )
+        for ticket in cases:
+            with self.subTest(ticket=ticket):
+                self.assertEqual(self.reassign(ticket).status_code, 409)
+        self.assertEqual(TicketAuditEntry.objects.count(), 0)
+        self.assertEqual(Notification.objects.count(), 0)
+
+    def test_all_reassignable_statuses_remain_unchanged(self):
+        incident_statuses = ("OPEN", "IN_PROGRESS", "PENDING", "PENDING_PARTS")
+        service_statuses = (
+            "SUBMITTED",
+            "OPEN",
+            "IN_PROGRESS",
+            "PENDING_PARTS",
+        )
+        for index, current_status in enumerate(incident_statuses):
+            ticket = self.make_incident(
+                status=current_status,
+                assigned_to=self.other_technician,
+                ticket_number=f"INC-20261025-04{index:02d}",
+            )
+            with self.subTest(kind="incident", status=current_status):
+                self.assertEqual(self.reassign(ticket).status_code, 200)
+                ticket.refresh_from_db()
+                self.assertEqual(ticket.status, current_status)
+
+        for current_status in service_statuses:
+            ticket = self.make_service(
+                status=current_status,
+                assigned_to=self.other_technician,
+            )
+            with self.subTest(kind="service", status=current_status):
+                self.assertEqual(self.reassign(ticket).status_code, 200)
+                ticket.refresh_from_db()
+                self.assertEqual(ticket.status, current_status)
+
+    def test_concurrent_assignment_change_prevents_stale_reassignment(self):
+        third_technician = make_user(
+            "reassign.third",
+            "Campus Action Officer",
+            self.campus,
+            self.department,
+        )
+        incident = self.make_incident(assigned_to=self.other_technician)
+        stale_ticket = Incident.objects.get(pk=incident.pk)
+        Incident.objects.filter(pk=incident.pk).update(
+            assigned_to=self.technician
+        )
+        with mock.patch(
+            "ismp.ticket_assignment.find_ticket",
+            return_value=(KIND_INCIDENT, stale_ticket),
+        ):
+            response = self.reassign(
+                incident,
+                {
+                    "technician_id": third_technician.pk,
+                    "reason": "Workload balancing",
+                },
+            )
+        self.assertEqual(response.status_code, 409)
+        incident.refresh_from_db()
+        self.assertEqual(incident.assigned_to, self.technician)
+        self.assertEqual(TicketAuditEntry.objects.count(), 0)
+        self.assertEqual(Notification.objects.count(), 0)
+
+    def test_concurrent_status_change_to_ineligible_status_blocks_reassignment(self):
+        third_technician = make_user(
+            "reassign.status.race",
+            "Campus Action Officer",
+            self.campus,
+            self.department,
+        )
+        incident = self.make_incident(
+            status="OPEN",
+            assigned_to=self.other_technician,
+        )
+        stale_ticket = Incident.objects.get(pk=incident.pk)
+        Incident.objects.filter(pk=incident.pk).update(status="RESOLVED")
+
+        with mock.patch(
+            "ismp.ticket_assignment.find_ticket",
+            return_value=(KIND_INCIDENT, stale_ticket),
+        ):
+            response = self.reassign(
+                incident,
+                {
+                    "technician_id": third_technician.pk,
+                    "reason": "Workload balancing",
+                },
+            )
+
+        self.assertEqual(response.status_code, 409)
+        incident.refresh_from_db()
+        self.assertEqual(incident.status, "RESOLVED")
+        self.assertEqual(incident.assigned_to, self.other_technician)
+        self.assertEqual(TicketAuditEntry.objects.count(), 0)
+        self.assertEqual(Notification.objects.count(), 0)
+
+    def test_ticket_outside_supervisors_scope_is_not_found(self):
+        incident = self.make_incident(
+            campus=self.other_campus,
+            ticket_number="INC-20261025-0201",
+        )
+        response = self.reassign(incident)
+        workload = self.eligible_technicians(incident)
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(workload.status_code, 404)
+
+    def test_eligible_technicians_include_active_workload_counts(self):
+        incident = self.make_incident(
+            status="PENDING",
+            assigned_to=self.technician,
+            ticket_number="INC-20261025-0301",
+        )
+        self.make_incident(
+            status="RESOLVED",
+            assigned_to=self.technician,
+            ticket_number="INC-20261025-0302",
+        )
+        self.make_service(status="SUBMITTED", assigned_to=self.technician)
+        self.make_service(status="PENDING_PARTS", assigned_to=self.technician)
+        self.make_service(
+            ticket_type="INCIDENT",
+            status="OPEN",
+            assigned_to=self.technician,
+        )
+        response = self.eligible_technicians(incident)
+
+        self.assertEqual(response.status_code, 200)
+        technicians = {
+            item["technician_id"]: item
+            for item in response.data["technicians"]
+        }
+        self.assertEqual(
+            technicians[self.technician.pk]["active_ticket_count"],
+            3,
+        )
+        self.assertNotIn(self.other_campus_technician.pk, technicians)
+        self.assertNotIn(self.other_department_technician.pk, technicians)
+
+    def test_invalid_request_payload_is_rejected(self):
+        incident = self.make_incident(assigned_to=self.other_technician)
+        for data in (
+            {},
+            {"technician_id": "not-an-id", "reason": "reason"},
+            {
+                "technician_id": self.technician.pk,
+                "reason": "x" * 2001,
+            },
+        ):
+            with self.subTest(data=data):
+                self.assertEqual(self.reassign(incident, data).status_code, 400)
+        self.assertEqual(TicketAuditEntry.objects.count(), 0)
