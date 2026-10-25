@@ -31,7 +31,12 @@ from ismp.rca import (
     RcaSubmitView,
 )
 from ismp.requisitions import TicketRequisitionView
-from ismp.ticket_assignment import AcceptTicketView, SelfAssignTicketView
+from ismp.ticket_assignment import (
+    AcceptTicketView,
+    EligibleTechniciansView,
+    ReassignTicketView,
+    SelfAssignTicketView,
+)
 
 urlpatterns = [
     path(
@@ -275,6 +280,16 @@ urlpatterns = [
         "technician/tickets/<str:ticket_number>/accept/",
         AcceptTicketView.as_view(),
         name="ticket-accept",
+    ),
+    path(
+        "technician/tickets/<str:ticket_number>/eligible-technicians/",
+        EligibleTechniciansView.as_view(),
+        name="ticket-eligible-technicians",
+    ),
+    path(
+        "technician/tickets/<str:ticket_number>/reassign/",
+        ReassignTicketView.as_view(),
+        name="ticket-reassign",
     ),
     path(
         "technician/tickets/<str:ticket_number>/notes/",
