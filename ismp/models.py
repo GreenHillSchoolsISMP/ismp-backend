@@ -690,6 +690,7 @@ class TicketAuditEntry(models.Model):
 
     ACTION_SELF_ASSIGNED = "SELF_ASSIGNED"
     ACTION_ACCEPTED = "ACCEPTED"
+    ACTION_REASSIGNED = "REASSIGNED"
     ACTION_STATUS_CHANGED = "STATUS_CHANGED"
 
     incident = models.ForeignKey(
