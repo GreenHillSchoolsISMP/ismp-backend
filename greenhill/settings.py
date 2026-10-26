@@ -237,3 +237,8 @@ SPECTACULAR_SETTINGS = {
         {"name": "Executive Reports"},
     ],
 }
+
+# DH-04: a purchase requisition costing at least this much is capital
+# spend and needs Level 4 (Administrator) sign-off. Leave it unset until
+# the amount is agreed; while unset, nothing counts as capital.
+CAPITAL_PROCUREMENT_THRESHOLD = os.environ.get("CAPITAL_PROCUREMENT_THRESHOLD")
