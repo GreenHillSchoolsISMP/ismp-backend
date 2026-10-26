@@ -111,3 +111,21 @@ def validate_total_attachment_size(files):
         )
 
     return True
+
+def attachment_rules():
+    """Describe the attachments the system accepts, for clients to display.
+
+    Built from ALLOWED_FILE_TYPES so the published rules can never drift
+    from what validate_file actually enforces.
+    """
+    extensions = list(ALLOWED_FILE_TYPES)
+    mime_types = sorted({mime for mime, _signature in ALLOWED_FILE_TYPES.values()})
+
+    return {
+        "extensions": extensions,
+        "mime_types": mime_types,
+        # Ready to use as <input type="file" accept="...">
+        "accept": ",".join(extensions + mime_types),
+        "max_attachments": MAX_ATTACHMENTS,
+        "max_total_size_bytes": MAX_TOTAL_ATTACHMENT_SIZE,
+    }

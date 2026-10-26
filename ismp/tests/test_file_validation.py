@@ -7,8 +7,10 @@ from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 
 from ismp.filevalidation import (
+    ALLOWED_FILE_TYPES,
     MAX_ATTACHMENTS,
     MAX_TOTAL_ATTACHMENT_SIZE,
+    attachment_rules,
     validate_attachment_count,
     validate_file,
     validate_total_attachment_size,
@@ -204,3 +206,20 @@ def test_combined_attachment_size_at_100_mb_is_allowed():
     ]
 
     assert validate_total_attachment_size(files) is True
+
+def test_attachment_rules_match_the_validator():
+    rules = attachment_rules()
+
+    assert set(rules["extensions"]) == set(ALLOWED_FILE_TYPES)
+    assert ".pdf" in rules["extensions"]
+    assert ".exe" not in rules["extensions"]
+    assert "application/pdf" in rules["mime_types"]
+    assert rules["max_attachments"] == MAX_ATTACHMENTS
+    assert rules["max_total_size_bytes"] == MAX_TOTAL_ATTACHMENT_SIZE
+
+
+def test_attachment_rules_accept_string_lists_every_type():
+    accept = attachment_rules()["accept"].split(",")
+
+    for extension in ALLOWED_FILE_TYPES:
+        assert extension in accept
