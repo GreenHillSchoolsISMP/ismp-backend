@@ -10,7 +10,8 @@ ticket to Pending Parts. Like the queue (CA-01), status updates (CA-03) and
 work notes (CA-04), it uses ``request.user`` and the role, campus and
 department on the officer's UserProfile.
 
-Approving or rejecting a requisition is a separate story.
+Department Supervisors can review pending requisitions in their campus and
+department. Approval remains disabled until management configures its limit.
 """
 
 from decimal import Decimal
@@ -22,12 +23,20 @@ from drf_spectacular.utils import (
     extend_schema_field,
 )
 from rest_framework import serializers, status
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from ismp.accounts import create_approval_request_notification
+from ismp.accounts import (
+    create_approval_request_notification,
+    create_requisition_decision_notification,
+)
 from ismp.campus_queue import ROLE_OFFICER, ROLE_SUPERVISOR, get_queue_scope
-from ismp.models import PurchaseRequisition, UserProfile
+from ismp.models import (
+    PurchaseRequisition,
+    PurchaseRequisitionAuditEntry,
+    UserProfile,
+)
 
 
 from ismp.ticket_status import (
@@ -105,6 +114,14 @@ class CanUseRequisitions(BasePermission):
         return scope[0].role in REQUISITION_CREATE_ROLES
 
 
+class CanReviewRequisitions(BasePermission):
+    message = "Only a Department Supervisor can review purchase requisitions."
+
+    def has_permission(self, request, view):
+        scope = get_queue_scope(request.user)
+        return scope is not None and scope[0].role == ROLE_SUPERVISOR
+
+
 class RequisitionSerializer(serializers.ModelSerializer):
     item = serializers.CharField(
         max_length=200,
@@ -179,6 +196,232 @@ class RequisitionSerializer(serializers.ModelSerializer):
     @extend_schema_field(serializers.CharField())
     def get_requested_by_name(self, obj):
         return display_name(obj.requested_by)
+
+
+class PendingRequisitionSerializer(serializers.ModelSerializer):
+    ticket_number = serializers.SerializerMethodField()
+    ticket_title = serializers.SerializerMethodField()
+    requested_by_id = serializers.IntegerField(read_only=True, allow_null=True)
+    requested_by_name = serializers.SerializerMethodField()
+    status_label = serializers.CharField(
+        source="get_status_display",
+        read_only=True,
+    )
+
+    class Meta:
+        model = PurchaseRequisition
+        fields = [
+            "id",
+            "ticket_number",
+            "ticket_title",
+            "item",
+            "quantity",
+            "estimated_cost",
+            "justification",
+            "status",
+            "status_label",
+            "requested_by_id",
+            "requested_by_name",
+            "created_at",
+        ]
+
+    @extend_schema_field(serializers.CharField())
+    def get_ticket_number(self, obj):
+        ticket = obj.incident or obj.service_request
+        return (
+            ticket.ticket_number
+            if obj.incident_id
+            else ticket.ticketNumber
+        )
+
+    @extend_schema_field(serializers.CharField())
+    def get_ticket_title(self, obj):
+        if obj.incident_id:
+            return obj.incident.title
+        ticket = obj.service_request
+        return ticket.title or ticket.category
+
+    @extend_schema_field(serializers.CharField())
+    def get_requested_by_name(self, obj):
+        return display_name(obj.requested_by)
+
+
+class RequisitionPagination(PageNumberPagination):
+    page_size = 10
+    page_size_query_param = "page_size"
+    max_page_size = 100
+
+
+class RequisitionDecisionSerializer(serializers.Serializer):
+    action = serializers.ChoiceField(
+        choices=(("APPROVE", "Approve"), ("REJECT", "Reject"))
+    )
+    reason = serializers.CharField(
+        required=False,
+        allow_blank=False,
+        trim_whitespace=True,
+        max_length=2000,
+    )
+
+    def validate(self, attrs):
+        if attrs["action"] == "REJECT" and not attrs.get("reason"):
+            raise serializers.ValidationError(
+                {"reason": ["Enter a reason for rejecting this requisition."]}
+            )
+        return attrs
+
+
+class PendingRequisitionQueueView(APIView):
+    permission_classes = [CanReviewRequisitions]
+
+    @extend_schema(
+        tags=["Requisitions"],
+        summary="List pending requisitions for the Department Supervisor",
+        responses={200: PendingRequisitionSerializer(many=True)},
+    )
+    def get(self, request):
+        profile, _ = get_queue_scope(request.user)
+        queryset = (
+            PurchaseRequisition.objects.filter(
+                status=PurchaseRequisition.STATUS_PENDING,
+                campus_id=profile.campus_id,
+                department_id=profile.department_id,
+            )
+            .select_related(
+                "incident",
+                "service_request",
+                "requested_by__profile",
+            )
+            .order_by("-created_at", "-id")
+        )
+        paginator = RequisitionPagination()
+        page = paginator.paginate_queryset(queryset, request, view=self)
+        serializer = PendingRequisitionSerializer(page, many=True)
+        return paginator.get_paginated_response(serializer.data)
+
+
+def configured_approval_limit(requisition):
+    """Return the configured limit, or None until management sets policy."""
+
+    return None
+
+
+class RequisitionDecisionView(APIView):
+    permission_classes = [CanReviewRequisitions]
+
+    @extend_schema(
+        tags=["Requisitions"],
+        summary="Approve or reject a pending purchase requisition",
+        request=RequisitionDecisionSerializer,
+        responses={
+            200: OpenApiResponse(description="Requisition decision recorded."),
+            400: OpenApiResponse(description="Invalid action or rejection reason."),
+            403: OpenApiResponse(description="Not a Department Supervisor."),
+            404: OpenApiResponse(description="Requisition not found in scope."),
+            409: OpenApiResponse(
+                description="Already decided or approval policy is unconfigured."
+            ),
+        },
+    )
+    def post(self, request, pk):
+        serializer = RequisitionDecisionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        action = serializer.validated_data["action"]
+        reason = serializer.validated_data.get("reason", "")
+        profile, _ = get_queue_scope(request.user)
+        base_queryset = PurchaseRequisition.objects.filter(
+            pk=pk,
+            campus_id=profile.campus_id,
+            department_id=profile.department_id,
+        )
+
+        with transaction.atomic():
+            requisition = (
+                base_queryset.select_for_update()
+                .select_related("incident", "service_request", "requested_by")
+                .first()
+            )
+            if requisition is None:
+                return Response(
+                    {"detail": "Requisition not found."},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            if requisition.status != PurchaseRequisition.STATUS_PENDING:
+                return Response(
+                    {"detail": "This requisition has already been decided."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+
+            if action == "APPROVE":
+                limit = configured_approval_limit(requisition)
+                if limit is None:
+                    return Response(
+                        {
+                            "detail": (
+                                "Approval is unavailable until management "
+                                "configures the requisition approval limit."
+                            )
+                        },
+                        status=status.HTTP_409_CONFLICT,
+                    )
+                if requisition.estimated_cost > limit:
+                    return Response(
+                        {
+                            "detail": (
+                                "This requisition exceeds the supervisor's "
+                                "approval limit and cannot be approved here."
+                            )
+                        },
+                        status=status.HTTP_409_CONFLICT,
+                    )
+                new_status = PurchaseRequisition.STATUS_APPROVED
+                audit_action = PurchaseRequisitionAuditEntry.ACTION_APPROVED
+            else:
+                new_status = PurchaseRequisition.STATUS_REJECTED
+                audit_action = PurchaseRequisitionAuditEntry.ACTION_REJECTED
+
+            updated = base_queryset.filter(
+                status=PurchaseRequisition.STATUS_PENDING
+            ).update(status=new_status)
+            if not updated:
+                return Response(
+                    {"detail": "This requisition has already been decided."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+
+            entry = PurchaseRequisitionAuditEntry.objects.create(
+                requisition=requisition,
+                actor=request.user,
+                action=audit_action,
+                reason=reason,
+            )
+            if requisition.requested_by is not None:
+                ticket_number = (
+                    requisition.incident.ticket_number
+                    if requisition.incident_id
+                    else requisition.service_request.ticketNumber
+                )
+                create_requisition_decision_notification(
+                    user=requisition.requested_by,
+                    ticket_number=ticket_number,
+                    requisition_id=requisition.pk,
+                    item=requisition.item,
+                    estimated_cost=requisition.estimated_cost,
+                    decision=new_status,
+                    reason=reason,
+                )
+
+        return Response(
+            {
+                "id": requisition.pk,
+                "status": new_status,
+                "decision": audit_action,
+                "decided_by_id": request.user.pk,
+                "decided_by_name": display_name(request.user),
+                "decided_at": entry.created_at,
+                "rejection_reason": reason if action == "REJECT" else "",
+            }
+        )
 
 
 class TicketRequisitionView(APIView):
