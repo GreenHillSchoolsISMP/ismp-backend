@@ -37,6 +37,7 @@ from ismp.ticket_assignment import (
     ReassignTicketView,
     SelfAssignTicketView,
 )
+from ismp.ticket_priority import TicketPriorityChangeView
 
 urlpatterns = [
     path(
@@ -290,6 +291,11 @@ urlpatterns = [
         "technician/tickets/<str:ticket_number>/reassign/",
         ReassignTicketView.as_view(),
         name="ticket-reassign",
+    ),
+    path(
+        "technician/tickets/<str:ticket_number>/priority/",
+        TicketPriorityChangeView.as_view(),
+        name="ticket-priority-update",
     ),
     path(
         "technician/tickets/<str:ticket_number>/notes/",
