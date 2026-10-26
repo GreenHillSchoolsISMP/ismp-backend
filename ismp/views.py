@@ -964,6 +964,13 @@ def download_service_request_attachment(request, attachment_id):
 @extend_schema(
     tags=["Tickets"],
     operation_id="get_attachment_rules",
+    summary="Accepted attachment file types and limits",
+    description=(
+        "Lists the file extensions, MIME types and limits accepted for "
+        "incident and service request attachments. Use `accept` as the "
+        "`accept` attribute of the file input. Rejected uploads return "
+        "400 with the reason under `attachments`."
+    ),
     responses={200: OpenApiTypes.OBJECT},
 )
 @api_view(["GET"])
