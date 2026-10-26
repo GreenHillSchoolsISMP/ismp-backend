@@ -74,6 +74,7 @@ def test_openapi_schema_groups_endpoints_by_resource():
         "FAQs",
         "Settings",
         "Tickets",
+        "Requisitions",
         "RCAs",
         "Routing Rules",
         "SLA Targets",
@@ -366,3 +367,16 @@ def test_openapi_schema_documents_requisitions_endpoint():
 
     assert "get" in requisitions
     assert "post" in requisitions
+
+
+@pytest.mark.django_db
+def test_openapi_schema_documents_requisition_review_endpoints():
+    response = APIClient().get("/schema/", HTTP_ACCEPT="application/json")
+
+    assert response.status_code == 200
+    paths = response.json()["paths"]
+    assert "get" in paths["/api/v1/technician/requisitions/pending/"]
+    decision = paths["/api/v1/technician/requisitions/{id}/decision/"]["post"]
+    assert "requestBody" in decision
+    assert "200" in decision["responses"]
+    assert "409" in decision["responses"]
