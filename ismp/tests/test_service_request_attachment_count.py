@@ -47,3 +47,17 @@ def test_history_list_reports_the_attachment_count():
 
     assert rows["REQ-COUNT-0001"]["attachment_count"] == 1
     assert rows["REQ-COUNT-0002"]["attachment_count"] == 0
+
+
+@pytest.mark.django_db
+def test_details_endpoint_reports_the_attachment_count():
+    user = User.objects.create_user(username="detail_user", password="x")
+    ticket = make_request(user, "REQ-COUNT-0003")
+    add_attachment(ticket)
+    client = APIClient()
+    client.force_authenticate(user=user)
+
+    response = client.get(f"{HISTORY_URL}REQ-COUNT-0003/")
+
+    assert response.status_code == 200
+    assert response.data["attachment_count"] == 1
