@@ -31,6 +31,7 @@ from ismp.rca import (
     RcaSubmitView,
 )
 from ismp.requisitions import TicketRequisitionView
+from ismp.capital_approvals import CapitalRequisitionListView
 from ismp.ticket_assignment import (
     AcceptTicketView,
     EligibleTechniciansView,
@@ -306,6 +307,7 @@ urlpatterns = [
         TicketRequisitionView.as_view(),
         name="technician-ticket-requisitions",
     ),
+    path("procurement/capital/", CapitalRequisitionListView.as_view(), name="capital-requisition-list"),
     path("rcas/", RcaListCreateView.as_view(), name="rca-list"),
     path("rcas/<int:pk>/", RcaDetailView.as_view(), name="rca-detail"),
     path("rcas/<int:pk>/submit/", RcaSubmitView.as_view(), name="rca-submit"),
