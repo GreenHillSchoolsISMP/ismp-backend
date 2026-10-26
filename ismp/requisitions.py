@@ -27,6 +27,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from ismp.accounts import create_approval_request_notification
 from ismp.campus_queue import ROLE_OFFICER, ROLE_SUPERVISOR, get_queue_scope
+from ismp.capital import is_capital
 from ismp.models import PurchaseRequisition, UserProfile
 
 
@@ -152,6 +153,7 @@ class RequisitionSerializer(serializers.ModelSerializer):
             "item",
             "quantity",
             "estimated_cost",
+            "is_capital",
             "justification",
             "status",
             "status_label",
@@ -161,7 +163,7 @@ class RequisitionSerializer(serializers.ModelSerializer):
             "requested_by_name",
             "created_at",
         ]
-        read_only_fields = ["id", "status", "created_at"]
+        read_only_fields = ["id", "status", "is_capital", "created_at"]
 
     @extend_schema_field(serializers.CharField())
     def get_status_label(self, obj):
@@ -295,6 +297,9 @@ class TicketRequisitionView(APIView):
                     notify_requester(kind, ticket, PENDING_PARTS, "")
                 requisition = serializer.save(
                     requested_by=request.user,
+                    is_capital=is_capital(
+                        serializer.validated_data["estimated_cost"]
+                    ),
                     campus=ticket.campus,
                     department=ticket.department,
                     **owner,
