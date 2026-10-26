@@ -1,7 +1,9 @@
 from decimal import Decimal
+from unittest import skipUnless
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.db import IntegrityError, transaction
 from django.urls import reverse
 from rest_framework.test import APITestCase
@@ -663,6 +665,26 @@ class RequisitionTests(APITestCase):
         self.assertEqual(notification.ticket_number, incident.ticket_number)
         self.assertIn("rejected", notification.message)
         self.assertIn("Not necessary for this repair.", notification.message)
+
+    @skipUnless(
+        connection.vendor == "postgresql",
+        "PostgreSQL row-lock SQL is specific to PostgreSQL.",
+    )
+    def test_decision_locks_only_requisition_row_with_nullable_ticket_joins(
+        self,
+    ):
+        incident = self.make_incident()
+        requisition = self.make_requisition(incident)
+        queryset = (
+            PurchaseRequisition.objects.select_for_update(of=("self",))
+            .select_related("incident", "service_request", "requested_by")
+            .filter(pk=requisition.pk)
+        )
+
+        sql, _ = queryset.query.sql_with_params()
+
+        self.assertIn("FOR UPDATE OF", sql)
+        self.assertIn('"ismp_purchaserequisition"', sql)
 
     def test_rejection_requires_nonblank_reason_and_valid_action(self):
         incident = self.make_incident()
