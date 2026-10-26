@@ -61,3 +61,20 @@ def test_details_endpoint_reports_the_attachment_count():
 
     assert response.status_code == 200
     assert response.data["attachment_count"] == 1
+
+
+@pytest.mark.django_db
+def test_ticket_list_reports_the_attachment_count():
+    user = User.objects.create_user(username="ticket_list_user", password="x")
+    with_file = make_request(user, "REQ-COUNT-0101")
+    make_request(user, "REQ-COUNT-0102")
+    add_attachment(with_file)
+    client = APIClient()
+    client.force_authenticate(user=user)
+
+    response = client.get("/api/v1/tickets/")
+
+    assert response.status_code == 200
+    rows = {row["id"]: row for row in response.data["results"]}
+    assert rows["REQ-COUNT-0101"]["attachment_count"] == 1
+    assert rows["REQ-COUNT-0102"]["attachment_count"] == 0
