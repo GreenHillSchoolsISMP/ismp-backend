@@ -337,6 +337,10 @@ class ServiceRequestHistorySerializer(serializers.ModelSerializer):
         read_only=True,
         allow_null=True,
     )
+    attachment_count = serializers.IntegerField(
+        read_only=True,
+        default=0,
+    )
 
     class Meta:
         model = ServiceRequest
@@ -346,6 +350,7 @@ class ServiceRequestHistorySerializer(serializers.ModelSerializer):
             "createdAt",
             "campus_name",
             "status",
+            "attachment_count",
         ]
 
 

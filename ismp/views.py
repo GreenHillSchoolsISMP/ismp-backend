@@ -5,7 +5,7 @@ from typing import ClassVar
 
 from django.contrib.auth import get_user_model
 from django.db import DatabaseError, IntegrityError
-from django.db.models import ProtectedError, Q
+from django.db.models import ProtectedError, Q, Count
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -601,6 +601,8 @@ class ServiceRequestHistoryView(APIView):
         ).select_related(
             "service",
             "campus",
+        ).annotate(
+            attachment_count=Count("attachments"),
         ).order_by("-createdAt", "-id")
 
         status_filter = request.query_params.get(
