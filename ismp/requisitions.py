@@ -340,7 +340,7 @@ class RequisitionDecisionView(APIView):
 
         with transaction.atomic():
             requisition = (
-                base_queryset.select_for_update()
+                base_queryset.select_for_update(of=("self",))
                 .select_related("incident", "service_request", "requested_by")
                 .first()
             )
