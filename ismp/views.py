@@ -962,7 +962,7 @@ def download_service_request_attachment(request, attachment_id):
     return response
 
 @extend_schema(
-    tags=["Attachments"],
+    tags=["Tickets"],
     operation_id="get_attachment_rules",
     responses={200: OpenApiTypes.OBJECT},
 )
