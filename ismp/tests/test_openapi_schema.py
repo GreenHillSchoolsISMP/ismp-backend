@@ -21,6 +21,22 @@ def test_openapi_schema_contains_incident_submission_endpoint():
 
 
 @pytest.mark.django_db
+def test_openapi_schema_documents_ticket_priority_endpoint():
+    response = APIClient().get(
+        "/schema/",
+        HTTP_ACCEPT="application/json",
+    )
+
+    assert response.status_code == 200
+    priority_endpoint = response.json()["paths"][
+        "/api/v1/technician/tickets/{ticket_number}/priority/"
+    ]["patch"]
+    assert priority_endpoint["tags"] == ["Tickets"]
+    assert "requestBody" in priority_endpoint
+    assert "200" in priority_endpoint["responses"]
+
+
+@pytest.mark.django_db
 def test_openapi_schema_documents_help_and_department_subcategory_endpoints():
     response = APIClient().get(
         "/schema/",
