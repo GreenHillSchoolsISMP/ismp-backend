@@ -39,6 +39,10 @@ OFFICE_REQUIRED_MEMBERS = {
 MAX_ATTACHMENTS = 5
 MAX_TOTAL_ATTACHMENT_SIZE = 100 * 1024 * 1024
 
+def accepted_extensions_label():
+    """Human-readable list of accepted extensions, e.g. "JPG, PNG, PDF"."""
+    return ", ".join(ext.lstrip(".").upper() for ext in ALLOWED_FILE_TYPES)
+
 
 def validate_file(file):
     """Validate upload size, extension, MIME type and file contents."""
@@ -51,8 +55,8 @@ def validate_file(file):
 
     if expected_type is None or file.content_type != expected_type[0]:
         raise ValidationError(
-            "Invalid file type. Only images, PDFs, Word, Excel and "
-            "PowerPoint documents are allowed."
+            "Invalid file type. Accepted files: "
+            f"{accepted_extensions_label()}."
         )
 
     signature = expected_type[1]

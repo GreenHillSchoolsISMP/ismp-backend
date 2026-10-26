@@ -223,3 +223,19 @@ def test_attachment_rules_accept_string_lists_every_type():
 
     for extension in ALLOWED_FILE_TYPES:
         assert extension in accept
+
+def test_invalid_file_type_error_lists_accepted_files():
+    uploaded_file = SimpleUploadedFile(
+        "evidence.exe",
+        b"%PDF-1.7\n",
+        content_type="application/pdf",
+    )
+
+    with pytest.raises(ValidationError) as error:
+        validate_file(uploaded_file)
+
+    message = str(error.value)
+    assert "Invalid file type" in message
+
+    for extension in ALLOWED_FILE_TYPES:
+        assert extension.lstrip(".").upper() in message
