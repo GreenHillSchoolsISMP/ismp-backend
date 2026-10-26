@@ -1667,10 +1667,12 @@ class MyTicketListView(APIView):
         include_binned = request.query_params.get("bin") in {"1", "true"}
         incidents = Incident.objects.select_related(
             "department", "category", "subcategory", "campus"
-        ).filter(owned_tickets_query(request, user))
+        ).filter(owned_tickets_query(request, user)).annotate(
+            attachment_count=Count("attachments", distinct=True)
+        )
         service_tickets = ServiceRequest.objects.select_related("service").filter(
             owned_tickets_query(request, user)
-        )
+        ).annotate(attachment_count=Count("attachments", distinct=True))
         if not include_binned:
             incidents = incidents.filter(deleted_at__isnull=True)
             service_tickets = service_tickets.filter(deleted_at__isnull=True)
@@ -1701,6 +1703,7 @@ def serialize_bin_incident(incident):
         "status": incident.status,
         "createdAt": incident.created_at,
         "deletedAt": incident.deleted_at,
+        "attachment_count": attachment_total(incident),
     }
 
 '''
@@ -1721,7 +1724,16 @@ def serialize_bin_ticket(ticket):
         "status": ticket.status,
         "createdAt": ticket.createdAt,
         "deletedAt": ticket.deleted_at,
+        "attachment_count": attachment_total(ticket),
     }
+
+
+def attachment_total(record):
+    """Return the attachment count, using the query's count if present."""
+    counted = getattr(record, "attachment_count", None)
+    if counted is not None:
+        return counted
+    return record.attachments.count()
 
 
 class ServiceDetailView(APIView):
