@@ -581,9 +581,8 @@ class WorkNote(models.Model):
 class PurchaseRequisition(models.Model):
     """A request to buy parts or supplies for a ticket (CA-05).
 
-    Created by a Campus Action Officer. It is routed to the Campus Lead
-    (Department Supervisor) of the ticket's campus and department, who
-    approve or reject it in a later story.
+    Created by a Campus Action Officer. It is routed to the Department
+    Supervisor of the ticket's campus and department.
     """
 
     STATUS_PENDING = "PENDING_APPROVAL"
@@ -690,6 +689,51 @@ class PurchaseRequisition(models.Model):
 
     def __str__(self):
         return f"Requisition #{self.pk}: {self.item}"
+
+
+class PurchaseRequisitionAuditEntry(models.Model):
+    """Append-only decision history for one purchase requisition."""
+
+    ACTION_APPROVED = "APPROVED"
+    ACTION_REJECTED = "REJECTED"
+    ACTION_CHOICES = (
+        (ACTION_APPROVED, "Approved"),
+        (ACTION_REJECTED, "Rejected"),
+    )
+
+    requisition = models.ForeignKey(
+        PurchaseRequisition,
+        on_delete=models.PROTECT,
+        related_name="audit_entries",
+    )
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="requisition_audit_entries",
+        null=True,
+        blank=True,
+    )
+    action = models.CharField(max_length=20, choices=ACTION_CHOICES)
+    reason = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Purchase requisition audit entry"
+        verbose_name_plural = "Purchase requisition audit entries"
+        ordering = ["created_at", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["requisition"],
+                condition=models.Q(
+                    action__in=["APPROVED", "REJECTED"]
+                ),
+                name="one_requisition_decision",
+            )
+        ]
+
+    def __str__(self):
+        return f"Requisition audit #{self.pk}: {self.action}"
+
 
 class TicketAuditEntry(models.Model):
     """One recorded change to a ticket (CA-02 onwards).

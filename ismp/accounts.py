@@ -290,6 +290,29 @@ def create_approval_request_notification(
         ticket_number=ticket_number or "",
     )
 
+
+def create_requisition_decision_notification(
+    user, ticket_number, requisition_id, item, estimated_cost, decision,
+    reason="",
+):
+    """Tell the technician who raised a requisition about its decision."""
+
+    message = (
+        f"Requisition #{requisition_id} for {item} "
+        f"(estimated cost {estimated_cost:,.2f}) was {decision.lower()}."
+    )
+    if reason:
+        message += f" Reason: {reason}"
+
+    return Notification.objects.create(
+        user=user,
+        kind="ticket",
+        title=f"Requisition #{requisition_id} {decision.lower()}",
+        message=message,
+        ticket_number=ticket_number or "",
+    )
+
+
 def forbidden_profile_changes(profile, data):
     """Field errors for a profile update that would grant or move access.
 
@@ -320,5 +343,4 @@ def forbidden_profile_changes(profile, data):
                 ]
 
     return errors
-
 

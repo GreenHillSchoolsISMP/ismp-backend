@@ -13,6 +13,7 @@ from ismp.models import (
     Incident,
     Notification,
     PurchaseRequisition,
+    PurchaseRequisitionAuditEntry,
     ServiceRequest,
     Subcategory,
     UserProfile,
@@ -94,8 +95,8 @@ class RequisitionTests(APITestCase):
             else {"service_request": ticket}
         )
         return PurchaseRequisition.objects.create(
-            campus=self.campus,
-            department=self.department,
+            campus=ticket.campus,
+            department=ticket.department,
             requested_by=self.officer,
             item=item,
             quantity=1,
@@ -569,3 +570,258 @@ class RequisitionTests(APITestCase):
         body = response.content.decode()
         self.assertNotIn("ALERT-SECRET-ITEM-9z8y", body)
         self.assertNotIn("Approval needed", body)
+
+    # --- Department Supervisor review --------------------------------
+
+    def decision_url(self, requisition):
+        return reverse("requisition-decision", args=[requisition.pk])
+
+    def test_pending_queue_is_paginated_and_limited_to_supervisor_scope(self):
+        lead = self.make_lead("queue_lead")
+        incident = self.make_incident()
+        local_pending = self.make_requisition(incident)
+        hidden_campus = self.make_requisition(
+            self.make_incident(ticket_number="INC-20261024-0003")
+        )
+        hidden_campus.campus = self.other_campus
+        hidden_campus.save(update_fields=["campus"])
+        hidden_department = self.make_requisition(
+            self.make_incident(ticket_number="INC-20261024-0004")
+        )
+        hidden_department.department = self.other_department
+        hidden_department.save(update_fields=["department"])
+        decided = self.make_requisition(incident, status="REJECTED")
+
+        self.client.force_authenticate(lead)
+        response = self.client.get(reverse("pending-requisition-queue"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(
+            [item["id"] for item in response.data["results"]],
+            [local_pending.pk],
+        )
+        result = response.data["results"][0]
+        self.assertEqual(result["ticket_number"], incident.ticket_number)
+        self.assertEqual(result["item"], local_pending.item)
+        self.assertEqual(result["justification"], local_pending.justification)
+        self.assertEqual(result["estimated_cost"], "10.00")
+        self.assertEqual(result["requested_by_id"], self.officer.pk)
+        self.assertIn("created_at", result)
+        self.assertNotIn(
+            decided.pk,
+            [item["id"] for item in response.data["results"]],
+        )
+
+    def test_only_department_supervisors_can_view_the_pending_queue(self):
+        self.client.force_authenticate(self.officer)
+        self.assertEqual(
+            self.client.get(reverse("pending-requisition-queue")).status_code,
+            403,
+        )
+
+        head = make_user(
+            "queue_head",
+            "Department Head",
+            None,
+            self.department,
+        )
+        self.client.force_authenticate(head)
+        self.assertEqual(
+            self.client.get(reverse("pending-requisition-queue")).status_code,
+            403,
+        )
+
+    def test_supervisor_can_reject_and_audit_notifies_requesting_technician(self):
+        incident = self.make_incident()
+        requisition = self.make_requisition(incident)
+        lead = self.make_lead("decision_lead")
+        self.client.force_authenticate(lead)
+
+        response = self.client.post(
+            self.decision_url(requisition),
+            {"action": "REJECT", "reason": "Not necessary for this repair."},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        requisition.refresh_from_db()
+        self.assertEqual(requisition.status, PurchaseRequisition.STATUS_REJECTED)
+        self.assertEqual(incident.status, "OPEN")
+        entry = requisition.audit_entries.get()
+        self.assertEqual(entry.actor, lead)
+        self.assertEqual(entry.action, PurchaseRequisitionAuditEntry.ACTION_REJECTED)
+        self.assertEqual(entry.reason, "Not necessary for this repair.")
+        self.assertIsNotNone(entry.created_at)
+        self.assertEqual(response.data["decided_by_id"], lead.pk)
+        self.assertEqual(response.data["decided_at"], entry.created_at)
+        self.assertEqual(
+            Notification.objects.filter(user=self.officer).count(),
+            1,
+        )
+        notification = Notification.objects.get(user=self.officer)
+        self.assertEqual(notification.ticket_number, incident.ticket_number)
+        self.assertIn("rejected", notification.message)
+        self.assertIn("Not necessary for this repair.", notification.message)
+
+    def test_rejection_requires_nonblank_reason_and_valid_action(self):
+        incident = self.make_incident()
+        requisition = self.make_requisition(incident)
+        lead = self.make_lead("validation_lead")
+        self.client.force_authenticate(lead)
+
+        for payload in (
+            {"action": "REJECT"},
+            {"action": "REJECT", "reason": "   "},
+            {"action": "INVALID", "reason": "No"},
+        ):
+            with self.subTest(payload=payload):
+                response = self.client.post(
+                    self.decision_url(requisition),
+                    payload,
+                    format="json",
+                )
+                self.assertEqual(response.status_code, 400)
+
+        requisition.refresh_from_db()
+        self.assertEqual(requisition.status, PurchaseRequisition.STATUS_PENDING)
+        self.assertFalse(requisition.audit_entries.exists())
+        self.assertFalse(Notification.objects.filter(user=self.officer).exists())
+
+    def test_approval_fails_safely_until_management_configures_policy(self):
+        incident = self.make_incident()
+        requisition = self.make_requisition(incident)
+        lead = self.make_lead("unconfigured_lead")
+        self.client.force_authenticate(lead)
+
+        response = self.client.post(
+            self.decision_url(requisition),
+            {"action": "APPROVE"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("management configures", response.data["detail"])
+        requisition.refresh_from_db()
+        self.assertEqual(requisition.status, PurchaseRequisition.STATUS_PENDING)
+        self.assertFalse(requisition.audit_entries.exists())
+        self.assertFalse(Notification.objects.filter(user=self.officer).exists())
+
+    def test_configured_limit_allows_in_limit_approval(self):
+        incident = self.make_incident()
+        requisition = self.make_requisition(incident)
+        lead = self.make_lead("configured_lead")
+        self.client.force_authenticate(lead)
+
+        with patch(
+            "ismp.requisitions.configured_approval_limit",
+            return_value=Decimal("10.00"),
+        ):
+            response = self.client.post(
+                self.decision_url(requisition),
+                {"action": "APPROVE"},
+                format="json",
+            )
+
+        self.assertEqual(response.status_code, 200)
+        requisition.refresh_from_db()
+        self.assertEqual(requisition.status, PurchaseRequisition.STATUS_APPROVED)
+        entry = requisition.audit_entries.get()
+        self.assertEqual(entry.actor, lead)
+        self.assertEqual(entry.action, PurchaseRequisitionAuditEntry.ACTION_APPROVED)
+        self.assertEqual(entry.reason, "")
+        self.assertIsNotNone(entry.created_at)
+        self.assertEqual(Notification.objects.filter(user=self.officer).count(), 1)
+
+    def test_configured_limit_blocks_above_limit_approval(self):
+        incident = self.make_incident()
+        requisition = self.make_requisition(incident)
+        lead = self.make_lead("limit_lead")
+        self.client.force_authenticate(lead)
+
+        with patch(
+            "ismp.requisitions.configured_approval_limit",
+            return_value=Decimal("9.99"),
+        ):
+            response = self.client.post(
+                self.decision_url(requisition),
+                {"action": "APPROVE"},
+                format="json",
+            )
+
+        self.assertEqual(response.status_code, 409)
+        requisition.refresh_from_db()
+        self.assertEqual(requisition.status, PurchaseRequisition.STATUS_PENDING)
+        self.assertFalse(requisition.audit_entries.exists())
+        self.assertFalse(Notification.objects.filter(user=self.officer).exists())
+
+    def test_decision_endpoint_hides_requisitions_outside_supervisor_scope(self):
+        other_campus_ticket = self.make_incident(campus=self.other_campus)
+        other_campus_requisition = self.make_requisition(other_campus_ticket)
+        other_department_ticket = self.make_incident(
+            department=self.other_department,
+            ticket_number="INC-20261024-0005",
+        )
+        other_department_requisition = self.make_requisition(
+            other_department_ticket
+        )
+        lead = self.make_lead("scope_lead")
+        self.client.force_authenticate(lead)
+
+        for requisition in (
+            other_campus_requisition,
+            other_department_requisition,
+        ):
+            with self.subTest(requisition=requisition.pk):
+                response = self.client.post(
+                    self.decision_url(requisition),
+                    {"action": "REJECT", "reason": "Outside my scope."},
+                    format="json",
+                )
+                self.assertEqual(response.status_code, 404)
+                requisition.refresh_from_db()
+                self.assertEqual(
+                    requisition.status,
+                    PurchaseRequisition.STATUS_PENDING,
+                )
+                self.assertFalse(requisition.audit_entries.exists())
+
+    def test_repeat_decision_is_conflict_and_does_not_duplicate_history(self):
+        incident = self.make_incident()
+        requisition = self.make_requisition(incident)
+        lead = self.make_lead("repeat_lead")
+        self.client.force_authenticate(lead)
+        payload = {"action": "REJECT", "reason": "Duplicate test."}
+
+        first = self.client.post(
+            self.decision_url(requisition), payload, format="json"
+        )
+        second = self.client.post(
+            self.decision_url(requisition), payload, format="json"
+        )
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 409)
+        self.assertEqual(requisition.audit_entries.count(), 1)
+        self.assertEqual(Notification.objects.filter(user=self.officer).count(), 1)
+
+    def test_notification_failure_rolls_back_requisition_decision_and_audit(self):
+        incident = self.make_incident()
+        requisition = self.make_requisition(incident)
+        lead = self.make_lead("rollback_lead")
+        self.client.force_authenticate(lead)
+
+        with patch(
+            "ismp.requisitions.create_requisition_decision_notification",
+            side_effect=RuntimeError("notification failed"),
+        ):
+            with self.assertRaises(RuntimeError):
+                self.client.post(
+                    self.decision_url(requisition),
+                    {"action": "REJECT", "reason": "Rollback test."},
+                    format="json",
+                )
+
+        requisition.refresh_from_db()
+        self.assertEqual(requisition.status, PurchaseRequisition.STATUS_PENDING)
+        self.assertFalse(requisition.audit_entries.exists())
