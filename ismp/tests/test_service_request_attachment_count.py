@@ -1,0 +1,49 @@
+import pytest
+from django.contrib.auth.models import User
+from rest_framework.test import APIClient
+
+from ismp.models import ServiceRequest, ServiceRequestAttachment
+
+HISTORY_URL = "/api/v1/service-requests/"
+
+
+def make_request(user, number):
+    return ServiceRequest.objects.create(
+        ticketNumber=number,
+        ticket_type="SERVICE",
+        requester=user,
+        category="General",
+        description="Attachment count test",
+        reportedBy="Count Test User",
+    )
+
+
+def add_attachment(ticket, name="badge.png"):
+    return ServiceRequestAttachment.objects.create(
+        ticket=ticket,
+        file=f"service-request-evidence/{name}",
+        original_name=name,
+        content_type="image/png",
+        size=70,
+    )
+
+
+def list_rows(user):
+    client = APIClient()
+    client.force_authenticate(user=user)
+    response = client.get(HISTORY_URL)
+    assert response.status_code == 200
+    return {row["ticketNumber"]: row for row in response.data["results"]}
+
+
+@pytest.mark.django_db
+def test_history_list_reports_the_attachment_count():
+    user = User.objects.create_user(username="count_user", password="x")
+    with_file = make_request(user, "REQ-COUNT-0001")
+    make_request(user, "REQ-COUNT-0002")
+    add_attachment(with_file)
+
+    rows = list_rows(user)
+
+    assert rows["REQ-COUNT-0001"]["attachment_count"] == 1
+    assert rows["REQ-COUNT-0002"]["attachment_count"] == 0
