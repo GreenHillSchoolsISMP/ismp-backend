@@ -453,8 +453,10 @@ class TicketSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {
                     "attachments": [
-                        "Supporting documents can only be uploaded"
+                        (
+                        "Supporting documents can only be uploaded "
                         "with service requests."
+                        )
                     ]
                 }
             )
