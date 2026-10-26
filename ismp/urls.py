@@ -110,6 +110,11 @@ urlpatterns = [
         name="service-request-attachment-download",
     ),
     path(
+        "attachments/rules/",
+        views.attachment_rules_view,
+        name="attachment-rules",
+    ),
+    path(
         "tickets/track/<str:ticket_number>/",
         views.track_ticket,
         name="track-ticket",
