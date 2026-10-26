@@ -78,3 +78,57 @@ def test_ticket_list_reports_the_attachment_count():
     rows = {row["id"]: row for row in response.data["results"]}
     assert rows["REQ-COUNT-0101"]["attachment_count"] == 1
     assert rows["REQ-COUNT-0102"]["attachment_count"] == 0
+
+
+@pytest.mark.django_db
+def test_ticket_list_reports_the_attachment_count_for_incidents():
+    from ismp.models import (
+        Campus,
+        Category,
+        Incident,
+        IncidentAttachment,
+        Subcategory,
+    )
+
+    user = User.objects.create_user(username="incident_list_user", password="x")
+    campus = Campus.objects.create(name="Count Campus", location="Kampala")
+    category = Category.objects.create(name="Count category")
+    subcategory = Subcategory.objects.create(
+        category=category,
+        name="Count subcategory",
+        priority="P3",
+        sla="4 hours",
+    )
+
+    def make_incident(number):
+        return Incident.objects.create(
+            requester=user,
+            category=category,
+            subcategory=subcategory,
+            campus=campus,
+            title="Count incident",
+            location="Block A",
+            description="Test",
+            priority="P3",
+            sla="4 hours",
+            ticket_number=number,
+        )
+
+    with_file = make_incident("INC-COUNT-0001")
+    make_incident("INC-COUNT-0002")
+    IncidentAttachment.objects.create(
+        incident=with_file,
+        file="incident-evidence/photo.png",
+        original_name="photo.png",
+        content_type="image/png",
+        size=70,
+    )
+    client = APIClient()
+    client.force_authenticate(user=user)
+
+    response = client.get("/api/v1/tickets/")
+
+    assert response.status_code == 200
+    rows = {row["id"]: row for row in response.data["results"]}
+    assert rows["INC-COUNT-0001"]["attachment_count"] == 1
+    assert rows["INC-COUNT-0002"]["attachment_count"] == 0
