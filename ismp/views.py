@@ -2,6 +2,7 @@
 import logging
 from datetime import timedelta
 from typing import ClassVar
+from ismp.filevalidation import attachment_rules
 
 from django.contrib.auth import get_user_model
 from django.db import DatabaseError, IntegrityError
@@ -962,6 +963,27 @@ def download_service_request_attachment(request, attachment_id):
     response["X-Content-Type-Options"] = "nosniff"
     return response
 
+@extend_schema(
+    tags=["Tickets"],
+    operation_id="get_attachment_rules",
+    summary="Accepted attachment file types and limits",
+    description=(
+        "Lists the file extensions, MIME types and limits accepted for "
+        "incident and service request attachments. Use `accept` as the "
+        "`accept` attribute of the file input. Rejected uploads return "
+        "400 with the reason under `attachments`."
+    ),
+    responses={200: OpenApiTypes.OBJECT},
+)
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def attachment_rules_view(request):
+    """Return the file types and limits accepted for ticket attachments.
+
+    Used by incident and service-request forms to restrict the file picker
+    and to show users exactly which files the system accepts.
+    """
+    return Response(attachment_rules())
 
 '''
 This view allows users to list available services and create service tickets.
