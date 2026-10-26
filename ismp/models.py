@@ -589,8 +589,10 @@ class PurchaseRequisition(models.Model):
     STATUS_PENDING = "PENDING_APPROVAL"
     STATUS_APPROVED = "APPROVED"
     STATUS_REJECTED = "REJECTED"
+    STATUS_PENDING_EXECUTIVE = "PENDING_EXECUTIVE"
     STATUS_CHOICES = (
         (STATUS_PENDING, "Pending Approval"),
+        (STATUS_PENDING_EXECUTIVE, "Awaiting Executive Approval"),
         (STATUS_APPROVED, "Approved"),
         (STATUS_REJECTED, "Rejected"),
     )
@@ -643,6 +645,17 @@ class PurchaseRequisition(models.Model):
         choices=STATUS_CHOICES,
         default=STATUS_PENDING,
     )
+    # DH-04: capital (high-value) requisitions need Level 4 sign-off.
+    is_capital = models.BooleanField(default=False)
+    executive_decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="requisitions_decided",
+        null=True,
+        blank=True,
+    )
+    executive_decided_at = models.DateTimeField(null=True, blank=True)
+    executive_reason = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
