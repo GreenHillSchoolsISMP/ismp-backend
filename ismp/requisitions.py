@@ -33,7 +33,6 @@ from ismp.accounts import (
 )
 from ismp.campus_queue import ROLE_OFFICER, ROLE_SUPERVISOR, get_queue_scope
 from ismp.capital import is_capital
-from ismp.models import PurchaseRequisition, UserProfile
 from ismp.models import (
     PurchaseRequisition,
     PurchaseRequisitionAuditEntry,
