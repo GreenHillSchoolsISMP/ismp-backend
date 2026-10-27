@@ -345,6 +345,8 @@ def test_incident_and_service_results_share_one_shape(world, officer_client):
         "kind",
         "title",
         "status",
+        "state",
+        "state_label",
         "priority",
         "sla",
         "required_by",
@@ -361,7 +363,6 @@ def test_incident_and_service_results_share_one_shape(world, officer_client):
         "accepted_at",
         "created_at",
         "age_days",
-    
     }
     incident_item = by_number[number_of(incident)]
     service_item = by_number[number_of(service)]
@@ -734,3 +735,175 @@ def test_assigned_me_combines_with_other_filters(world, officer_client):
     response = get_queue(officer_client, assigned="me", status="OPEN")
 
     assert numbers(response) == [number_of(open_mine)]
+
+def test_queue_items_include_display_state(world, officer_client):
+    from ismp.models import Incident, ServiceRequest
+
+    incident = make_incident(world)
+    service = make_service(world)
+    Incident.objects.filter(pk=incident.pk).update(status="PENDING_PARTS")
+    ServiceRequest.objects.filter(pk=service.pk).update(status="RESOLVED")
+
+    response = get_queue(officer_client)
+    by_number = {item["ticket_number"]: item for item in response.data["results"]}
+
+    incident_item = by_number[number_of(incident)]
+    service_item = by_number[number_of(service)]
+
+    assert incident_item["status"] == "PENDING_PARTS"
+    assert incident_item["state"] == "IN_PROGRESS"
+    assert incident_item["state_label"] == "In Progress"
+    assert service_item["status"] == "RESOLVED"
+    assert service_item["state"] == "RESOLVED"
+    assert service_item["state_label"] == "Resolved"
+
+def test_state_filter_groups_waiting_statuses_under_in_progress(
+    world, officer_client
+):
+    in_progress = make_incident(world, status="IN_PROGRESS")
+    pending = make_incident(world, status="PENDING")
+    pending_parts = make_incident(world, status="PENDING_PARTS")
+    service_in_progress = make_service(world, status="IN_PROGRESS")
+    make_incident(world, status="OPEN")
+    make_incident(world, status="RESOLVED")
+
+    response = get_queue(officer_client, state="in_progress")
+
+    assert response.status_code == 200
+    assert set(numbers(response)) == {
+        number_of(in_progress),
+        number_of(pending),
+        number_of(pending_parts),
+        number_of(service_in_progress),
+    }
+
+
+def test_state_filter_open_includes_submitted_requests(world, officer_client):
+    open_incident = make_incident(world, status="OPEN")
+    submitted = make_service(world, status="SUBMITTED")
+    make_incident(world, status="IN_PROGRESS")
+
+    response = get_queue(officer_client, state="open")
+
+    assert set(numbers(response)) == {
+        number_of(open_incident),
+        number_of(submitted),
+    }
+
+
+def test_state_filter_closed_only_returns_incidents(world, officer_client):
+    closed = make_incident(world, status="CLOSED")
+    make_service(world, status="RESOLVED")
+    make_incident(world, status="OPEN")
+
+    response = get_queue(officer_client, state="closed")
+
+    assert numbers(response) == [number_of(closed)]
+
+
+def test_state_filter_accepts_several_states_and_hyphens(
+    world, officer_client
+):
+    open_incident = make_incident(world, status="OPEN")
+    resolved = make_incident(world, status="RESOLVED")
+    make_incident(world, status="IN_PROGRESS")
+
+    response = get_queue(officer_client, state="open,resolved")
+    assert set(numbers(response)) == {
+        number_of(open_incident),
+        number_of(resolved),
+    }
+
+    in_progress = make_incident(world, status="IN_PROGRESS")
+    response = get_queue(officer_client, state="in-progress")
+    assert number_of(in_progress) in numbers(response)
+
+
+def test_state_filter_combines_with_status_filter(world, officer_client):
+    make_incident(world, status="IN_PROGRESS")
+    pending_parts = make_incident(world, status="PENDING_PARTS")
+
+    response = get_queue(
+        officer_client, state="in_progress", status="pending_parts"
+    )
+
+    assert numbers(response) == [number_of(pending_parts)]
+
+
+def test_state_filter_rejects_unknown_state(world, officer_client):
+    response = get_queue(officer_client, state="finished")
+
+    assert response.status_code == 400
+    assert "state" in response.data
+
+def get_summary(client, **params):
+    return client.get(reverse("campus-queue-summary"), params)
+
+
+def state_counts(response):
+    return {item["state"]: item["count"] for item in response.data["states"]}
+
+
+def test_summary_counts_incidents_and_service_requests_by_state(
+    world, officer_client
+):
+    make_incident(world, status="OPEN")
+    make_incident(world, status="OPEN")
+    make_incident(world, status="PENDING_PARTS")
+    make_incident(world, status="RESOLVED")
+    make_incident(world, status="CLOSED")
+    make_service(world, status="SUBMITTED")
+    make_service(world, status="IN_PROGRESS")
+
+    response = get_summary(officer_client)
+
+    assert response.status_code == 200
+    assert response.data["total"] == 7
+    assert [item["state"] for item in response.data["states"]] == [
+        "OPEN",
+        "IN_PROGRESS",
+        "RESOLVED",
+        "CLOSED",
+    ]
+    assert state_counts(response) == {
+        "OPEN": 3,
+        "IN_PROGRESS": 2,
+        "RESOLVED": 1,
+        "CLOSED": 1,
+    }
+
+
+def test_summary_ignores_other_campuses_and_deleted_tickets(
+    world, officer_client
+):
+    from django.utils import timezone
+    from ismp.models import Incident
+
+    make_incident(world, status="OPEN")
+    make_incident(world, campus=world.campus_b, status="OPEN")
+    binned = make_incident(world, status="OPEN")
+    Incident.objects.filter(pk=binned.pk).update(deleted_at=timezone.now())
+
+    response = get_summary(officer_client)
+
+    assert state_counts(response)["OPEN"] == 1
+    assert response.data["total"] == 1
+
+
+def test_summary_can_count_only_my_tickets(world, officer_client):
+    make_incident(world, status="IN_PROGRESS", assigned_to=world.officer)
+    make_incident(world, status="IN_PROGRESS")
+
+    mine = get_summary(officer_client, assigned="me")
+    unassigned = get_summary(officer_client, assigned="unassigned")
+
+    assert state_counts(mine)["IN_PROGRESS"] == 1
+    assert state_counts(unassigned)["IN_PROGRESS"] == 1
+
+
+def test_summary_requires_queue_access():
+    from rest_framework.test import APIClient
+
+    response = APIClient().get(reverse("campus-queue-summary"))
+
+    assert response.status_code in (401, 403)

@@ -28,7 +28,12 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ismp.models import Incident, Subcategory, ServiceRequest
-
+from ismp.ticket_state import (
+    STATE_ORDER,
+    get_state,
+    get_state_label,
+    statuses_for_states,
+)
 # --- Roles ------------------------------------------------------------------
 
 ROLE_OFFICER = "Campus Action Officer"
@@ -48,6 +53,7 @@ QUEUE_ROLES = (
     CAMPUS_DEPARTMENT_ROLES | DEPARTMENT_WIDE_ROLES | FULL_ACCESS_ROLES
 )
 
+STATES = set(STATE_ORDER)
 
 def get_queue_scope(user):
     """Return ``(profile, filters)`` for a user who may use the queue.
@@ -225,12 +231,24 @@ def _parse_assigned(params):
         )
     return value
 
+def _parse_statuses(params):
+    """Combine the raw ``status`` filter with the display ``state`` filter."""
+
+    statuses = _parse_choices(params, "status", ALL_STATUSES)
+    states = _parse_choices(params, "state", STATES)
+    if states is None:
+        return statuses
+
+    from_states = statuses_for_states(states)
+    if statuses is None:
+        return from_states
+    return statuses & from_states
 
 def parse_queue_params(query_params, user=None):
     """Validate the query string. Unknown parameters are ignored."""
 
     return {
-        "statuses": _parse_choices(query_params, "status", ALL_STATUSES),
+        "statuses": _parse_statuses(query_params),
         "priorities": _parse_choices(query_params, "priority", PRIORITIES),
         "older_than_days": _parse_older_than_days(query_params),
         "ordering": _parse_ordering(query_params),
@@ -325,6 +343,8 @@ def _serialize_incident(incident, now):
         "kind": "incident",
         "title": incident.title,
         "status": incident.status,
+        "state": get_state(incident.status),
+        "state_label": get_state_label(incident.status),
         "priority": incident.priority,
         "sla": incident.sla,
         "required_by": incident.required_by,
@@ -352,6 +372,8 @@ def _serialize_service(ticket, now):
         "kind": "service",
         "title": ticket.title or ticket.category,
         "status": ticket.status,
+        "state": get_state(ticket.status),
+        "state_label": get_state_label(ticket.status),
         "priority": None,
         "sla": None,
         "required_by": ticket.required_by,
@@ -414,6 +436,11 @@ QueueResponseSerializer = inline_serializer(
                 ),
                 "title": serializers.CharField(),
                 "status": serializers.CharField(),
+                "state": serializers.ChoiceField(
+                    choices=["OPEN", "IN_PROGRESS", "RESOLVED", "CLOSED"],
+                    allow_null=True,
+                ),
+                "state_label": serializers.CharField(),
                 "priority": serializers.CharField(allow_null=True),
                 "sla": serializers.CharField(allow_null=True),
                 "required_by": serializers.DateTimeField(allow_null=True),
@@ -463,6 +490,17 @@ class CampusQueueView(APIView):
                     "Incidents: OPEN, IN_PROGRESS, PENDING, RESOLVED, "
                     "CLOSED. Service requests: SUBMITTED, PENDING_APPROVAL, "
                     "OPEN, IN_PROGRESS, RESOLVED."
+                ),
+            ),
+            OpenApiParameter(
+                "state",
+                OpenApiTypes.STR,
+                description=(
+                    "Comma-separated display states: OPEN, IN_PROGRESS, "
+                    "RESOLVED, CLOSED. In Progress also covers Pending and "
+                    "Pending Parts; Open also covers Submitted and Pending "
+                    "Approval. Combined with status, only tickets matching "
+                    "both are returned."
                 ),
             ),
             OpenApiParameter(

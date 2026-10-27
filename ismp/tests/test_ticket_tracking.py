@@ -238,3 +238,110 @@ def test_unknown_service_request_number_is_not_found(service_world):
     assert response.status_code == 404
     assert response.data == {"error": "Ticket not found"}
 
+@pytest.mark.django_db
+def test_track_ticket_returns_display_state(tracking_incident):
+    Incident.objects.filter(pk=tracking_incident.pk).update(
+        status="PENDING_PARTS"
+    )
+
+    response = APIClient().get(
+        f"/api/v1/tickets/track/{tracking_incident.ticket_number}/"
+    )
+
+    assert response.data["status"] == "PENDING_PARTS"
+    assert response.data["state"] == "IN_PROGRESS"
+    assert response.data["state_label"] == "In Progress"
+
+
+@pytest.mark.django_db
+def test_track_ticket_unassigned_has_no_assignee(tracking_incident):
+    response = APIClient().get(
+        f"/api/v1/tickets/track/{tracking_incident.ticket_number}/"
+    )
+
+    assert response.data["state"] == "OPEN"
+    assert response.data["is_assigned"] is False
+    assert response.data["assigned_to_name"] is None
+
+
+@pytest.fixture
+def assigned_incident(tracking_incident):
+    officer = User.objects.create_user(
+        username="trackingofficer",
+        password="testpassword",
+        first_name="Olivia",
+        last_name="Officer",
+    )
+    Incident.objects.filter(pk=tracking_incident.pk).update(
+        assigned_to=officer, status="IN_PROGRESS"
+    )
+    tracking_incident.refresh_from_db()
+    return tracking_incident
+
+
+def _track(incident, user=None):
+    client = APIClient()
+    if user is not None:
+        client.force_authenticate(user=user)
+    return client.get(f"/api/v1/tickets/track/{incident.ticket_number}/")
+
+
+@pytest.mark.django_db
+def test_track_ticket_hides_assignee_name_from_visitors(assigned_incident):
+    response = _track(assigned_incident)
+
+    assert response.status_code == 200
+    assert response.data["is_assigned"] is True
+    assert response.data["assigned_to_name"] is None
+
+
+@pytest.mark.django_db
+def test_track_ticket_shows_assignee_name_to_the_requester(assigned_incident):
+    from ismp.campus_queue import _assignee_name
+
+    response = _track(assigned_incident, user=assigned_incident.requester)
+
+    assert response.data["is_assigned"] is True
+    assert response.data["assigned_to_name"] == _assignee_name(
+        assigned_incident.assigned_to
+    )
+    assert response.data["assigned_to_name"]
+
+
+@pytest.mark.django_db
+def test_track_ticket_hides_assignee_name_from_other_users(assigned_incident):
+    stranger = User.objects.create_user(
+        username="trackingstranger", password="testpassword"
+    )
+
+    response = _track(assigned_incident, user=stranger)
+
+    assert response.data["is_assigned"] is True
+    assert response.data["assigned_to_name"] is None
+
+
+@pytest.mark.django_db
+def test_track_ticket_shows_assignee_name_to_queue_staff(assigned_incident):
+    from ismp.campus_queue import ROLE_OFFICER, _assignee_name
+    from ismp.models import UserProfile
+
+    department = Department.objects.create(name="Tracking Test Department")
+    staff = User.objects.create_user(
+        username="trackingstaff", password="testpassword"
+    )
+    UserProfile.objects.update_or_create(
+        user=staff,
+        defaults={
+            "role": ROLE_OFFICER,
+            "campus": assigned_incident.campus,
+            "department": department,
+        },
+    )
+
+    response = _track(assigned_incident, user=staff)
+
+    assert response.data["assigned_to_name"] == _assignee_name(
+        assigned_incident.assigned_to
+    )
+    assert response.data["assigned_to_name"]
+
