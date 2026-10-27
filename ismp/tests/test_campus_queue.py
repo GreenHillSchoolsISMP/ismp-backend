@@ -835,3 +835,75 @@ def test_state_filter_rejects_unknown_state(world, officer_client):
 
     assert response.status_code == 400
     assert "state" in response.data
+
+def get_summary(client, **params):
+    return client.get(reverse("campus-queue-summary"), params)
+
+
+def state_counts(response):
+    return {item["state"]: item["count"] for item in response.data["states"]}
+
+
+def test_summary_counts_incidents_and_service_requests_by_state(
+    world, officer_client
+):
+    make_incident(world, status="OPEN")
+    make_incident(world, status="OPEN")
+    make_incident(world, status="PENDING_PARTS")
+    make_incident(world, status="RESOLVED")
+    make_incident(world, status="CLOSED")
+    make_service(world, status="SUBMITTED")
+    make_service(world, status="IN_PROGRESS")
+
+    response = get_summary(officer_client)
+
+    assert response.status_code == 200
+    assert response.data["total"] == 7
+    assert [item["state"] for item in response.data["states"]] == [
+        "OPEN",
+        "IN_PROGRESS",
+        "RESOLVED",
+        "CLOSED",
+    ]
+    assert state_counts(response) == {
+        "OPEN": 3,
+        "IN_PROGRESS": 2,
+        "RESOLVED": 1,
+        "CLOSED": 1,
+    }
+
+
+def test_summary_ignores_other_campuses_and_deleted_tickets(
+    world, officer_client
+):
+    from django.utils import timezone
+    from ismp.models import Incident
+
+    make_incident(world, status="OPEN")
+    make_incident(world, campus=world.campus_b, status="OPEN")
+    binned = make_incident(world, status="OPEN")
+    Incident.objects.filter(pk=binned.pk).update(deleted_at=timezone.now())
+
+    response = get_summary(officer_client)
+
+    assert state_counts(response)["OPEN"] == 1
+    assert response.data["total"] == 1
+
+
+def test_summary_can_count_only_my_tickets(world, officer_client):
+    make_incident(world, status="IN_PROGRESS", assigned_to=world.officer)
+    make_incident(world, status="IN_PROGRESS")
+
+    mine = get_summary(officer_client, assigned="me")
+    unassigned = get_summary(officer_client, assigned="unassigned")
+
+    assert state_counts(mine)["IN_PROGRESS"] == 1
+    assert state_counts(unassigned)["IN_PROGRESS"] == 1
+
+
+def test_summary_requires_queue_access():
+    from rest_framework.test import APIClient
+
+    response = APIClient().get(reverse("campus-queue-summary"))
+
+    assert response.status_code in (401, 403)

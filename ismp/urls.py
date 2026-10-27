@@ -22,6 +22,7 @@ from . import views
 from ismp.work_notes import TicketWorkNoteView
 from ismp.ticket_status import TicketStatusUpdateView
 from ismp.campus_queue import CampusQueueView
+from ismp.queue_summary import QueueSummaryView
 from ismp.executive_report import ExecutiveReportView
 from ismp.rca import (
     RcaDetailView,
@@ -281,6 +282,11 @@ urlpatterns = [
         "technician/queue/",
         CampusQueueView.as_view(),
         name="campus-queue"),
+    path(
+        "technician/queue/summary/",
+        QueueSummaryView.as_view(),
+        name="campus-queue-summary",
+    ),
     path(
         "technician/tickets/<str:ticket_number>/status/",
         TicketStatusUpdateView.as_view(),
