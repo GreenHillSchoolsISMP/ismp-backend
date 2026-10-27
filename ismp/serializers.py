@@ -931,6 +931,15 @@ class RoutingRuleSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 "A default rule cannot specify a category or campus."
             )
+        if ticket_type == "SERVICE" and category:
+            raise serializers.ValidationError(
+                {
+                    "category": (
+                        "Service request rules cannot use an incident "
+                        "category. Use a campus-only or default rule."
+                    )
+                }
+            )
 
         if (
             campus

@@ -151,3 +151,23 @@ def test_sla_target_api_requires_admin():
         format="json",
     )
     assert response.status_code in (401, 403)
+
+@pytest.mark.django_db
+def test_service_routing_rule_rejects_incident_category(admin_client):
+    department = Department.objects.create(name="ICT")
+    category = Category.objects.create(name="Hardware", department=department)
+    destination = Campus.objects.create(name="Kibuli", location="Kampala")
+
+    response = admin_client.post(
+        "/api/v1/routing-rules/",
+        {
+            "ticket_type": "SERVICE",
+            "category": category.pk,
+            "destination_campus": destination.pk,
+            "is_active": True,
+        },
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert RoutingRule.objects.count() == 0
