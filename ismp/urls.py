@@ -35,6 +35,10 @@ from ismp.requisitions import (
     RequisitionDecisionView,
     TicketRequisitionView,
 )
+from ismp.sla_escalations import (
+    SlaEscalationAcknowledgeView,
+    SlaEscalationQueueView,
+)
 from ismp.capital_approvals import CapitalRequisitionListView
 from ismp.ticket_assignment import (
     AcceptTicketView,
@@ -326,6 +330,16 @@ urlpatterns = [
         "technician/requisitions/<int:pk>/decision/",
         RequisitionDecisionView.as_view(),
         name="requisition-decision",
+    ),
+    path(
+        "technician/sla-escalations/",
+        SlaEscalationQueueView.as_view(),
+        name="sla-escalation-queue",
+    ),
+    path(
+        "technician/sla-escalations/<int:pk>/acknowledge/",
+        SlaEscalationAcknowledgeView.as_view(),
+        name="sla-escalation-acknowledge",
     ),
     path("procurement/capital/", CapitalRequisitionListView.as_view(), name="capital-requisition-list"),
     path("rcas/", RcaListCreateView.as_view(), name="rca-list"),
