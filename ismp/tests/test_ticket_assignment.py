@@ -1,3 +1,4 @@
+from datetime import timedelta
 from unittest import mock
 
 from django.contrib.auth import get_user_model
@@ -455,10 +456,13 @@ class TicketReassignmentTests(APITestCase):
         )
 
     def test_supervisor_reassigns_incident_and_records_audit_and_notifications(self):
+        sla_due_at = timezone.now() + timedelta(hours=3)
         incident = self.make_incident(
             status="IN_PROGRESS",
             assigned_to=self.other_technician,
             accepted_at=timezone.now(),
+            sla_due_at=sla_due_at,
+            sla_escalation_episode=4,
         )
 
         response = self.reassign(incident)
@@ -469,6 +473,8 @@ class TicketReassignmentTests(APITestCase):
         self.assertEqual(incident.assigned_to, self.technician)
         self.assertEqual(incident.status, "IN_PROGRESS")
         self.assertIsNone(incident.accepted_at)
+        self.assertEqual(incident.sla_due_at, sla_due_at)
+        self.assertEqual(incident.sla_escalation_episode, 4)
 
         entry = TicketAuditEntry.objects.get(
             incident=incident,
