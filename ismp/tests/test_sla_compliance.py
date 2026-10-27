@@ -7,6 +7,7 @@ from ismp.sla_compliance import (
     SLA_BREACHED,
     SLA_MET,
     SLA_NOT_MEASURED,
+    SLA_PENDING,
     classify_sla,
 )
 
@@ -73,4 +74,64 @@ class ClassifyResolvedTests(SimpleTestCase):
         self.assertEqual(
             classify_sla(self.due, resolved, "IN_PROGRESS"),
             SLA_MET,
+        )
+
+
+class ClassifyOpenTests(SimpleTestCase):
+    def setUp(self):
+        self.now = timezone.now()
+
+    def test_open_before_due_date_is_pending(self):
+        due = self.now + timedelta(minutes=1)
+
+        self.assertEqual(
+            classify_sla(due, None, "OPEN", now=self.now),
+            SLA_PENDING,
+        )
+
+    def test_open_exactly_at_due_date_is_pending(self):
+        self.assertEqual(
+            classify_sla(self.now, None, "OPEN", now=self.now),
+            SLA_PENDING,
+        )
+
+    def test_open_after_due_date_is_breached(self):
+        due = self.now - timedelta(seconds=1)
+
+        self.assertEqual(
+            classify_sla(due, None, "OPEN", now=self.now),
+            SLA_BREACHED,
+        )
+
+    def test_every_active_status_is_measured(self):
+        past_due = self.now - timedelta(hours=1)
+        future_due = self.now + timedelta(hours=1)
+        for status in (
+            "SUBMITTED",
+            "PENDING_APPROVAL",
+            "OPEN",
+            "IN_PROGRESS",
+            "PENDING_PARTS",
+        ):
+            with self.subTest(status=status):
+                self.assertEqual(
+                    classify_sla(past_due, None, status, now=self.now),
+                    SLA_BREACHED,
+                )
+                self.assertEqual(
+                    classify_sla(future_due, None, status, now=self.now),
+                    SLA_PENDING,
+                )
+
+    def test_default_now_uses_the_current_time(self):
+        past_due = timezone.now() - timedelta(hours=1)
+        future_due = timezone.now() + timedelta(hours=1)
+
+        self.assertEqual(
+            classify_sla(past_due, None, "OPEN"),
+            SLA_BREACHED,
+        )
+        self.assertEqual(
+            classify_sla(future_due, None, "OPEN"),
+            SLA_PENDING,
         )
