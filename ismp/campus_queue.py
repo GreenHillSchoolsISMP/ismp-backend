@@ -28,7 +28,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ismp.models import Incident, Subcategory, ServiceRequest
-
+from ismp.ticket_state import get_state, get_state_label
 # --- Roles ------------------------------------------------------------------
 
 ROLE_OFFICER = "Campus Action Officer"
@@ -325,6 +325,8 @@ def _serialize_incident(incident, now):
         "kind": "incident",
         "title": incident.title,
         "status": incident.status,
+        "state": get_state(incident.status),
+        "state_label": get_state_label(incident.status),
         "priority": incident.priority,
         "sla": incident.sla,
         "required_by": incident.required_by,
@@ -352,6 +354,8 @@ def _serialize_service(ticket, now):
         "kind": "service",
         "title": ticket.title or ticket.category,
         "status": ticket.status,
+        "state": get_state(ticket.status),
+        "state_label": get_state_label(ticket.status),
         "priority": None,
         "sla": None,
         "required_by": ticket.required_by,
@@ -414,6 +418,11 @@ QueueResponseSerializer = inline_serializer(
                 ),
                 "title": serializers.CharField(),
                 "status": serializers.CharField(),
+                "state": serializers.ChoiceField(
+                    choices=["OPEN", "IN_PROGRESS", "RESOLVED", "CLOSED"],
+                    allow_null=True,
+                ),
+                "state_label": serializers.CharField(),
                 "priority": serializers.CharField(allow_null=True),
                 "sla": serializers.CharField(allow_null=True),
                 "required_by": serializers.DateTimeField(allow_null=True),

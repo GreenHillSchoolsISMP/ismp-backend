@@ -345,6 +345,8 @@ def test_incident_and_service_results_share_one_shape(world, officer_client):
         "kind",
         "title",
         "status",
+        "state",
+        "state_label",
         "priority",
         "sla",
         "required_by",
@@ -361,7 +363,6 @@ def test_incident_and_service_results_share_one_shape(world, officer_client):
         "accepted_at",
         "created_at",
         "age_days",
-    
     }
     incident_item = by_number[number_of(incident)]
     service_item = by_number[number_of(service)]
@@ -734,3 +735,24 @@ def test_assigned_me_combines_with_other_filters(world, officer_client):
     response = get_queue(officer_client, assigned="me", status="OPEN")
 
     assert numbers(response) == [number_of(open_mine)]
+
+def test_queue_items_include_display_state(world, officer_client):
+    from ismp.models import Incident, ServiceRequest
+
+    incident = make_incident(world)
+    service = make_service(world)
+    Incident.objects.filter(pk=incident.pk).update(status="PENDING_PARTS")
+    ServiceRequest.objects.filter(pk=service.pk).update(status="RESOLVED")
+
+    response = get_queue(officer_client)
+    by_number = {item["ticket_number"]: item for item in response.data["results"]}
+
+    incident_item = by_number[number_of(incident)]
+    service_item = by_number[number_of(service)]
+
+    assert incident_item["status"] == "PENDING_PARTS"
+    assert incident_item["state"] == "IN_PROGRESS"
+    assert incident_item["state_label"] == "In Progress"
+    assert service_item["status"] == "RESOLVED"
+    assert service_item["state"] == "RESOLVED"
+    assert service_item["state_label"] == "Resolved"
