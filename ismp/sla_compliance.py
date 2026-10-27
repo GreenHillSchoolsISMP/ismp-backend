@@ -1,5 +1,7 @@
 from django.utils import timezone
 
+from ismp.models import Incident
+
 SLA_MET = "met"
 SLA_BREACHED = "breached"
 SLA_PENDING = "pending"
@@ -25,3 +27,79 @@ def classify_sla(sla_due_at, resolved_at, status, now=None):
         return SLA_NOT_MEASURED
     now = now or timezone.now()
     return SLA_BREACHED if now > sla_due_at else SLA_PENDING
+
+
+GROUP_FIELDS = {
+    "priority": "priority",
+    "category": "category_id",
+    "campus": "campus_id",
+}
+
+
+def empty_counts():
+    return {
+        SLA_MET: 0,
+        SLA_BREACHED: 0,
+        SLA_PENDING: 0,
+        SLA_NOT_MEASURED: 0,
+    }
+
+
+def compliance_rate(counts):
+    """Percentage of measured incidents that met their SLA, or None."""
+    measured = counts[SLA_MET] + counts[SLA_BREACHED]
+    if not measured:
+        return None
+    return round(counts[SLA_MET] * 100 / measured, 1)
+
+
+def with_rate(counts):
+    result = dict(counts)
+    result["compliance_rate"] = compliance_rate(counts)
+    return result
+
+
+def sla_compliance(group_by=None, start=None, end=None, now=None):
+    """Return SLA compliance counts for incidents created in a period.
+
+    ``start`` is inclusive and ``end`` is exclusive; either may be omitted.
+    ``group_by`` may be "priority", "category" or "campus". Without it only
+    the overall total is returned.
+    """
+    if group_by is not None and group_by not in GROUP_FIELDS:
+        raise ValueError(
+            f"group_by must be one of: {', '.join(sorted(GROUP_FIELDS))}."
+        )
+
+    incidents = Incident.objects.filter(deleted_at__isnull=True)
+    if start is not None:
+        incidents = incidents.filter(created_at__gte=start)
+    if end is not None:
+        incidents = incidents.filter(created_at__lt=end)
+
+    group_field = GROUP_FIELDS.get(group_by)
+    fields = ["sla_due_at", "resolved_at", "status"]
+    if group_field:
+        fields.insert(0, group_field)
+
+    now = now or timezone.now()
+    total = empty_counts()
+    groups = {}
+    for row in incidents.values_list(*fields):
+        if group_field:
+            key, due, resolved, state = row
+        else:
+            key = None
+            due, resolved, state = row
+        outcome = classify_sla(due, resolved, state, now=now)
+        total[outcome] += 1
+        if group_field:
+            groups.setdefault(key, empty_counts())[outcome] += 1
+
+    result = {"total": with_rate(total)}
+    if group_field:
+        result["groups"] = [
+            {"group": key, **with_rate(groups[key])}
+            for key in sorted(groups, key=lambda k: (k is None, k))
+        ]
+    return result
