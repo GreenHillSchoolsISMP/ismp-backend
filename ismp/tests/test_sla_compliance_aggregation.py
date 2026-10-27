@@ -274,3 +274,43 @@ def test_grouping_respects_the_date_range():
     )
 
     assert [entry["group"] for entry in result["groups"]] == ["P2"]
+
+
+def test_group_by_campus_uses_the_campus_id():
+    now = timezone.now()
+    hour = timedelta(hours=1)
+    north = make_campus("North")
+    south = make_campus("South")
+    make_incident(campus=north, sla_due_at=now - hour, status="OPEN")
+    make_incident(campus=north, sla_due_at=now + hour, status="OPEN")
+    make_incident(campus=south, sla_due_at=now + hour, status="OPEN")
+
+    groups = groups_by_key(sla_compliance(group_by="campus", now=now))
+
+    assert set(groups) == {north.pk, south.pk}
+    assert groups[north.pk]["breached"] == 1
+    assert groups[north.pk]["pending"] == 1
+    assert groups[south.pk]["pending"] == 1
+    assert groups[south.pk]["compliance_rate"] is None
+
+
+def test_group_with_no_incidents_is_not_listed():
+    make_campus("Empty")
+
+    result = sla_compliance(group_by="campus")
+
+    assert result["groups"] == []
+
+
+def test_invalid_group_by_is_rejected():
+    with pytest.raises(ValueError) as error:
+        sla_compliance(group_by="bogus")
+
+    assert "campus, category, priority" in str(error.value)
+
+
+def test_invalid_group_by_is_rejected_before_querying():
+    make_incident(sla_due_at=timezone.now(), status="OPEN")
+
+    with pytest.raises(ValueError):
+        sla_compliance(group_by="")
