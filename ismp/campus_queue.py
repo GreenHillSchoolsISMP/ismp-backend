@@ -493,6 +493,17 @@ class CampusQueueView(APIView):
                 ),
             ),
             OpenApiParameter(
+                "state",
+                OpenApiTypes.STR,
+                description=(
+                    "Comma-separated display states: OPEN, IN_PROGRESS, "
+                    "RESOLVED, CLOSED. In Progress also covers Pending and "
+                    "Pending Parts; Open also covers Submitted and Pending "
+                    "Approval. Combined with status, only tickets matching "
+                    "both are returned."
+                ),
+            ),
+            OpenApiParameter(
                 "priority",
                 OpenApiTypes.STR,
                 description=(
