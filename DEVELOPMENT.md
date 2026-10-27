@@ -134,6 +134,18 @@ A five-minute interval is recommended so the 60-minute at-risk window is
 checked regularly. The current Docker Compose and CI configurations do not
 configure a recurring scheduler; production deployment must provide one.
 
+If the platform has no scheduler, run the evaluator as a long-lived process
+instead. It runs `check_sla_escalations` every five minutes by default and keeps
+running if a single check fails:
+
+```bash
+python manage.py run_sla_evaluator
+python manage.py run_sla_evaluator --interval 60
+```
+
+Use `--max-runs N` to stop after N checks, for example when testing. One
+evaluator process per environment is enough.
+
 Department Supervisors can list active escalation events with
 `GET /api/v1/technician/sla-escalations/` and acknowledge an event with
 `POST /api/v1/technician/sla-escalations/<id>/acknowledge/`. Reassign tickets
