@@ -3,6 +3,7 @@
 from datetime import timedelta
 
 from django.db import transaction
+from django.db.models import F
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiResponse, extend_schema
@@ -143,6 +144,9 @@ class TicketPriorityChangeView(APIView):
                     now + timedelta(minutes=target.target_minutes)
                     if target is not None
                     else None
+                )
+                update_values["sla_escalation_episode"] = (
+                    F("sla_escalation_episode") + 1
                 )
 
             updated = model.objects.filter(
