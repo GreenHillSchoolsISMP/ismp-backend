@@ -11,6 +11,7 @@ from ismp.models import (
     Category,
     Department,
     Incident,
+    IncidentSlaEscalation,
     Service,
     ServiceCategory,
     ServiceRequest,
@@ -132,6 +133,11 @@ class TicketPriorityChangeTests(APITestCase):
         incident = self.make_incident(
             sla_due_at=timezone.now() + timedelta(days=1)
         )
+        previous_event = IncidentSlaEscalation.objects.create(
+            incident=incident,
+            episode=incident.sla_escalation_episode,
+            event_type=IncidentSlaEscalation.EVENT_AT_RISK,
+        )
         before_change = timezone.now()
 
         response = self.change_value(incident, "P1")
@@ -140,6 +146,10 @@ class TicketPriorityChangeTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         incident.refresh_from_db()
         self.assertEqual(incident.priority, "P1")
+        self.assertEqual(incident.sla_escalation_episode, 2)
+        self.assertTrue(
+            IncidentSlaEscalation.objects.filter(pk=previous_event.pk).exists()
+        )
         self.assertGreaterEqual(
             incident.sla_due_at,
             before_change + timedelta(minutes=target.target_minutes),
