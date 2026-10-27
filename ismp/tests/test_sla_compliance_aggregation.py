@@ -110,3 +110,64 @@ def test_deleted_incidents_are_excluded():
     )
 
     assert sla_compliance(now=now)["total"]["breached"] == 1
+
+
+def backdate(incident, when):
+    Incident.objects.filter(pk=incident.pk).update(created_at=when)
+
+
+def march(day):
+    from datetime import datetime
+    from datetime import timezone as dt_timezone
+
+    return datetime(2026, 3, day, 12, 0, tzinfo=dt_timezone.utc)
+
+
+def make_breached_on(day):
+    incident = make_incident(
+        sla_due_at=timezone.now() - timedelta(hours=1),
+        status="OPEN",
+    )
+    backdate(incident, march(day))
+    return incident
+
+
+def breached_count(**period):
+    return sla_compliance(**period)["total"]["breached"]
+
+
+def test_no_dates_counts_every_incident():
+    for day in (1, 2, 3):
+        make_breached_on(day)
+
+    assert breached_count() == 3
+
+
+def test_start_date_is_inclusive():
+    for day in (1, 2, 3):
+        make_breached_on(day)
+
+    assert breached_count(start=march(2)) == 2
+
+
+def test_end_date_is_exclusive():
+    for day in (1, 2, 3):
+        make_breached_on(day)
+
+    assert breached_count(end=march(2)) == 1
+
+
+def test_start_and_end_together_pick_a_window():
+    for day in (1, 2, 3, 4):
+        make_breached_on(day)
+
+    assert breached_count(start=march(2), end=march(4)) == 2
+
+
+def test_a_period_with_no_incidents_gives_zero_counts():
+    make_breached_on(1)
+
+    total = sla_compliance(start=march(10), end=march(20))["total"]
+
+    assert total["breached"] == 0
+    assert total["compliance_rate"] is None
