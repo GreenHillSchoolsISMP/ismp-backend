@@ -271,6 +271,27 @@ def create_status_notification(
     )
 
 
+def create_sla_escalation_notification(user, escalation):
+    """Create one in-app alert per supervisor and SLA escalation event."""
+
+    incident = escalation.incident
+    event_label = escalation.get_event_type_display()
+    return Notification.objects.get_or_create(
+        sla_escalation=escalation,
+        user=user,
+        defaults={
+            "kind": "ticket",
+            "title": f"Incident {incident.ticket_number} SLA {event_label}",
+            "message": (
+                f'"{incident.title}" ({incident.ticket_number}) is '
+                f"{event_label.lower()}. SLA deadline: "
+                f"{incident.sla_due_at.isoformat()}."
+            ),
+            "ticket_number": incident.ticket_number,
+        },
+    )
+
+
 def create_approval_request_notification(
     user, ticket_number, ticket_title, item, quantity, estimated_cost,
     requested_by,
@@ -343,4 +364,3 @@ def forbidden_profile_changes(profile, data):
                 ]
 
     return errors
-
