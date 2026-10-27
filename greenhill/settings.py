@@ -232,6 +232,7 @@ SPECTACULAR_SETTINGS = {
         {"name": "Settings"},
         {"name": "Tickets"},
         {"name": "Requisitions"},
+        {"name": "SLA Escalations"},
         {"name": "RCAs"},
         {"name": "Routing Rules"},
         {"name": "SLA Targets"},
