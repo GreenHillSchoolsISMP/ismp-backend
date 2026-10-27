@@ -92,6 +92,8 @@ from .serializers import (
     UserSettingsWriteSerializer,
 )
 
+from ismp.campus_queue import _assignee_name, get_queue_scope
+from ismp.ticket_state import get_state, get_state_label
 '''
 Department views that allow listing, creating, updating, and deleting departments.
 These views are accessible to both admin users and the public, with appropriate permissions enforced for each action.
@@ -807,9 +809,38 @@ SERVICE_PROGRESS = {
 
 DEFAULT_PROGRESS = "Please contact the service team for an update."
 
-def _track_incident(ticket_number):
+def _assignment_fields(ticket, viewer):
+    """Assignment info for the tracking payload.
+
+    Tracking needs no login, so ``is_assigned`` is public but the officer's
+    name is only shown to the person who raised the ticket and to signed-in
+    staff with queue access.
+    """
+
+    is_assigned = ticket.assigned_to_id is not None
+    can_see_name = (
+        viewer is not None
+        and viewer.is_authenticated
+        and (
+            (
+                ticket.requester_id is not None
+                and ticket.requester_id == viewer.pk
+            )
+            or get_queue_scope(viewer) is not None
+        )
+    )
+    return {
+        "is_assigned": is_assigned,
+        "assigned_to_name": (
+            _assignee_name(ticket.assigned_to)
+            if is_assigned and can_see_name
+            else None
+        ),
+    }
+
+def _track_incident(ticket_number, viewer = None):
     incident = (
-        Incident.objects.select_related("department", "category", "campus")
+        Incident.objects.select_related("department", "category", "campus", "assigned_to__profile")
         .filter(ticket_number=ticket_number)
         .first()
     )
@@ -821,6 +852,9 @@ def _track_incident(ticket_number):
         "ticket_number": incident.ticket_number,
         "title": incident.title,
         "status": incident.status,
+        "state": get_state(incident.status),
+        "state_label": get_state_label(incident.status),
+        **_assignment_fields(incident, viewer),
         "progress_message": INCIDENT_PROGRESS.get(
             incident.status, DEFAULT_PROGRESS
         ),
@@ -835,10 +869,10 @@ def _track_incident(ticket_number):
     }
 
 
-def _track_service_request(ticket_number):
+def _track_service_request(ticket_number, viewer=None):
     # Binned requests and legacy incident-type rows are not trackable.
     service_request = (
-        ServiceRequest.objects.select_related("department", "campus")
+        ServiceRequest.objects.select_related("department", "campus", "assigned_to__profile")
         .filter(
             ticketNumber=ticket_number,
             ticket_type="SERVICE",
@@ -854,6 +888,9 @@ def _track_service_request(ticket_number):
         "ticket_number": service_request.ticketNumber,
         "title": service_request.title or service_request.category,
         "status": service_request.status,
+        "state": get_state(service_request.status),
+        "state_label": get_state_label(service_request.status),
+        **_assignment_fields(service_request, viewer),
         "progress_message": SERVICE_PROGRESS.get(
             service_request.status, DEFAULT_PROGRESS
         ),
@@ -892,7 +929,7 @@ def track_ticket(request, ticket_number):
         lookups = (_track_incident, _track_service_request)
 
     for lookup in lookups:
-        payload = lookup(ticket_number)
+        payload = lookup(ticket_number, request.user)
         if payload is not None:
             return Response(payload)
 
