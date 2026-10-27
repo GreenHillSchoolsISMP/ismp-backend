@@ -28,7 +28,12 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ismp.models import Incident, Subcategory, ServiceRequest
-from ismp.ticket_state import get_state, get_state_label
+from ismp.ticket_state import (
+    STATE_ORDER,
+    get_state,
+    get_state_label,
+    statuses_for_states,
+)
 # --- Roles ------------------------------------------------------------------
 
 ROLE_OFFICER = "Campus Action Officer"
@@ -48,6 +53,7 @@ QUEUE_ROLES = (
     CAMPUS_DEPARTMENT_ROLES | DEPARTMENT_WIDE_ROLES | FULL_ACCESS_ROLES
 )
 
+STATES = set(STATE_ORDER)
 
 def get_queue_scope(user):
     """Return ``(profile, filters)`` for a user who may use the queue.
@@ -225,12 +231,24 @@ def _parse_assigned(params):
         )
     return value
 
+def _parse_statuses(params):
+    """Combine the raw ``status`` filter with the display ``state`` filter."""
+
+    statuses = _parse_choices(params, "status", ALL_STATUSES)
+    states = _parse_choices(params, "state", STATES)
+    if states is None:
+        return statuses
+
+    from_states = statuses_for_states(states)
+    if statuses is None:
+        return from_states
+    return statuses & from_states
 
 def parse_queue_params(query_params, user=None):
     """Validate the query string. Unknown parameters are ignored."""
 
     return {
-        "statuses": _parse_choices(query_params, "status", ALL_STATUSES),
+        "statuses": _parse_statuses(query_params),
         "priorities": _parse_choices(query_params, "priority", PRIORITIES),
         "older_than_days": _parse_older_than_days(query_params),
         "ordering": _parse_ordering(query_params),
