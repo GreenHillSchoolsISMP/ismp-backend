@@ -756,3 +756,82 @@ def test_queue_items_include_display_state(world, officer_client):
     assert service_item["status"] == "RESOLVED"
     assert service_item["state"] == "RESOLVED"
     assert service_item["state_label"] == "Resolved"
+
+def test_state_filter_groups_waiting_statuses_under_in_progress(
+    world, officer_client
+):
+    in_progress = make_incident(world, status="IN_PROGRESS")
+    pending = make_incident(world, status="PENDING")
+    pending_parts = make_incident(world, status="PENDING_PARTS")
+    service_in_progress = make_service(world, status="IN_PROGRESS")
+    make_incident(world, status="OPEN")
+    make_incident(world, status="RESOLVED")
+
+    response = get_queue(officer_client, state="in_progress")
+
+    assert response.status_code == 200
+    assert set(numbers(response)) == {
+        number_of(in_progress),
+        number_of(pending),
+        number_of(pending_parts),
+        number_of(service_in_progress),
+    }
+
+
+def test_state_filter_open_includes_submitted_requests(world, officer_client):
+    open_incident = make_incident(world, status="OPEN")
+    submitted = make_service(world, status="SUBMITTED")
+    make_incident(world, status="IN_PROGRESS")
+
+    response = get_queue(officer_client, state="open")
+
+    assert set(numbers(response)) == {
+        number_of(open_incident),
+        number_of(submitted),
+    }
+
+
+def test_state_filter_closed_only_returns_incidents(world, officer_client):
+    closed = make_incident(world, status="CLOSED")
+    make_service(world, status="RESOLVED")
+    make_incident(world, status="OPEN")
+
+    response = get_queue(officer_client, state="closed")
+
+    assert numbers(response) == [number_of(closed)]
+
+
+def test_state_filter_accepts_several_states_and_hyphens(
+    world, officer_client
+):
+    open_incident = make_incident(world, status="OPEN")
+    resolved = make_incident(world, status="RESOLVED")
+    make_incident(world, status="IN_PROGRESS")
+
+    response = get_queue(officer_client, state="open,resolved")
+    assert set(numbers(response)) == {
+        number_of(open_incident),
+        number_of(resolved),
+    }
+
+    in_progress = make_incident(world, status="IN_PROGRESS")
+    response = get_queue(officer_client, state="in-progress")
+    assert number_of(in_progress) in numbers(response)
+
+
+def test_state_filter_combines_with_status_filter(world, officer_client):
+    make_incident(world, status="IN_PROGRESS")
+    pending_parts = make_incident(world, status="PENDING_PARTS")
+
+    response = get_queue(
+        officer_client, state="in_progress", status="pending_parts"
+    )
+
+    assert numbers(response) == [number_of(pending_parts)]
+
+
+def test_state_filter_rejects_unknown_state(world, officer_client):
+    response = get_queue(officer_client, state="finished")
+
+    assert response.status_code == 400
+    assert "state" in response.data
