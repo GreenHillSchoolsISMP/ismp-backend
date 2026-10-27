@@ -280,6 +280,7 @@ class Incident(models.Model):
     )
     sla = models.CharField(max_length=100)
     sla_due_at = models.DateTimeField(null=True, blank=True)
+    sla_escalation_episode = models.PositiveIntegerField(default=1)
     ticket_number = models.CharField(max_length=30, unique=True)
 
     status = models.CharField(
@@ -310,6 +311,48 @@ class Incident(models.Model):
 
     def __str__(self):
         return self.ticket_number
+
+
+class IncidentSlaEscalation(models.Model):
+    EVENT_AT_RISK = "AT_RISK"
+    EVENT_BREACHED = "BREACHED"
+    EVENT_CHOICES = (
+        (EVENT_AT_RISK, "At risk"),
+        (EVENT_BREACHED, "Breached"),
+    )
+
+    incident = models.ForeignKey(
+        Incident,
+        on_delete=models.PROTECT,
+        related_name="sla_escalations",
+    )
+    episode = models.PositiveIntegerField()
+    event_type = models.CharField(max_length=20, choices=EVENT_CHOICES)
+    created_at = models.DateTimeField(auto_now_add=True)
+    acknowledged_at = models.DateTimeField(null=True, blank=True)
+    acknowledged_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="acknowledged_sla_escalations",
+        null=True,
+        blank=True,
+    )
+    notifications_sent_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["incident", "episode", "event_type"],
+                name="unique_incident_sla_event_per_episode",
+            )
+        ]
+
+    def __str__(self):
+        return (
+            f"{self.incident.ticket_number}: {self.event_type} "
+            f"(episode {self.episode})"
+        )
 
 
 def incident_attachment_upload_to(instance, filename):
@@ -750,6 +793,7 @@ class TicketAuditEntry(models.Model):
     ACTION_REASSIGNED = "REASSIGNED"
     ACTION_PRIORITY_CHANGED = "PRIORITY_CHANGED"
     ACTION_STATUS_CHANGED = "STATUS_CHANGED"
+    ACTION_SLA_ESCALATION_ACKNOWLEDGED = "SLA_ESCALATION_ACKNOWLEDGED"
 
     incident = models.ForeignKey(
         Incident,
@@ -923,6 +967,13 @@ class Notification(models.Model):
         null=True,
         blank=True,
     )
+    sla_escalation = models.ForeignKey(
+        IncidentSlaEscalation,
+        on_delete=models.CASCADE,
+        related_name="notifications",
+        null=True,
+        blank=True,
+    )
     kind = models.CharField(
         max_length=20,
         choices=KIND_CHOICES,
@@ -938,6 +989,13 @@ class Notification(models.Model):
         verbose_name = "Notification"
         verbose_name_plural = "Notifications"
         ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["sla_escalation", "user"],
+                condition=models.Q(sla_escalation__isnull=False),
+                name="unique_sla_notification_per_user",
+            )
+        ]
 
     def __str__(self):
         return self.title
