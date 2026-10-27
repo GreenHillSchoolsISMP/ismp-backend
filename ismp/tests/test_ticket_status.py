@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 from rest_framework.test import APITestCase
@@ -9,7 +11,9 @@ from ismp.models import (
     Category,
     Department,
     Incident,
+    IncidentSlaEscalation,
     Notification,
+    SLATarget,
     ServiceRequest,
     Subcategory,
     UserProfile,
@@ -137,6 +141,87 @@ class TicketStatusUpdateTests(APITestCase):
             user=self.requester, ticket_number=ticket.ticketNumber
         )
         self.assertIn("Socket fitted.", note.message)
+
+    def test_reopening_incident_starts_new_sla_episode_and_preserves_history(self):
+        target = SLATarget.objects.create(
+            category=self.category,
+            priority="P3",
+            target_minutes=90,
+            is_active=True,
+        )
+        stale_deadline = timezone.now() - timedelta(days=1)
+        incident = self.make_incident(
+            status="RESOLVED",
+            resolved_at=timezone.now(),
+            sla_due_at=stale_deadline,
+        )
+        previous_event = IncidentSlaEscalation.objects.create(
+            incident=incident,
+            episode=incident.sla_escalation_episode,
+            event_type=IncidentSlaEscalation.EVENT_BREACHED,
+            acknowledged_at=timezone.now() - timedelta(hours=1),
+            acknowledged_by=self.officer,
+        )
+        before_reopening = timezone.now()
+
+        response = self.patch(
+            incident.ticket_number,
+            status="IN_PROGRESS",
+        )
+
+        after_reopening = timezone.now()
+        self.assertEqual(response.status_code, 200)
+        incident.refresh_from_db()
+        self.assertEqual(incident.status, "IN_PROGRESS")
+        self.assertIsNone(incident.resolved_at)
+        self.assertEqual(incident.sla_escalation_episode, 2)
+        self.assertGreaterEqual(
+            incident.sla_due_at,
+            before_reopening + timedelta(minutes=target.target_minutes),
+        )
+        self.assertLessEqual(
+            incident.sla_due_at,
+            after_reopening + timedelta(minutes=target.target_minutes),
+        )
+        self.assertEqual(
+            incident.sla_due_at - incident.updated_at,
+            timedelta(minutes=target.target_minutes),
+        )
+        previous_event.refresh_from_db()
+        self.assertEqual(previous_event.episode, 1)
+        self.assertEqual(
+            previous_event.acknowledged_by,
+            self.officer,
+        )
+        self.assertIsNotNone(previous_event.acknowledged_at)
+        self.assertTrue(
+            IncidentSlaEscalation.objects.filter(pk=previous_event.pk).exists()
+        )
+
+    def test_reopening_incident_without_active_sla_target_clears_old_deadline(
+        self,
+    ):
+        SLATarget.objects.create(
+            category=self.category,
+            priority="P3",
+            target_minutes=90,
+            is_active=False,
+        )
+        incident = self.make_incident(
+            status="RESOLVED",
+            resolved_at=timezone.now(),
+            sla_due_at=timezone.now() + timedelta(days=3),
+        )
+
+        response = self.patch(
+            incident.ticket_number,
+            status="IN_PROGRESS",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        incident.refresh_from_db()
+        self.assertIsNone(incident.sla_due_at)
+        self.assertEqual(incident.sla_escalation_episode, 2)
 
     def test_other_statuses_are_rejected(self):
         incident = self.make_incident()
