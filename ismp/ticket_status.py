@@ -6,7 +6,10 @@ uses ``request.user`` and the role, campus and department on the officer's
 UserProfile: an officer can only update tickets they could see in their queue.
 """
 
+from datetime import timedelta
+
 from django.db import transaction
+from django.db.models import F
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiResponse, extend_schema
@@ -17,7 +20,7 @@ from rest_framework.views import APIView
 
 from ismp.accounts import create_status_notification, get_default_user
 from ismp.campus_queue import ROLE_OFFICER, get_queue_scope
-from ismp.models import Incident, ServiceRequest, UserProfile
+from ismp.models import Incident, ServiceRequest, SLATarget, UserProfile
 
 # Widen this set if supervisors or administrators should update tickets too.
 STATUS_UPDATE_ROLES = {ROLE_OFFICER}
@@ -210,7 +213,45 @@ class TicketStatusUpdateView(APIView):
 
         # The status change and its notification succeed or fail together.
         with transaction.atomic():
-            ticket.save(update_fields=update_fields)
+            if kind == KIND_INCIDENT and old_status == RESOLVED:
+                reopened_at = timezone.now()
+                target = SLATarget.objects.filter(
+                    category_id=ticket.category_id,
+                    priority=ticket.priority,
+                    is_active=True,
+                ).first()
+                sla_due_at = (
+                    reopened_at + timedelta(minutes=target.target_minutes)
+                    if target is not None
+                    else None
+                )
+                reopened = Incident.objects.filter(
+                    pk=ticket.pk,
+                    status=old_status,
+                    category_id=ticket.category_id,
+                    priority=ticket.priority,
+                    deleted_at__isnull=True,
+                ).update(
+                    status=new_status,
+                    resolution_summary=ticket.resolution_summary,
+                    resolved_at=None,
+                    sla_due_at=sla_due_at,
+                    sla_escalation_episode=F("sla_escalation_episode") + 1,
+                    updated_at=reopened_at,
+                )
+                if not reopened:
+                    return Response(
+                        {
+                            "detail": (
+                                "The ticket changed while the status update "
+                                "was in progress."
+                            )
+                        },
+                        status=status.HTTP_409_CONFLICT,
+                    )
+                ticket.refresh_from_db()
+            else:
+                ticket.save(update_fields=update_fields)
             notify_requester(kind, ticket, new_status, summary)
 
         return Response(
