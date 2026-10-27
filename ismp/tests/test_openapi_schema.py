@@ -75,6 +75,7 @@ def test_openapi_schema_groups_endpoints_by_resource():
         "Settings",
         "Tickets",
         "Requisitions",
+        "SLA Escalations",
         "RCAs",
         "Routing Rules",
         "SLA Targets",
@@ -380,3 +381,24 @@ def test_openapi_schema_documents_requisition_review_endpoints():
     assert "requestBody" in decision
     assert "200" in decision["responses"]
     assert "409" in decision["responses"]
+
+
+@pytest.mark.django_db
+def test_openapi_schema_documents_sla_escalation_endpoints():
+    response = APIClient().get("/schema/", HTTP_ACCEPT="application/json")
+
+    assert response.status_code == 200
+    paths = response.json()["paths"]
+    assert "get" in paths["/api/v1/technician/sla-escalations/"]
+    acknowledge = paths[
+        "/api/v1/technician/sla-escalations/{id}/acknowledge/"
+    ]["post"]
+    assert acknowledge["tags"] == ["SLA Escalations"]
+    assert "200" in acknowledge["responses"]
+    response_schema = acknowledge["responses"]["200"]["content"][
+        "application/json"
+    ]["schema"]
+    assert response_schema["$ref"].endswith(
+        "/SlaEscalationAcknowledgeResponse"
+    )
+    assert "404" in acknowledge["responses"]
