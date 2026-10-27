@@ -4,6 +4,7 @@ from datetime import datetime
 import pytest
 from django.contrib.auth.models import User
 from rest_framework.test import APIClient
+from ismp.models import RoutingRule
 
 from ismp.models import (
     Campus,
@@ -12,6 +13,7 @@ from ismp.models import (
     Incident,
     Subcategory,
 )
+
 
 
 def create_incident_setup(
@@ -751,3 +753,77 @@ def test_incident_submission_rejects_category_from_another_department():
         "department" in response.json()["detail"].lower()
         or "category" in response.json()["detail"].lower()
     )
+
+@pytest.mark.django_db
+def test_incident_is_routed_to_destination_campus_by_category_rule():
+    department, category, subcategory, campus = create_incident_setup()
+    destination = Campus.objects.create(name="Kibuli", location="Kampala")
+    RoutingRule.objects.create(
+        ticket_type="INCIDENT",
+        category=category,
+        destination_campus=destination,
+    )
+
+    response = APIClient().post(
+        "/api/v1/incidents/",
+        incident_payload(department, category, subcategory, campus),
+        format="json",
+    )
+
+    assert response.status_code == 201
+    assert Incident.objects.get().campus_id == destination.pk
+
+
+@pytest.mark.django_db
+def test_incident_stays_in_source_campus_when_no_rule_matches():
+    department, category, subcategory, campus = create_incident_setup()
+
+    response = APIClient().post(
+        "/api/v1/incidents/",
+        incident_payload(department, category, subcategory, campus),
+        format="json",
+    )
+
+    assert response.status_code == 201
+    assert Incident.objects.get().campus_id == campus.pk
+
+
+@pytest.mark.django_db
+def test_incident_uses_default_rule_when_no_specific_rule_matches():
+    department, category, subcategory, campus = create_incident_setup()
+    fallback = Campus.objects.create(name="Fallback", location="Kampala")
+    RoutingRule.objects.create(
+        ticket_type="INCIDENT",
+        is_default=True,
+        destination_campus=fallback,
+    )
+
+    response = APIClient().post(
+        "/api/v1/incidents/",
+        incident_payload(department, category, subcategory, campus),
+        format="json",
+    )
+
+    assert response.status_code == 201
+    assert Incident.objects.get().campus_id == fallback.pk
+
+
+@pytest.mark.django_db
+def test_incident_ignores_inactive_routing_rules():
+    department, category, subcategory, campus = create_incident_setup()
+    destination = Campus.objects.create(name="Kibuli", location="Kampala")
+    RoutingRule.objects.create(
+        ticket_type="INCIDENT",
+        category=category,
+        destination_campus=destination,
+        is_active=False,
+    )
+
+    response = APIClient().post(
+        "/api/v1/incidents/",
+        incident_payload(department, category, subcategory, campus),
+        format="json",
+    )
+
+    assert response.status_code == 201
+    assert Incident.objects.get().campus_id == campus.pk
