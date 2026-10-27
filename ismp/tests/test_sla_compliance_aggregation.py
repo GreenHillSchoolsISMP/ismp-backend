@@ -171,3 +171,106 @@ def test_a_period_with_no_incidents_gives_zero_counts():
 
     assert total["breached"] == 0
     assert total["compliance_rate"] is None
+
+
+def groups_by_key(result):
+    return {entry["group"]: entry for entry in result["groups"]}
+
+
+def test_group_by_priority_splits_the_counts():
+    now = timezone.now()
+    hour = timedelta(hours=1)
+    make_incident(priority="P1", sla_due_at=now - hour, status="OPEN")
+    make_incident(priority="P1", sla_due_at=now + hour, status="OPEN")
+    make_incident(
+        priority="P2",
+        sla_due_at=now,
+        resolved_at=now - hour,
+    )
+
+    groups = groups_by_key(sla_compliance(group_by="priority", now=now))
+
+    assert set(groups) == {"P1", "P2"}
+    assert groups["P1"]["breached"] == 1
+    assert groups["P1"]["pending"] == 1
+    assert groups["P1"]["compliance_rate"] == 0.0
+    assert groups["P2"]["met"] == 1
+    assert groups["P2"]["compliance_rate"] == 100.0
+
+
+def test_priority_groups_are_sorted():
+    now = timezone.now()
+    for priority in ("P3", "P1", "P2"):
+        make_incident(
+            priority=priority,
+            sla_due_at=now + timedelta(hours=1),
+            status="OPEN",
+        )
+
+    result = sla_compliance(group_by="priority", now=now)
+
+    assert [entry["group"] for entry in result["groups"]] == [
+        "P1",
+        "P2",
+        "P3",
+    ]
+
+
+def test_group_by_category_uses_the_category_id():
+    now = timezone.now()
+    hour = timedelta(hours=1)
+    first = make_incident(
+        category_name="Electrical",
+        sla_due_at=now - hour,
+        status="OPEN",
+    )
+    second = make_incident(
+        category_name="Plumbing",
+        sla_due_at=now + hour,
+        status="OPEN",
+    )
+
+    groups = groups_by_key(sla_compliance(group_by="category", now=now))
+
+    assert set(groups) == {first.category_id, second.category_id}
+    assert groups[first.category_id]["breached"] == 1
+    assert groups[second.category_id]["pending"] == 1
+
+
+def test_groups_add_up_to_the_total():
+    now = timezone.now()
+    hour = timedelta(hours=1)
+    make_incident(priority="P1", sla_due_at=now - hour, status="OPEN")
+    make_incident(priority="P2", sla_due_at=now + hour, status="OPEN")
+    make_incident(priority="P2", sla_due_at=None)
+
+    result = sla_compliance(group_by="priority", now=now)
+
+    for outcome in ("met", "breached", "pending", "not_measured"):
+        assert (
+            sum(entry[outcome] for entry in result["groups"])
+            == result["total"][outcome]
+        )
+
+
+def test_grouping_respects_the_date_range():
+    now = timezone.now()
+    old = make_incident(
+        priority="P1",
+        sla_due_at=now - timedelta(hours=1),
+        status="OPEN",
+    )
+    backdate(old, march(1))
+    make_incident(
+        priority="P2",
+        sla_due_at=now - timedelta(hours=1),
+        status="OPEN",
+    )
+
+    result = sla_compliance(
+        group_by="priority",
+        start=march(10),
+        now=now,
+    )
+
+    assert [entry["group"] for entry in result["groups"]] == ["P2"]
