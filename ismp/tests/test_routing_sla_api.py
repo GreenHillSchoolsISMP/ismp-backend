@@ -67,7 +67,6 @@ def test_admin_can_create_and_list_routing_rule(admin_client):
     assert response.status_code == 200
     assert len(response.json()) == 1
 
-
 @pytest.mark.django_db
 def test_routing_rule_rejects_default_with_category(admin_client):
     department = Department.objects.create(name="ICT")
@@ -81,30 +80,6 @@ def test_routing_rule_rejects_default_with_category(admin_client):
         {
             "ticket_type": "INCIDENT",
             "category": category.pk,
-            "is_default": True,
-            "is_active": True,
-        },
-        format="json",
-    )
-
-    assert response.status_code == 400
-    assert RoutingRule.objects.count() == 0
-
-
-@pytest.mark.django_db
-def test_routing_rule_rejects_default_with_category(admin_client):
-    department = Department.objects.create(name="ICT")
-    category = Category.objects.create(
-        name="Hardware",
-        department=department,
-    )
-
-    response = admin_client.post(
-        "/api/v1/routing-rules/",
-        {
-            "ticket_type": "INCIDENT",
-            "category": category.pk,
-            "destination_department": department.pk,
             "is_default": True,
             "is_active": True,
         },
