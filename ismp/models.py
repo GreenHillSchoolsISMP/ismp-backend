@@ -615,6 +615,7 @@ class WorkNote(models.Model):
                     )
                 ),
                 name="work_note_has_exactly_one_ticket",
+                
             )
         ]
 
