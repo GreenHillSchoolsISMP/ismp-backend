@@ -2,17 +2,52 @@
 from django.urls import path
 
 from ismp.views import (
-    DepartmentListView,
-    CategoryListView,
     CampusListView,
-    SubcategoryListView,
+    CategoryDetailView,
+    CategoryListView,
+    DepartmentDetailView,
+    DepartmentListView,
+    IncidentHistoryView,
     IncidentSubmissionView,
+    ServiceCategoryDetailView,
+    ServiceCategoryListView,
+    SubcategoryDetailView,
+    SubcategoryListView,
     download_incident_attachment,
+    download_service_request_attachment,
     incident_details,
 )
 
 from . import views
-
+from ismp.work_notes import TicketWorkNoteView
+from ismp.ticket_status import TicketStatusUpdateView
+from ismp.campus_queue import CampusQueueView
+from ismp.queue_summary import QueueSummaryView
+from ismp.executive_report import ExecutiveReportView
+from ismp.rca import (
+    RcaDetailView,
+    RcaListCreateView,
+    RcaReturnView,
+    RcaSignOffView,
+    RcaSubmitView,
+)
+from ismp.requisitions import (
+    PendingRequisitionQueueView,
+    RequisitionDecisionView,
+    TicketRequisitionView,
+)
+from ismp.sla_escalations import (
+    SlaEscalationAcknowledgeView,
+    SlaEscalationQueueView,
+)
+from ismp.capital_approvals import CapitalRequisitionListView
+from ismp.ticket_assignment import (
+    AcceptTicketView,
+    EligibleTechniciansView,
+    ReassignTicketView,
+    SelfAssignTicketView,
+)
+from ismp.ticket_priority import TicketPriorityChangeView
 
 urlpatterns = [
     path(
@@ -20,30 +55,56 @@ urlpatterns = [
         DepartmentListView.as_view(),
         name="department-list",
     ),
-
+    path(
+        "departments/<int:pk>/",
+        DepartmentDetailView.as_view(),
+        name="department-detail",
+    ),
+    path(
+        "service-categories/",
+        ServiceCategoryListView.as_view(),
+        name="service-category-list",
+    ),
+    path(
+        "service-categories/<int:pk>/",
+        ServiceCategoryDetailView.as_view(),
+        name="service-category-detail",
+    ),
     path(
         "categories/",
         CategoryListView.as_view(),
         name="category-list",
     ),
-
+    path(
+        "categories/<int:pk>/",
+        CategoryDetailView.as_view(),
+        name="category-detail",
+    ),
     path(
         "categories/<int:category_id>/subcategories/",
         SubcategoryListView.as_view(),
         name="subcategory-list",
     ),
     path(
+        "subcategories/<int:pk>/",
+        SubcategoryDetailView.as_view(),
+        name="subcategory-detail",
+    ),
+    path(
         "campuses/",
         CampusListView.as_view(),
         name="campus-list",
     ),
-
     path(
         "incidents/",
         IncidentSubmissionView.as_view(),
         name="incident-submit",
     ),
-
+    path(
+        "incidents/history/",
+        IncidentHistoryView.as_view(),
+        name="incident-history",
+    ),
     path(
         "incidents/<str:ticket_number>/",
         incident_details,
@@ -54,22 +115,243 @@ urlpatterns = [
         download_incident_attachment,
         name="incident-attachment-download",
     ),
-
+    path(
+        "service-request-attachments/<int:attachment_id>/download/",
+        download_service_request_attachment,
+        name="service-request-attachment-download",
+    ),
+    path(
+        "attachments/rules/",
+        views.attachment_rules_view,
+        name="attachment-rules",
+    ),
     path(
         "tickets/track/<str:ticket_number>/",
         views.track_ticket,
         name="track-ticket",
     ),
-
     path(
         "services/",
         views.create_service,
         name="create-service",
     ),
-
+    path(
+        "services/<int:pk>/",
+        views.ServiceDetailView.as_view(),
+        name="service-details",
+    ),
     path(
         "help/<str:key>/",
         views.help_info,
         name="help-info",
     ),
+    path(
+        "help/",
+        views.help_content_list,
+        name="help-content-list",
+    ),
+    path(
+    "services/<str:ticket_number>/",
+    views.service_request_details,
+    name="service-request-details",
+    ),
+
+    path(
+        "service-requests/",
+        views.ServiceRequestHistoryView.as_view(),
+        name="service-request-history",
+    ),
+
+    path(
+        "service-requests/<str:ticket_number>/",
+        views.service_request_history_details,
+        name="service-request-history-details",
+    ),
+
+    path(
+        "faqs/",
+        views.department_faqs,
+        name="department-faqs",
+    ),
+    path(
+        "faqs/popular/",
+        views.GeneralFaqListView.as_view(),
+        name="general-faq-list",
+    ),
+    path(
+        "departments/<int:pk>/services/",
+        views.DepartmentServiceCreateView.as_view(),
+        name="department-service-create",
+    ),
+    path(
+        "departments/popular/",
+        views.PopularDepartmentListView.as_view(),
+        name="popular-department-list",
+    ),
+    path(
+        "departments/<int:pk>/subcategories/",
+        views.DepartmentSubcategoryListView.as_view(),
+        name="department-subcategory-list",
+    ),
+    path(
+        "profile/",
+        views.ProfileView.as_view(),
+        name="profile-detail",
+    ),
+    path(
+        "profile/settings/",
+        views.ProfileSettingsView.as_view(),
+        name="profile-settings",
+    ),
+    path(
+        "profile/password/",
+        views.ProfilePasswordView.as_view(),
+        name="profile-password",
+    ),
+    path(
+        "profile/sessions/",
+        views.ProfileSessionListView.as_view(),
+        name="profile-session-list",
+    ),
+    path(
+        "profile/sessions/<int:pk>/",
+        views.ProfileSessionRevokeView.as_view(),
+        name="profile-session-revoke",
+    ),
+    path(
+        "notifications/",
+        views.NotificationListView.as_view(),
+        name="notification-list",
+    ),
+    path(
+        "notifications/read-all/",
+        views.NotificationReadAllView.as_view(),
+        name="notification-read-all",
+    ),
+    path(
+        "notifications/clear/",
+        views.NotificationClearView.as_view(),
+        name="notification-clear",
+    ),
+    path(
+        "notifications/<int:pk>/read/",
+        views.NotificationReadView.as_view(),
+        name="notification-read",
+    ),
+    path(
+        "app-info/",
+        views.AppInfoView.as_view(),
+        name="app-info",
+    ),
+    path(
+        "tickets/",
+        views.MyTicketListView.as_view(),
+        name="my-ticket-list",
+    ),
+    path(
+        "tickets/bin/",
+        views.BinTicketListView.as_view(),
+        name="bin-ticket-list",
+    ),
+    path(
+        "tickets/<str:ticket_number>/<str:action>/",
+        views.TicketBinActionView.as_view(),
+        name="ticket-bin-action",
+    ),
+    path(
+        "routing-rules/",
+        views.RoutingRuleListView.as_view(),
+        name="routing-rule-list",
+    ),
+    path(
+        "routing-rules/<int:pk>/",
+        views.RoutingRuleDetailView.as_view(),
+        name="routing-rule-detail",
+    ),
+    path(
+        "sla-targets/",
+        views.SLATargetListView.as_view(),
+        name="sla-target-list",
+    ),
+    path(
+        "sla-targets/<int:pk>/",
+        views.SLATargetDetailView.as_view(),
+        name="sla-target-detail",
+    ),
+    path(
+        "technician/queue/",
+        CampusQueueView.as_view(),
+        name="campus-queue"),
+    path(
+        "technician/queue/summary/",
+        QueueSummaryView.as_view(),
+        name="campus-queue-summary",
+    ),
+    path(
+        "technician/tickets/<str:ticket_number>/status/",
+        TicketStatusUpdateView.as_view(),
+        name="ticket-status-update",
+    ),
+    path(
+        "technician/tickets/<str:ticket_number>/assign-to-me/",
+        SelfAssignTicketView.as_view(),
+        name="ticket-self-assign",
+    ),
+    path(
+        "technician/tickets/<str:ticket_number>/accept/",
+        AcceptTicketView.as_view(),
+        name="ticket-accept",
+    ),
+    path(
+        "technician/tickets/<str:ticket_number>/eligible-technicians/",
+        EligibleTechniciansView.as_view(),
+        name="ticket-eligible-technicians",
+    ),
+    path(
+        "technician/tickets/<str:ticket_number>/reassign/",
+        ReassignTicketView.as_view(),
+        name="ticket-reassign",
+    ),
+    path(
+        "technician/tickets/<str:ticket_number>/priority/",
+        TicketPriorityChangeView.as_view(),
+        name="ticket-priority-update",
+    ),
+    path(
+        "technician/tickets/<str:ticket_number>/notes/",
+        TicketWorkNoteView.as_view(),
+        name="technician-ticket-notes",
+    ),
+    path(
+        "technician/tickets/<str:ticket_number>/requisitions/",
+        TicketRequisitionView.as_view(),
+        name="technician-ticket-requisitions",
+    ),
+    path(
+        "technician/requisitions/pending/",
+        PendingRequisitionQueueView.as_view(),
+        name="pending-requisition-queue",
+    ),
+    path(
+        "technician/requisitions/<int:pk>/decision/",
+        RequisitionDecisionView.as_view(),
+        name="requisition-decision",
+    ),
+    path(
+        "technician/sla-escalations/",
+        SlaEscalationQueueView.as_view(),
+        name="sla-escalation-queue",
+    ),
+    path(
+        "technician/sla-escalations/<int:pk>/acknowledge/",
+        SlaEscalationAcknowledgeView.as_view(),
+        name="sla-escalation-acknowledge",
+    ),
+    path("procurement/capital/", CapitalRequisitionListView.as_view(), name="capital-requisition-list"),
+    path("rcas/", RcaListCreateView.as_view(), name="rca-list"),
+    path("rcas/<int:pk>/", RcaDetailView.as_view(), name="rca-detail"),
+    path("rcas/<int:pk>/submit/", RcaSubmitView.as_view(), name="rca-submit"),
+    path("rcas/<int:pk>/sign-off/", RcaSignOffView.as_view(), name="rca-sign-off"),
+    path("rcas/<int:pk>/return/", RcaReturnView.as_view(), name="rca-return"),
+    path("reports/executive/", ExecutiveReportView.as_view(), name="executive-report"),
 ]

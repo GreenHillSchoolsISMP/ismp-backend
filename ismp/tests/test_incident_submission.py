@@ -4,6 +4,7 @@ from datetime import datetime
 import pytest
 from django.contrib.auth.models import User
 from rest_framework.test import APIClient
+from ismp.models import RoutingRule
 
 from ismp.models import (
     Campus,
@@ -12,6 +13,7 @@ from ismp.models import (
     Incident,
     Subcategory,
 )
+
 
 
 def create_incident_setup(
@@ -619,8 +621,80 @@ def test_submitted_incident_keeps_selected_category_and_subcategory():
 
 
 @pytest.mark.django_db
-def test_incident_submission_requires_department():
+def test_incident_submission_derives_department_from_subcategory():
+    """The report form only sends a subcategory, so the department is derived.
+
+    The Category field was removed from the frontend form; the department's
+    subcategory dropdown now drives everything, which means the backend has to
+    resolve the parent category and department from the selected subcategory.
+    """
+
+    department, category, subcategory, campus = create_incident_setup()
+
+    client = APIClient()
+
+    payload = incident_payload(
+        None,
+        category,
+        subcategory,
+        campus,
+    )
+
+    response = client.post(
+        "/api/v1/incidents/",
+        payload,
+        format="json",
+    )
+
+    assert response.status_code == 201
+
+    body = response.json()
+
+    assert body["department"] == department.id
+    assert body["category"] == category.id
+    assert body["subcategory"] == subcategory.id
+
+
+@pytest.mark.django_db
+def test_incident_submission_derives_category_from_subcategory():
+    """Sending only a subcategory still resolves the parent category."""
+
     _, category, subcategory, campus = create_incident_setup()
+
+    client = APIClient()
+
+    payload = incident_payload(
+        None,
+        category,
+        subcategory,
+        campus,
+    )
+
+    payload.pop("category")
+
+    response = client.post(
+        "/api/v1/incidents/",
+        payload,
+        format="json",
+    )
+
+    assert response.status_code == 201
+
+    incident = Incident.objects.get(
+        ticket_number=response.json()["ticket_number"],
+    )
+
+    assert incident.category_id == category.id
+
+
+@pytest.mark.django_db
+def test_incident_submission_rejects_subcategory_without_department():
+    """A subcategory whose category has no department cannot be routed."""
+
+    department, category, subcategory, campus = create_incident_setup()
+
+    category.department = None
+    category.save(update_fields=["department"])
 
     client = APIClient()
 
@@ -638,7 +712,7 @@ def test_incident_submission_requires_department():
     )
 
     assert response.status_code == 400
-    assert "department" in response.json()
+    assert "department" in response.json()["detail"]
 
 
 @pytest.mark.django_db
@@ -679,3 +753,77 @@ def test_incident_submission_rejects_category_from_another_department():
         "department" in response.json()["detail"].lower()
         or "category" in response.json()["detail"].lower()
     )
+
+@pytest.mark.django_db
+def test_incident_is_routed_to_destination_campus_by_category_rule():
+    department, category, subcategory, campus = create_incident_setup()
+    destination = Campus.objects.create(name="Kibuli", location="Kampala")
+    RoutingRule.objects.create(
+        ticket_type="INCIDENT",
+        category=category,
+        destination_campus=destination,
+    )
+
+    response = APIClient().post(
+        "/api/v1/incidents/",
+        incident_payload(department, category, subcategory, campus),
+        format="json",
+    )
+
+    assert response.status_code == 201
+    assert Incident.objects.get().campus_id == destination.pk
+
+
+@pytest.mark.django_db
+def test_incident_stays_in_source_campus_when_no_rule_matches():
+    department, category, subcategory, campus = create_incident_setup()
+
+    response = APIClient().post(
+        "/api/v1/incidents/",
+        incident_payload(department, category, subcategory, campus),
+        format="json",
+    )
+
+    assert response.status_code == 201
+    assert Incident.objects.get().campus_id == campus.pk
+
+
+@pytest.mark.django_db
+def test_incident_uses_default_rule_when_no_specific_rule_matches():
+    department, category, subcategory, campus = create_incident_setup()
+    fallback = Campus.objects.create(name="Fallback", location="Kampala")
+    RoutingRule.objects.create(
+        ticket_type="INCIDENT",
+        is_default=True,
+        destination_campus=fallback,
+    )
+
+    response = APIClient().post(
+        "/api/v1/incidents/",
+        incident_payload(department, category, subcategory, campus),
+        format="json",
+    )
+
+    assert response.status_code == 201
+    assert Incident.objects.get().campus_id == fallback.pk
+
+
+@pytest.mark.django_db
+def test_incident_ignores_inactive_routing_rules():
+    department, category, subcategory, campus = create_incident_setup()
+    destination = Campus.objects.create(name="Kibuli", location="Kampala")
+    RoutingRule.objects.create(
+        ticket_type="INCIDENT",
+        category=category,
+        destination_campus=destination,
+        is_active=False,
+    )
+
+    response = APIClient().post(
+        "/api/v1/incidents/",
+        incident_payload(department, category, subcategory, campus),
+        format="json",
+    )
+
+    assert response.status_code == 201
+    assert Incident.objects.get().campus_id == campus.pk

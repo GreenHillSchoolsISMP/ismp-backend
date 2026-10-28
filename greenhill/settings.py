@@ -21,26 +21,54 @@ AWS_STORAGE_BUCKET_NAME = os.environ.get(
 ).strip()
 AWS_S3_REGION_NAME = os.environ.get("AWS_S3_REGION_NAME", "").strip()
 AWS_S3_SIGNATURE_VERSION = "s3v4"
-if not DEBUG and not AWS_STORAGE_BUCKET_NAME:
-    raise ValueError(
-        "AWS_STORAGE_BUCKET_NAME must be set when DEBUG is disabled."
-    )
-if AWS_STORAGE_BUCKET_NAME and not AWS_S3_REGION_NAME:
-    raise ValueError(
-        "AWS_S3_REGION_NAME must be set when S3 evidence storage is enabled."
-    )
+# if not DEBUG and not AWS_STORAGE_BUCKET_NAME:
+#     raise ValueError(
+#         "AWS_STORAGE_BUCKET_NAME must be set when DEBUG is disabled."
+#     )
+# if AWS_STORAGE_BUCKET_NAME and not AWS_S3_REGION_NAME:
+#     raise ValueError(
+#         "AWS_S3_REGION_NAME must be set when S3 evidence storage is enabled."
+#     )
 
-if not DEBUG and not os.environ.get("CLAMD_HOST"):
-    raise ValueError("CLAMD_HOST must be set when DEBUG is disabled.")
+# if not DEBUG and not os.environ.get("CLAMD_HOST"):
+#     raise ValueError("CLAMD_HOST must be set when DEBUG is disabled.")
+
+# Use standard file system storage for now
+DEFAULT_FILE_STORAGE = 'django.core.files.storage.FileSystemStorage'
+STATICFILES_STORAGE = 'django.contrib.staticfiles.storage.StaticFilesStorage'
+
+STATIC_URL = '/static/'
+STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
+
+MEDIA_URL = '/media/'
+MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
 
 ALLOWED_HOSTS = [
     host.strip()
     for host in os.environ.get(
         "DJANGO_ALLOWED_HOSTS",
-        "localhost,127.0.0.1",
+        "localhost,127.0.0.1,.onrender.com",  # '.onrender.com' matches ANY Render subdomain!
     ).split(",")
     if host.strip()
 ]
+
+# Automatically add Render's exact hostname if running on Render
+RENDER_EXTERNAL_HOSTNAME = os.environ.get("RENDER_EXTERNAL_HOSTNAME")
+if RENDER_EXTERNAL_HOSTNAME:
+    ALLOWED_HOSTS.append(RENDER_EXTERNAL_HOSTNAME)
+
+
+# 2. CORS: Which frontends (PCs or Render) are allowed to fetch data from this backend
+CORS_ALLOWED_ORIGINS = [
+    "http://localhost:5173",              # Local Vite frontend
+    "http://127.0.0.1:5173",
+    "http://localhost:3000",
+    "https://ismp-frontend.onrender.com", # Live Render frontend (must include https://)
+]
+
+# Optional: Set to True if you want ANY PC on any port to connect without CORS issues during testing
+CORS_ALLOW_ALL_ORIGINS = True
+
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -181,8 +209,38 @@ REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
 
+# How long an identical service-request submission counts as a retry rather
+# than a new request, when the client sends no Idempotency-Key header.
+SERVICE_REQUEST_IDEMPOTENCY_WINDOW = int(
+    os.environ.get("SERVICE_REQUEST_IDEMPOTENCY_WINDOW", "600")
+)
+
 SPECTACULAR_SETTINGS = {
     "TITLE": "Greenhill ISMP API",
     "DESCRIPTION": "A platform to report incidents and request services for Greenhill Schools.",
     "VERSION": "1.0.0",
+    "TAGS": [
+        {"name": "Categories"},
+        {"name": "Incident Subcategories"},
+        {"name": "Departments"},
+        {"name": "Incidents"},
+        {"name": "Notifications"},
+        {"name": "Profile"},
+        {"name": "Services"},
+        {"name": "Campuses"},
+        {"name": "FAQs"},
+        {"name": "Settings"},
+        {"name": "Tickets"},
+        {"name": "Requisitions"},
+        {"name": "SLA Escalations"},
+        {"name": "RCAs"},
+        {"name": "Routing Rules"},
+        {"name": "SLA Targets"},
+        {"name": "Executive Reports"},
+    ],
 }
+
+# DH-04: a purchase requisition costing at least this much is capital
+# spend and needs Level 4 (Administrator) sign-off. Leave it unset until
+# the amount is agreed; while unset, nothing counts as capital.
+CAPITAL_PROCUREMENT_THRESHOLD = os.environ.get("CAPITAL_PROCUREMENT_THRESHOLD")

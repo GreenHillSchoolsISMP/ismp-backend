@@ -1,17 +1,19 @@
 
-from django.db import models
+import re
 import uuid
+from datetime import date
+
+from django.conf import settings
+from django.core.validators import MinValueValidator
+from django.db import models
 
 
 class Department(models.Model):
-    name = models.CharField(
-        max_length=150,
-        unique=True,
-    )
-
-    description = models.TextField(
-        blank=True,
-    )
+    name = models.CharField(max_length=150, unique=True)
+    description = models.TextField(blank=True)
+    short_name = models.CharField(max_length=50, blank=True)
+    tagline = models.CharField(max_length=200, blank=True)
+    about = models.TextField(blank=True)
 
     class Meta:
         verbose_name = "Department"
@@ -30,14 +32,8 @@ class Category(models.Model):
         null=True,
         blank=True,
     )
-
-    name = models.CharField(
-        max_length=100,
-    )
-
-    description = models.TextField(
-        blank=True,
-    )
+    name = models.CharField(max_length=100)
+    description = models.TextField(blank=True)
 
     class Meta:
         constraints = [
@@ -69,22 +65,13 @@ class Subcategory(models.Model):
         related_name="subcategories",
     )
 
-    name = models.CharField(
-        max_length=150,
-    )
-
+    name = models.CharField(max_length=150)
     priority = models.CharField(
         max_length=2,
         choices=PRIORITY_CHOICES,
     )
-
-    sla = models.CharField(
-        max_length=100,
-    )
-
-    description = models.TextField(
-        blank=True,
-    )
+    sla = models.CharField(max_length=100)
+    description = models.TextField(blank=True)
 
     class Meta:
         constraints = [
@@ -100,16 +87,135 @@ class Subcategory(models.Model):
         return f"{self.category.name} - {self.name}"
 
 
-class Campus(models.Model):
-    name = models.CharField(
-        max_length=100,
-        unique=True,
-    )
+class ServiceCategory(models.Model):
+    """A main category in the independent service catalogue."""
 
-    location = models.CharField(
-        max_length=150,
+    name = models.CharField(max_length=100, unique=True)
+    description = models.TextField(blank=True)
+
+    class Meta:
+        verbose_name = "Service Category"
+        verbose_name_plural = "Service Categories"
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+
+class ServiceSubcategory(models.Model):
+    """
+    A grouping beneath a main service category.
+
+    The legacy incident-category relationship is retained for
+    backward compatibility with existing API functionality.
+    """
+
+    category = models.ForeignKey(
+        Category,
+        on_delete=models.PROTECT,
+        related_name="service_subcategories",
+        null=True,
         blank=True,
     )
+    service_category = models.ForeignKey(
+        ServiceCategory,
+        on_delete=models.PROTECT,
+        related_name="subcategories",
+        null=True,
+        blank=True,
+    )
+
+    name = models.CharField(max_length=150)
+    priority = models.CharField(
+        max_length=2,
+        choices=Subcategory.PRIORITY_CHOICES,
+        blank=True,
+        default="",
+    )
+    sla = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+    )
+    description = models.TextField(blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["category", "name"],
+                name="unique_service_subcategory_per_category",
+            )
+        ]
+        ordering = ["service_category__name", "name"]
+        verbose_name = "Service subcategory"
+        verbose_name_plural = "Service subcategories"
+
+    def __str__(self):
+        if self.service_category_id:
+            return f"{self.service_category.name} - {self.name}"
+        if self.category_id:
+            return f"{self.category.name} - {self.name}"
+        return self.name
+
+
+class Service(models.Model):
+    name = models.CharField(max_length=150)
+    description = models.TextField()
+
+    category = models.ForeignKey(
+        ServiceCategory,
+        on_delete=models.PROTECT,
+        related_name="services",
+        null=True,
+        blank=True,
+    )
+    service_subcategory = models.ForeignKey(
+        ServiceSubcategory,
+        on_delete=models.PROTECT,
+        related_name="services",
+        null=True,
+        blank=True,
+    )
+    department = models.ForeignKey(
+        Department,
+        on_delete=models.PROTECT,
+        related_name="services",
+    )
+
+    approval_person = models.CharField(max_length=150)
+    fulfilment_target = models.CharField(max_length=100)
+    requirements = models.TextField(blank=True)
+    eligibility = models.TextField(blank=True)
+    requires_purchase = models.BooleanField(default=False)
+
+    # Withdrawn services remain available to historical requests,
+    # but cannot be requested as new services.
+    is_active = models.BooleanField(default=True)
+
+    # Defines the service-specific form fields shown to the user.
+    form_fields = models.JSONField(
+        default=list,
+        blank=True,
+    )
+
+    class Meta:
+        verbose_name = "Service"
+        verbose_name_plural = "Services"
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["department", "name"],
+                name="unique_service_name_per_department",
+            )
+        ]
+
+    def __str__(self):
+        return self.name
+
+
+class Campus(models.Model):
+    name = models.CharField(max_length=100, unique=True)
+    location = models.CharField(max_length=150, blank=True)
 
     class Meta:
         verbose_name = "Campus"
@@ -124,31 +230,21 @@ class Incident(models.Model):
         ("OPEN", "Open"),
         ("IN_PROGRESS", "In Progress"),
         ("PENDING", "Pending"),
+        ("PENDING_PARTS", "Pending Parts"),
         ("RESOLVED", "Resolved"),
         ("CLOSED", "Closed"),
     )
 
     requester = models.ForeignKey(
-        "auth.User",
+        settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
         related_name="incidents",
         null=True,
         blank=True,
     )
-
-    reporter_name = models.CharField(
-        max_length=150,
-        blank=True,
-    )
-
-    reporter_email = models.EmailField(
-        blank=True,
-    )
-
-    reporter_phone = models.CharField(
-        max_length=30,
-        blank=True,
-    )
+    reporter_name = models.CharField(max_length=150, blank=True)
+    reporter_email = models.EmailField(blank=True)
+    reporter_phone = models.CharField(max_length=30, blank=True)
 
     department = models.ForeignKey(
         Department,
@@ -157,53 +253,35 @@ class Incident(models.Model):
         null=True,
         blank=True,
     )
-
     category = models.ForeignKey(
         Category,
         on_delete=models.PROTECT,
         related_name="incidents",
     )
-
     subcategory = models.ForeignKey(
         Subcategory,
         on_delete=models.PROTECT,
         related_name="incidents",
     )
-
     campus = models.ForeignKey(
         Campus,
         on_delete=models.PROTECT,
         related_name="incidents",
     )
 
-    title = models.CharField(
-        max_length=200,
-    )
-
-    location = models.CharField(
-        max_length=200,
-    )
-
-    required_by = models.DateTimeField(
-        null=True,
-        blank=True,
-    )
-
+    title = models.CharField(max_length=200)
+    location = models.CharField(max_length=200)
+    required_by = models.DateTimeField(null=True, blank=True)
     description = models.TextField()
 
     priority = models.CharField(
         max_length=2,
         choices=Subcategory.PRIORITY_CHOICES,
     )
-
-    sla = models.CharField(
-        max_length=100,
-    )
-
-    ticket_number = models.CharField(
-        max_length=30,
-        unique=True,
-    )
+    sla = models.CharField(max_length=100)
+    sla_due_at = models.DateTimeField(null=True, blank=True)
+    sla_escalation_episode = models.PositiveIntegerField(default=1)
+    ticket_number = models.CharField(max_length=30, unique=True)
 
     status = models.CharField(
         max_length=20,
@@ -211,13 +289,21 @@ class Incident(models.Model):
         default="OPEN",
     )
 
-    created_at = models.DateTimeField(
-        auto_now_add=True,
-    )
+    deleted_at = models.DateTimeField(null=True, blank=True)
 
-    updated_at = models.DateTimeField(
-        auto_now=True,
+    # Set by the ticket status update endpoint (CA-03).
+    resolution_summary = models.TextField(blank=True, default="")
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    assigned_to = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="assigned_incidents",
+        null=True,
+        blank=True,
     )
+    accepted_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         verbose_name = "Incident"
@@ -225,6 +311,48 @@ class Incident(models.Model):
 
     def __str__(self):
         return self.ticket_number
+
+
+class IncidentSlaEscalation(models.Model):
+    EVENT_AT_RISK = "AT_RISK"
+    EVENT_BREACHED = "BREACHED"
+    EVENT_CHOICES = (
+        (EVENT_AT_RISK, "At risk"),
+        (EVENT_BREACHED, "Breached"),
+    )
+
+    incident = models.ForeignKey(
+        Incident,
+        on_delete=models.PROTECT,
+        related_name="sla_escalations",
+    )
+    episode = models.PositiveIntegerField()
+    event_type = models.CharField(max_length=20, choices=EVENT_CHOICES)
+    created_at = models.DateTimeField(auto_now_add=True)
+    acknowledged_at = models.DateTimeField(null=True, blank=True)
+    acknowledged_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="acknowledged_sla_escalations",
+        null=True,
+        blank=True,
+    )
+    notifications_sent_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["incident", "episode", "event_type"],
+                name="unique_incident_sla_event_per_episode",
+            )
+        ]
+
+    def __str__(self):
+        return (
+            f"{self.incident.ticket_number}: {self.event_type} "
+            f"(episode {self.episode})"
+        )
 
 
 def incident_attachment_upload_to(instance, filename):
@@ -252,16 +380,44 @@ class IncidentAttachment(models.Model):
         return self.original_name
 
 
-class Ticket(models.Model):
+def generate_request_number():
+    """Return the next number in the form REQ-YYYYMMDD-0001."""
+    today = date.today().strftime("%Y%m%d")
+
+    existing = ServiceRequest.objects.filter(
+        ticketNumber__startswith="REQ-",
+    ).values_list("ticketNumber", flat=True)
+
+    # Only count numbers already in the new format, so the old long
+    # REQ-<random> numbers are ignored.
+    highest_number = 0
+    for number in existing:
+        match = re.match(r"^REQ-\d{8}-(\d{4,})$", number or "")
+        if match:
+            highest_number = max(highest_number, int(match.group(1)))
+
+    return f"REQ-{today}-{highest_number + 1:04d}"
+
+class ServiceRequest(models.Model):
     TYPE_CHOICES = (
         ("INCIDENT", "Incident"),
         ("SERVICE", "Service"),
     )
 
     STATUS_CHOICES = (
+        ("SUBMITTED", "Submitted"),
+        ("PENDING_APPROVAL", "Pending Approval"),
         ("OPEN", "Open"),
         ("IN_PROGRESS", "In Progress"),
+        ("PENDING_PARTS", "Pending Parts"),
         ("RESOLVED", "Resolved"),
+    )
+
+    URGENCY_CHOICES = (
+        ("LOW", "Low"),
+        ("MEDIUM", "Medium"),
+        ("HIGH", "High"),
+        ("CRITICAL", "Critical"),
     )
 
     ticketNumber = models.CharField(
@@ -269,49 +425,812 @@ class Ticket(models.Model):
         unique=True,
         blank=True,
     )
-
     ticket_type = models.CharField(
         max_length=20,
         choices=TYPE_CHOICES,
     )
-
     status = models.CharField(
         max_length=20,
         choices=STATUS_CHOICES,
         default="OPEN",
     )
 
-    category = models.CharField(
-        max_length=100,
+    service = models.ForeignKey(
+        Service,
+        on_delete=models.PROTECT,
+        related_name="tickets",
+        null=True,
+        blank=True,
+    )
+    department = models.ForeignKey(
+        Department,
+        on_delete=models.PROTECT,
+        related_name="tickets",
+        null=True,
+        blank=True,
+    )
+    campus = models.ForeignKey(
+        Campus,
+        on_delete=models.PROTECT,
+        related_name="tickets",
+        null=True,
+        blank=True,
     )
 
+    required_by = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+
+    # Who raised the request. Nullable so anonymous submissions still work.
+    requester = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="tickets",
+        null=True,
+        blank=True,
+    )
+
+    category = models.CharField(max_length=100)
     description = models.TextField()
+    reportedBy = models.CharField(max_length=255)
 
-    reportedBy = models.CharField(
-        max_length=255,
+    # Service request form fields. Blank so incident tickets and requests
+    # created before this form existed stay valid.
+    title = models.CharField(max_length=200, blank=True)
+    service_location = models.CharField(max_length=255, blank=True)
+    urgency = models.CharField(
+        max_length=20,
+        choices=URGENCY_CHOICES,
+        blank=True,
+    )
+    business_justification = models.TextField(blank=True)
+
+    # Service-specific answers supplied for this request.
+    service_details = models.JSONField(
+        default=dict,
+        blank=True,
     )
 
-    createdAt = models.DateTimeField(
-        auto_now_add=True,
+    # Replay protection for submission retries.
+    idempotency_key = models.CharField(
+        max_length=64,
+        unique=True,
+        null=True,
+        blank=True,
     )
 
-    updatedAt = models.DateTimeField(
-        auto_now=True,
+    # Hash of the submitted payload, used to spot retries without a key.
+    request_fingerprint = models.CharField(
+        max_length=64,
+        blank=True,
+        db_index=True,
     )
+
+    # Soft delete.
+    deleted_at = models.DateTimeField(null=True, blank=True)
+
+    # Set by the ticket status update endpoint (CA-03).
+    resolution_summary = models.TextField(blank=True, default="")
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    createdAt = models.DateTimeField(auto_now_add=True)
+    updatedAt = models.DateTimeField(auto_now=True)
+    assigned_to = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="assigned_service_requests",
+        null=True,
+        blank=True,
+    )
+    accepted_at = models.DateTimeField(null=True, blank=True)
 
     def save(self, *args, **kwargs):
-        # Generate a ticket number when one has not been provided.
         if not self.ticketNumber:
-            prefix = (
-                "INC"
-                if self.ticket_type == "INCIDENT"
-                else "SRV"
-            )
-
-            unique_id = uuid.uuid4().hex.upper()
-            self.ticketNumber = f"{prefix}-{unique_id}"
+            if self.ticket_type == "INCIDENT":
+                # Legacy incident tickets keep their old format.
+                self.ticketNumber = f"INC-{uuid.uuid4().hex.upper()}"
+            else:
+                self.ticketNumber = generate_request_number()
 
         super().save(*args, **kwargs)
 
     def __str__(self):
         return self.ticketNumber
+
+
+def service_request_attachment_upload_to(instance, filename):
+    """Store service-request evidence under a generated filename."""
+    extension = filename.rsplit(".", 1)[-1].lower()
+    return f"service-request-evidence/{uuid.uuid4().hex}.{extension}"
+
+
+class ServiceRequestAttachment(models.Model):
+    """A supporting document attached to a service-request ticket."""
+
+    ticket = models.ForeignKey(
+        ServiceRequest,
+        on_delete=models.CASCADE,
+        related_name="attachments",
+    )
+    file = models.FileField(
+        upload_to=service_request_attachment_upload_to,
+    )
+    original_name = models.CharField(max_length=255)
+    content_type = models.CharField(max_length=100)
+    size = models.PositiveBigIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Service request attachment"
+        verbose_name_plural = "Service request attachments"
+
+    def __str__(self):
+        return self.original_name
+
+class WorkNote(models.Model):
+    """An internal work note on a ticket (CA-04).
+
+    Staff only. Never add this model to a requester-facing serializer or
+    view: requesters must not see work notes.
+    """
+
+    incident = models.ForeignKey(
+        Incident,
+        on_delete=models.CASCADE,
+        related_name="work_notes",
+        null=True,
+        blank=True,
+    )
+    service_request = models.ForeignKey(
+        ServiceRequest,
+        on_delete=models.CASCADE,
+        related_name="work_notes",
+        null=True,
+        blank=True,
+    )
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="work_notes",
+        null=True,
+        blank=True,
+    )
+    body = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Work note"
+        verbose_name_plural = "Work notes"
+        ordering = ["created_at", "id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        incident__isnull=False,
+                        service_request__isnull=True,
+                    )
+                    | models.Q(
+                        incident__isnull=True,
+                        service_request__isnull=False,
+                    )
+                ),
+                name="work_note_has_exactly_one_ticket",
+                
+            )
+        ]
+
+    def __str__(self):
+        return f"Work note #{self.pk}"
+
+class PurchaseRequisition(models.Model):
+    """A request to buy parts or supplies for a ticket (CA-05).
+
+    Created by a Campus Action Officer. It is routed to the Department
+    Supervisor of the ticket's campus and department.
+    """
+
+    STATUS_PENDING = "PENDING_APPROVAL"
+    STATUS_APPROVED = "APPROVED"
+    STATUS_REJECTED = "REJECTED"
+    STATUS_PENDING_EXECUTIVE = "PENDING_EXECUTIVE"
+    STATUS_CHOICES = (
+        (STATUS_PENDING, "Pending Approval"),
+        (STATUS_PENDING_EXECUTIVE, "Awaiting Executive Approval"),
+        (STATUS_APPROVED, "Approved"),
+        (STATUS_REJECTED, "Rejected"),
+    )
+
+    incident = models.ForeignKey(
+        Incident,
+        on_delete=models.CASCADE,
+        related_name="requisitions",
+        null=True,
+        blank=True,
+    )
+    service_request = models.ForeignKey(
+        ServiceRequest,
+        on_delete=models.CASCADE,
+        related_name="requisitions",
+        null=True,
+        blank=True,
+    )
+    # Copied from the ticket when the requisition is created, so the
+    # Campus Lead's approval queue can be filtered by scope.
+    campus = models.ForeignKey(
+        Campus,
+        on_delete=models.PROTECT,
+        related_name="requisitions",
+    )
+    department = models.ForeignKey(
+        Department,
+        on_delete=models.PROTECT,
+        related_name="requisitions",
+    )
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="requisitions",
+        null=True,
+        blank=True,
+    )
+    item = models.CharField(max_length=200)
+    quantity = models.PositiveIntegerField(
+        validators=[MinValueValidator(1)]
+    )
+    estimated_cost = models.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        validators=[MinValueValidator(0)],
+    )
+    justification = models.TextField()
+    status = models.CharField(
+        max_length=20,
+        choices=STATUS_CHOICES,
+        default=STATUS_PENDING,
+    )
+    # DH-04: capital (high-value) requisitions need Level 4 sign-off.
+    is_capital = models.BooleanField(default=False)
+    executive_decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="requisitions_decided",
+        null=True,
+        blank=True,
+    )
+    executive_decided_at = models.DateTimeField(null=True, blank=True)
+    executive_reason = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Purchase requisition"
+        verbose_name_plural = "Purchase requisitions"
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        incident__isnull=False,
+                        service_request__isnull=True,
+                    )
+                    | models.Q(
+                        incident__isnull=True,
+                        service_request__isnull=False,
+                    )
+                ),
+                name="requisition_has_exactly_one_ticket",
+            ),
+            models.UniqueConstraint(
+                fields=["incident"],
+                condition=models.Q(status="PENDING_APPROVAL"),
+                name="one_pending_requisition_per_incident",
+            ),
+            models.UniqueConstraint(
+                fields=["service_request"],
+                condition=models.Q(status="PENDING_APPROVAL"),
+                name="one_pending_requisition_per_service_request",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Requisition #{self.pk}: {self.item}"
+
+
+class PurchaseRequisitionAuditEntry(models.Model):
+    """Append-only decision history for one purchase requisition."""
+
+    ACTION_APPROVED = "APPROVED"
+    ACTION_REJECTED = "REJECTED"
+    ACTION_CHOICES = (
+        (ACTION_APPROVED, "Approved"),
+        (ACTION_REJECTED, "Rejected"),
+    )
+
+    requisition = models.ForeignKey(
+        PurchaseRequisition,
+        on_delete=models.PROTECT,
+        related_name="audit_entries",
+    )
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="requisition_audit_entries",
+        null=True,
+        blank=True,
+    )
+    action = models.CharField(max_length=20, choices=ACTION_CHOICES)
+    reason = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Purchase requisition audit entry"
+        verbose_name_plural = "Purchase requisition audit entries"
+        ordering = ["created_at", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["requisition"],
+                condition=models.Q(
+                    action__in=["APPROVED", "REJECTED"]
+                ),
+                name="one_requisition_decision",
+            )
+        ]
+
+    def __str__(self):
+        return f"Requisition audit #{self.pk}: {self.action}"
+
+
+class TicketAuditEntry(models.Model):
+    """One recorded change to a ticket (CA-02 onwards).
+
+    Append-only: entries are never edited or deleted by application code.
+    ``action`` is plain text with no fixed choices, so other stories add
+    their own actions (reassigned, priority changed, ...) without a
+    migration. A change to a field is recorded as one entry with its
+    before and after values.
+    """
+
+    ACTION_SELF_ASSIGNED = "SELF_ASSIGNED"
+    ACTION_ACCEPTED = "ACCEPTED"
+    ACTION_REASSIGNED = "REASSIGNED"
+    ACTION_PRIORITY_CHANGED = "PRIORITY_CHANGED"
+    ACTION_STATUS_CHANGED = "STATUS_CHANGED"
+    ACTION_SLA_ESCALATION_ACKNOWLEDGED = "SLA_ESCALATION_ACKNOWLEDGED"
+
+    incident = models.ForeignKey(
+        Incident,
+        on_delete=models.PROTECT,
+        related_name="audit_entries",
+        null=True,
+        blank=True,
+    )
+    service_request = models.ForeignKey(
+        ServiceRequest,
+        on_delete=models.PROTECT,
+        related_name="audit_entries",
+        null=True,
+        blank=True,
+    )
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="audit_entries",
+        null=True,
+        blank=True,
+    )
+    action = models.CharField(max_length=40)
+    field = models.CharField(max_length=60, blank=True)
+    old_value = models.TextField(blank=True)
+    new_value = models.TextField(blank=True)
+    reason = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Ticket audit entry"
+        verbose_name_plural = "Ticket audit entries"
+        ordering = ["created_at", "id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        incident__isnull=False,
+                        service_request__isnull=True,
+                    )
+                    | models.Q(
+                        incident__isnull=True,
+                        service_request__isnull=False,
+                    )
+                ),
+                name="audit_entry_has_exactly_one_ticket",
+            )
+        ]
+
+    def __str__(self):
+        return f"Audit #{self.pk}: {self.action}"
+
+class UserProfile(models.Model):
+    """The signed-in user's profile and account details."""
+
+    ROLE_CHOICES = (
+        ("Staff", "Staff"),
+        ("Teacher", "Teacher"),
+        ("Student", "Student"),
+        ("Parent", "Parent"),
+        ("Administrator", "Administrator"),
+        ("Campus Action Officer", "Campus Action Officer"),
+        ("Department Supervisor", "Department Supervisor"),
+        ("Department Head", "Department Head"),
+    )
+
+    THEME_CHOICES = (
+        ("light", "Light"),
+        ("dark", "Dark"),
+    )
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="profile",
+    )
+    full_name = models.CharField(max_length=150, blank=True)
+    phone = models.CharField(max_length=30, blank=True)
+    role = models.CharField(
+        max_length=30,
+        choices=ROLE_CHOICES,
+        default="Staff",
+    )
+    bio = models.TextField(blank=True)
+
+    campus = models.ForeignKey(
+        "Campus",
+        on_delete=models.SET_NULL,
+        related_name="profiles",
+        null=True,
+        blank=True,
+    )
+    department = models.ForeignKey(
+        "Department",
+        on_delete=models.SET_NULL,
+        related_name="profiles",
+        null=True,
+        blank=True,
+    )
+
+    avatar = models.TextField(blank=True)
+    two_factor = models.BooleanField(default=False)
+    login_alerts = models.BooleanField(default=True)
+    last_login_at = models.DateTimeField(null=True, blank=True)
+    password_changed_at = models.DateTimeField(null=True, blank=True)
+
+    notify_ticket_updates = models.BooleanField(default=True)
+    notify_reminders = models.BooleanField(default=True)
+    notify_announcements = models.BooleanField(default=True)
+    notify_email_digest = models.BooleanField(default=False)
+
+    theme = models.CharField(
+        max_length=10,
+        choices=THEME_CHOICES,
+        default="light",
+    )
+    reduce_motion = models.BooleanField(default=False)
+
+    class Meta:
+        verbose_name = "User profile"
+        verbose_name_plural = "User profiles"
+
+    def __str__(self):
+        return self.full_name or self.user.get_username()
+
+    @property
+    def username(self):
+        return self.user.get_username()
+
+    @property
+    def email(self):
+        return self.user.email
+
+
+class UserSession(models.Model):
+    """A device/browser the user is signed in on, shown in Settings."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="sessions",
+    )
+    device = models.CharField(max_length=120)
+    network = models.CharField(max_length=150, blank=True)
+    is_current = models.BooleanField(default=False)
+    last_active = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "User session"
+        verbose_name_plural = "User sessions"
+        ordering = ["-is_current", "-last_active"]
+
+    def __str__(self):
+        return f"{self.device} ({self.user.get_username()})"
+
+
+class Notification(models.Model):
+    """A notification shown on the Notifications page."""
+
+    KIND_CHOICES = (
+        ("ticket", "Ticket"),
+        ("reminder", "Reminder"),
+        ("announcement", "Announcement"),
+    )
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="notifications",
+        null=True,
+        blank=True,
+    )
+    sla_escalation = models.ForeignKey(
+        IncidentSlaEscalation,
+        on_delete=models.CASCADE,
+        related_name="notifications",
+        null=True,
+        blank=True,
+    )
+    kind = models.CharField(
+        max_length=20,
+        choices=KIND_CHOICES,
+        default="ticket",
+    )
+    title = models.CharField(max_length=200)
+    message = models.TextField(blank=True)
+    read = models.BooleanField(default=False)
+    ticket_number = models.CharField(max_length=50, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Notification"
+        verbose_name_plural = "Notifications"
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["sla_escalation", "user"],
+                condition=models.Q(sla_escalation__isnull=False),
+                name="unique_sla_notification_per_user",
+            )
+        ]
+
+    def __str__(self):
+        return self.title
+
+
+class AppInfo(models.Model):
+    key = models.SlugField(max_length=50, unique=True, default="default")
+    application = models.CharField(max_length=100, default="GreenHill ISMP")
+    version = models.CharField(max_length=20, default="1.4.0")
+    build = models.CharField(max_length=20, default="2026.10.12")
+    environment = models.CharField(max_length=40, default="Production")
+    support_email = models.EmailField(default="support@greenhill.edu")
+
+    class Meta:
+        verbose_name = "App info"
+        verbose_name_plural = "App info"
+
+    def __str__(self):
+        return f"{self.application} {self.version}"
+
+    @classmethod
+    def load(cls):
+        obj, _ = cls.objects.get_or_create(key="default")
+        return obj
+
+
+class LegalLink(models.Model):
+    """A link row in the About / legal section of the Settings page."""
+
+    app_info = models.ForeignKey(
+        AppInfo,
+        on_delete=models.CASCADE,
+        related_name="links",
+    )
+    label = models.CharField(max_length=120)
+    description = models.CharField(max_length=200, blank=True)
+    url = models.CharField(max_length=300)
+    icon = models.CharField(max_length=40, blank=True)
+    position = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        verbose_name = "Legal link"
+        verbose_name_plural = "Legal links"
+        ordering = ["position", "id"]
+
+    def __str__(self):
+        return self.label
+
+
+class GeneralFaq(models.Model):
+    """The general FAQs not tied to one department."""
+
+    question = models.CharField(max_length=300, unique=True)
+    answer = models.TextField()
+    position = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "General FAQ"
+        verbose_name_plural = "General FAQs"
+        ordering = ["position", "id"]
+
+    def __str__(self):
+        return self.question
+
+
+class PopularDepartment(models.Model):
+    """Departments highlighted in the Popular Category row."""
+
+    department = models.OneToOneField(
+        "Department",
+        on_delete=models.CASCADE,
+        related_name="popular_entry",
+    )
+    position = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        verbose_name = "Popular department"
+        verbose_name_plural = "Popular departments"
+        ordering = ["position", "id"]
+
+    def __str__(self):
+        return self.department.name
+
+class RoutingRule(models.Model):
+    """Routes new tickets to a campus queue within their department."""
+
+    TICKET_TYPE_CHOICES = (
+        ("INCIDENT", "Incident"),
+        ("SERVICE", "Service Request"),
+    )
+
+    ticket_type = models.CharField(
+        max_length=10,
+        choices=TICKET_TYPE_CHOICES,
+    )
+    category = models.ForeignKey(
+        Category,
+        on_delete=models.CASCADE,
+        related_name="routing_rules",
+        null=True,
+        blank=True,
+    )
+    campus = models.ForeignKey(
+        "Campus",
+        on_delete=models.CASCADE,
+        related_name="routing_rules",
+        null=True,
+        blank=True,
+    )
+    destination_campus = models.ForeignKey(
+        "Campus",
+        on_delete=models.PROTECT,
+        related_name="destination_routing_rules",
+        null=True,
+        blank=True,
+    )
+    is_default = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["ticket_type", "category_id", "campus_id", "id"]
+
+    def __str__(self):
+        return f"{self.ticket_type} routing rule #{self.pk}"
+
+
+class SLATarget(models.Model):
+    """Stores incident SLA targets by category and priority."""
+
+    PRIORITY_CHOICES = Subcategory.PRIORITY_CHOICES
+
+    category = models.ForeignKey(
+        Category,
+        on_delete=models.CASCADE,
+        related_name="sla_targets",
+    )
+    priority = models.CharField(
+        max_length=2,
+        choices=PRIORITY_CHOICES,
+    )
+    target_minutes = models.PositiveIntegerField()
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["category", "priority"],
+                name="unique_sla_target_per_category_priority",
+            )
+        ]
+        ordering = ["category__name", "priority"]
+
+    def __str__(self):
+        return (
+            f"{self.category.name} - {self.priority}: "
+            f"{self.target_minutes} minutes"
+        )
+
+
+        
+
+
+
+class RootCauseAnalysis(models.Model):
+    """Root cause analysis (RCA) for a major incident (DH-03).
+
+    One RCA per incident. It starts as a DRAFT and is SUBMITTED for review.
+    An Administrator then either signs it off (SIGNED_OFF, which locks it)
+    or returns it for revision (RETURNED, which makes it editable again).
+    """
+
+    STATUS_DRAFT = "DRAFT"
+    STATUS_SUBMITTED = "SUBMITTED"
+    STATUS_RETURNED = "RETURNED"
+    STATUS_SIGNED_OFF = "SIGNED_OFF"
+
+    STATUS_CHOICES = (
+        (STATUS_DRAFT, "Draft"),
+        (STATUS_SUBMITTED, "Submitted for review"),
+        (STATUS_RETURNED, "Returned for revision"),
+        (STATUS_SIGNED_OFF, "Signed off"),
+    )
+
+    incident = models.OneToOneField(
+        Incident,
+        on_delete=models.PROTECT,
+        related_name="rca",
+    )
+    root_cause = models.TextField(blank=True)
+    impact = models.TextField(blank=True)
+    corrective_actions = models.TextField(blank=True)
+
+    status = models.CharField(
+        max_length=20,
+        choices=STATUS_CHOICES,
+        default=STATUS_DRAFT,
+    )
+
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="rcas_created",
+        null=True,
+        blank=True,
+    )
+    submitted_at = models.DateTimeField(null=True, blank=True)
+
+    # Set when an Administrator signs off or returns the RCA.
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="rcas_reviewed",
+        null=True,
+        blank=True,
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    review_comment = models.TextField(blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Root cause analysis"
+        verbose_name_plural = "Root cause analyses"
+
+    def __str__(self):
+        return f"RCA for {self.incident.ticket_number}"
+
+    @property
+    def is_locked(self):
+        """A signed-off RCA can no longer be changed."""
+        return self.status == self.STATUS_SIGNED_OFF

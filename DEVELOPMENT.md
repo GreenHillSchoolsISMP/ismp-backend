@@ -113,6 +113,45 @@ The upload tests use a mocked clean/infected/unavailable scanner and temporary
 local storage, so they do not require AWS credentials or a running ClamAV
 daemon. Run the full backend test suite with the commands above.
 
+## Incident SLA escalations
+
+The backend tracks SLA escalation events for Incidents with a configured
+`sla_due_at`. Run the check manually with:
+
+```bash
+python manage.py check_sla_escalations
+```
+
+The check creates one `AT_RISK` event when an active Incident's deadline is
+within 60 minutes and one `BREACHED` event when its deadline has passed.
+Repeated checks are safe; an alert is created once per supervisor and event.
+If a supervisor notification cannot be created, the event remains pending
+notification and a later check retries it.
+
+Run this command periodically from the deployment platform's scheduler,
+using the same application image and database environment as the web process.
+A five-minute interval is recommended so the 60-minute at-risk window is
+checked regularly. The current Docker Compose and CI configurations do not
+configure a recurring scheduler; production deployment must provide one.
+
+If the platform has no scheduler, run the evaluator as a long-lived process
+instead. It runs `check_sla_escalations` every five minutes by default and keeps
+running if a single check fails:
+
+```bash
+python manage.py run_sla_evaluator
+python manage.py run_sla_evaluator --interval 60
+```
+
+Use `--max-runs N` to stop after N checks, for example when testing. One
+evaluator process per environment is enough.
+
+Department Supervisors can list active escalation events with
+`GET /api/v1/technician/sla-escalations/` and acknowledge an event with
+`POST /api/v1/technician/sla-escalations/<id>/acknowledge/`. Reassign tickets
+through the existing `POST /api/v1/technician/tickets/<ticket_number>/reassign/`
+endpoint.
+
 ## Branch workflow
 
 Create feature branches from `dev` and open pull requests into `dev`. Promote reviewed changes from `dev` to `main` through a pull request.

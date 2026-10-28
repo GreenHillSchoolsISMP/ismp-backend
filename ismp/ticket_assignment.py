@@ -1,0 +1,532 @@
+"""Self-assign and accept tickets (CA-02).
+
+POST technician/tickets/<ticket_number>/assign-to-me/ claims an unassigned
+ticket. POST technician/tickets/<ticket_number>/accept/ accepts a ticket that
+is assigned to the signed-in officer.
+
+Like the queue (CA-01) and status updates (CA-03), this uses ``request.user``
+and the role, campus and department on the officer's UserProfile, so an
+officer can only reach tickets they could see in their queue.
+
+Claims are made with a single conditional UPDATE, so when two officers go for
+the same ticket at the same moment the database lets exactly one of them win.
+"""
+
+from django.db import transaction
+from django.db.models import Count
+from django.utils import timezone
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiResponse, extend_schema
+from rest_framework import serializers, status
+from rest_framework.permissions import BasePermission
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from ismp.audit import record_audit
+from ismp.campus_queue import (
+    ROLE_OFFICER,
+    ROLE_SUPERVISOR,
+    get_queue_scope,
+)
+from ismp.models import (
+    Incident,
+    Notification,
+    ServiceRequest,
+    TicketAuditEntry,
+    UserProfile,
+)
+from ismp.ticket_status import (
+    KIND_INCIDENT,
+    KIND_SERVICE,
+    UPDATED_FIELD,
+    find_ticket,
+    notify_requester,
+)
+
+# Widen this set if supervisors or administrators should claim tickets too.
+ASSIGN_ROLES = {ROLE_OFFICER}
+
+# Statuses that nobody can claim or accept a ticket in.
+UNASSIGNABLE_STATUSES = {
+    "CLOSED": "A closed ticket can no longer be assigned.",
+    "RESOLVED": "A resolved ticket can no longer be assigned.",
+    "PENDING_APPROVAL": "This request is still waiting for approval.",
+}
+
+# Tickets in these statuses have not been started. Claiming or accepting one
+# moves it to In Progress. Waiting statuses (Pending, Pending Parts) and
+# tickets already In Progress keep the status they have.
+NOT_STARTED_STATUSES = {"OPEN", "SUBMITTED"}
+STARTED_STATUS = "IN_PROGRESS"
+INCIDENT_REASSIGNABLE_STATUSES = {
+    "OPEN",
+    "IN_PROGRESS",
+    "PENDING",
+    "PENDING_PARTS",
+}
+SERVICE_REASSIGNABLE_STATUSES = {
+    "SUBMITTED",
+    "OPEN",
+    "IN_PROGRESS",
+    "PENDING_PARTS",
+}
+REASSIGNABLE_STATUSES = {
+    KIND_INCIDENT: INCIDENT_REASSIGNABLE_STATUSES
+    & {value for value, _ in Incident.STATUS_CHOICES},
+    KIND_SERVICE: SERVICE_REASSIGNABLE_STATUSES
+    & {value for value, _ in ServiceRequest.STATUS_CHOICES},
+}
+ACTIVE_WORKLOAD_STATUSES = {
+    KIND_INCIDENT: REASSIGNABLE_STATUSES[KIND_INCIDENT],
+    KIND_SERVICE: REASSIGNABLE_STATUSES[KIND_SERVICE],
+}
+MAX_REASSIGNMENT_REASON_LENGTH = 2000
+
+class CanAssignTickets(BasePermission):
+    message = "Only a Campus Action Officer can assign or accept tickets."
+
+    def has_permission(self, request, view):
+        scope = get_queue_scope(request.user)
+        return scope is not None and scope[0].role in ASSIGN_ROLES
+
+
+class CanReassignTickets(BasePermission):
+    message = "Only a Department Supervisor can reassign tickets."
+
+    def has_permission(self, request, view):
+        scope = get_queue_scope(request.user)
+        return scope is not None and scope[0].role == ROLE_SUPERVISOR
+
+
+def _display_name(user):
+    if user is None:
+        return ""
+    profile = getattr(user, "profile", None)
+    full_name = profile.full_name if profile is not None else ""
+    return full_name or user.get_username()
+
+
+def _ticket_number(kind, ticket):
+    return (
+        ticket.ticket_number if kind == KIND_INCIDENT else ticket.ticketNumber
+    )
+
+
+def _model_for(kind):
+    return Incident if kind == KIND_INCIDENT else ServiceRequest
+
+
+def _payload(kind, ticket):
+    return {
+        "ticket_number": _ticket_number(kind, ticket),
+        "kind": kind,
+        "status": ticket.status,
+        "assigned_to_id": ticket.assigned_to_id,
+        "assigned_to_name": _display_name(ticket.assigned_to),
+        "accepted_at": ticket.accepted_at,
+        "last_updated": getattr(ticket, UPDATED_FIELD[kind]),
+    }
+
+
+def _conflict(detail):
+    return Response({"detail": detail}, status=status.HTTP_409_CONFLICT)
+
+def _start_work(kind, ticket, actor, now):
+    """Move a ticket that has not started to In Progress.
+
+    Runs inside the claim's transaction. The update only matches while the
+    ticket still has the status we read, so a concurrent change is never
+    overwritten. Returns True if the status changed.
+    """
+
+    old_status = ticket.status
+    if old_status not in NOT_STARTED_STATUSES:
+        return False
+
+    moved = (
+        _model_for(kind)
+        .objects.filter(pk=ticket.pk, status=old_status)
+        .update(status=STARTED_STATUS, **{UPDATED_FIELD[kind]: now})
+    )
+    if not moved:
+        return False
+
+    ticket.refresh_from_db()
+    record_audit(
+        kind,
+        ticket,
+        actor,
+        TicketAuditEntry.ACTION_STATUS_CHANGED,
+        field="status",
+        old_value=old_status,
+        new_value=STARTED_STATUS,
+    )
+    notify_requester(kind, ticket, STARTED_STATUS, "")
+    return True
+
+class TicketAssignmentBaseView(APIView):
+    permission_classes = [CanAssignTickets]
+
+    def _find(self, request, ticket_number):
+        _, scope = get_queue_scope(request.user)
+        return find_ticket(ticket_number.strip(), scope)
+
+    @staticmethod
+    def _not_found():
+        return Response(
+            {"detail": "Ticket not found."},
+            status=status.HTTP_404_NOT_FOUND,
+        )
+
+
+class ReassignTicketSerializer(serializers.Serializer):
+    technician_id = serializers.IntegerField(min_value=1)
+    reason = serializers.CharField(
+        allow_blank=False,
+        trim_whitespace=True,
+        max_length=MAX_REASSIGNMENT_REASON_LENGTH,
+    )
+
+    def validate_reason(self, value):
+        if not value:
+            raise serializers.ValidationError(
+                "Enter a reason for reassigning this ticket."
+            )
+        return value
+
+
+class ReassignTicketBaseView(TicketAssignmentBaseView):
+    permission_classes = [CanReassignTickets]
+
+    def _find(self, request, ticket_number):
+        _, scope = get_queue_scope(request.user)
+        return find_ticket(ticket_number.strip(), scope)
+
+    @staticmethod
+    def _eligible_profiles(ticket):
+        return UserProfile.objects.filter(
+            role=ROLE_OFFICER,
+            campus_id=ticket.campus_id,
+            department_id=ticket.department_id,
+            user__is_active=True,
+        ).select_related("user")
+
+
+class EligibleTechniciansView(ReassignTicketBaseView):
+    @extend_schema(
+        tags=["Tickets"],
+        summary="List eligible technicians and active workload",
+        request=None,
+        responses={
+            200: OpenApiTypes.OBJECT,
+            403: OpenApiResponse(
+                description="Not a Department Supervisor."
+            ),
+            404: OpenApiResponse(
+                description="Ticket not found in the supervisor's scope."
+            ),
+        },
+    )
+    def get(self, request, ticket_number):
+        found = self._find(request, ticket_number)
+        if found is None:
+            return self._not_found()
+        kind, ticket = found
+        profiles = self._eligible_profiles(ticket)
+        technician_ids = list(
+            profiles.values_list("user_id", flat=True)
+        )
+
+        incident_counts = dict(
+            Incident.objects.filter(
+                assigned_to_id__in=technician_ids,
+                status__in=ACTIVE_WORKLOAD_STATUSES[KIND_INCIDENT],
+                deleted_at__isnull=True,
+            )
+            .values("assigned_to_id")
+            .annotate(total=Count("pk"))
+            .values_list("assigned_to_id", "total")
+        )
+        # Legacy INCIDENT rows in ServiceRequest duplicate tickets represented
+        # by Incident and are deliberately excluded, like the campus queue.
+        service_counts = dict(
+            ServiceRequest.objects.filter(
+                assigned_to_id__in=technician_ids,
+                ticket_type="SERVICE",
+                status__in=ACTIVE_WORKLOAD_STATUSES[KIND_SERVICE],
+                deleted_at__isnull=True,
+            )
+            .values("assigned_to_id")
+            .annotate(total=Count("pk"))
+            .values_list("assigned_to_id", "total")
+        )
+
+        return Response(
+            {
+                "ticket_number": _ticket_number(kind, ticket),
+                "technicians": [
+                    {
+                        "technician_id": profile.user_id,
+                        "name": (
+                            profile.full_name
+                            or profile.user.get_username()
+                        ),
+                        "active_ticket_count": (
+                            incident_counts.get(profile.user_id, 0)
+                            + service_counts.get(profile.user_id, 0)
+                        ),
+                    }
+                    for profile in profiles
+                ],
+            }
+        )
+
+
+class ReassignTicketView(ReassignTicketBaseView):
+    @extend_schema(
+        tags=["Tickets"],
+        summary="Reassign a ticket (Department Supervisor)",
+        request=ReassignTicketSerializer,
+        responses={
+            200: OpenApiTypes.OBJECT,
+            400: OpenApiResponse(
+                description="Invalid technician or reassignment reason."
+            ),
+            403: OpenApiResponse(
+                description="Not a Department Supervisor."
+            ),
+            404: OpenApiResponse(
+                description="Ticket not found in the supervisor's scope."
+            ),
+            409: OpenApiResponse(
+                description="Ticket status, assignee, or state prevents reassignment."
+            ),
+        },
+    )
+    def post(self, request, ticket_number):
+        found = self._find(request, ticket_number)
+        if found is None:
+            return self._not_found()
+        kind, ticket = found
+
+        serializer = ReassignTicketSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        technician_id = serializer.validated_data["technician_id"]
+        reason = serializer.validated_data["reason"]
+        new_assignee = self._eligible_profiles(ticket).filter(
+            user_id=technician_id
+        ).first()
+        if new_assignee is None:
+            return Response(
+                {
+                    "technician_id": [
+                        "Select an active Campus Action Officer in this "
+                        "ticket's campus and department."
+                    ]
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        allowed_statuses = REASSIGNABLE_STATUSES[kind]
+        if ticket.status not in allowed_statuses:
+            return _conflict(
+                "This ticket's status does not allow reassignment."
+            )
+        if ticket.assigned_to_id == new_assignee.user_id:
+            return _conflict("This ticket is already assigned to that technician.")
+
+        model = _model_for(kind)
+        now = timezone.now()
+        old_assignee_id = ticket.assigned_to_id
+        old_assignee_name = (
+            ticket.assigned_to.get_username()
+            if ticket.assigned_to_id
+            else ""
+        )
+        new_assignee_name = new_assignee.user.get_username()
+        with transaction.atomic():
+            updated = (
+                model.objects.filter(
+                    pk=ticket.pk,
+                    status=ticket.status,
+                    status__in=allowed_statuses,
+                    assigned_to_id=old_assignee_id,
+                    deleted_at__isnull=True,
+                )
+                .update(
+                    assigned_to_id=new_assignee.user_id,
+                    accepted_at=None,
+                    **{UPDATED_FIELD[kind]: now},
+                )
+            )
+            if not updated:
+                return _conflict(
+                    "The ticket changed while reassignment was in progress."
+                )
+
+            ticket.refresh_from_db()
+            record_audit(
+                kind,
+                ticket,
+                request.user,
+                TicketAuditEntry.ACTION_REASSIGNED,
+                field="assigned_to",
+                old_value=old_assignee_name,
+                new_value=new_assignee_name,
+                reason=reason,
+            )
+            number = _ticket_number(kind, ticket)
+            title = (
+                ticket.title
+                if kind == KIND_INCIDENT
+                else ticket.title or ticket.category
+            )
+            if old_assignee_id:
+                Notification.objects.create(
+                    user_id=old_assignee_id,
+                    kind="ticket",
+                    title=f"Ticket {number} was reassigned",
+                    message=(
+                        f'"{title}" was reassigned to {new_assignee_name}. '
+                        f"Reason: {reason}"
+                    ),
+                    ticket_number=number,
+                )
+            Notification.objects.create(
+                user_id=new_assignee.user_id,
+                kind="ticket",
+                title=f"Ticket {number} was assigned to you",
+                message=(
+                    f'"{title}" was reassigned to you by '
+                    f"{_display_name(request.user)}. Reason: {reason}"
+                ),
+                ticket_number=number,
+            )
+
+        return Response(_payload(kind, ticket))
+
+
+class SelfAssignTicketView(TicketAssignmentBaseView):
+    @extend_schema(
+        tags=["Tickets"],
+        summary="Assign an unassigned ticket to me (Campus Action Officer)",
+        request=None,
+        responses={
+            200: OpenApiTypes.OBJECT,
+            403: OpenApiResponse(description="Not a Campus Action Officer."),
+            404: OpenApiResponse(
+                description=(
+                    "No such ticket in the officer's campus and department."
+                )
+            ),
+            409: OpenApiResponse(
+                description=(
+                    "The ticket is already assigned, or is closed, resolved "
+                    "or awaiting approval."
+                )
+            ),
+        },
+    )
+    def post(self, request, ticket_number):
+        found = self._find(request, ticket_number)
+        if found is None:
+            return self._not_found()
+        kind, ticket = found
+
+        now = timezone.now()
+        with transaction.atomic():
+            # Succeeds only while the ticket is still unassigned, so two
+            # officers can never both claim it.
+            claimed = (
+                _model_for(kind)
+                .objects.filter(pk=ticket.pk, assigned_to__isnull=True)
+                .exclude(status__in=UNASSIGNABLE_STATUSES)
+                .update(
+                    assigned_to=request.user,
+                    accepted_at=now,
+                    **{UPDATED_FIELD[kind]: now},
+                )
+            )
+            if claimed:
+                ticket.refresh_from_db()
+                record_audit(
+                    kind,
+                    ticket,
+                    request.user,
+                    TicketAuditEntry.ACTION_SELF_ASSIGNED,
+                    field="assigned_to",
+                    new_value=request.user.get_username(),
+                )
+                _start_work(kind, ticket, request.user, now)
+
+        if not claimed:
+            ticket.refresh_from_db()
+            if ticket.status in UNASSIGNABLE_STATUSES:
+                return _conflict(UNASSIGNABLE_STATUSES[ticket.status])
+            if ticket.assigned_to_id == request.user.pk:
+                return _conflict("This ticket is already assigned to you.")
+            return _conflict("This ticket is already assigned to someone else.")
+
+        return Response(_payload(kind, ticket))
+
+
+class AcceptTicketView(TicketAssignmentBaseView):
+    @extend_schema(
+        tags=["Tickets"],
+        summary="Accept a ticket assigned to me (Campus Action Officer)",
+        request=None,
+        responses={
+            200: OpenApiTypes.OBJECT,
+            403: OpenApiResponse(description="Not a Campus Action Officer."),
+            404: OpenApiResponse(
+                description=(
+                    "No such ticket in the officer's campus and department."
+                )
+            ),
+            409: OpenApiResponse(
+                description=(
+                    "The ticket is not assigned to this officer, is already "
+                    "accepted, or is closed, resolved or awaiting approval."
+                )
+            ),
+        },
+    )
+    def post(self, request, ticket_number):
+        found = self._find(request, ticket_number)
+        if found is None:
+            return self._not_found()
+        kind, ticket = found
+
+        now = timezone.now()
+        with transaction.atomic():
+            accepted = (
+                _model_for(kind)
+                .objects.filter(
+                    pk=ticket.pk,
+                    assigned_to=request.user,
+                    accepted_at__isnull=True,
+                )
+                .exclude(status__in=UNASSIGNABLE_STATUSES)
+                .update(accepted_at=now, **{UPDATED_FIELD[kind]: now})
+            )
+            if accepted:
+                ticket.refresh_from_db()
+                record_audit(
+                    kind,
+                    ticket,
+                    request.user,
+                    TicketAuditEntry.ACTION_ACCEPTED,
+                    field="accepted_at",
+                    new_value=now.isoformat(),
+                )
+                _start_work(kind, ticket, request.user, now)
+
+        if not accepted:
+            ticket.refresh_from_db()
+            if ticket.status in UNASSIGNABLE_STATUSES:
+                return _conflict(UNASSIGNABLE_STATUSES[ticket.status])
+            if ticket.assigned_to_id != request.user.pk:
+                return _conflict("This ticket is not assigned to you.")
+            return _conflict("You have already accepted this ticket.")
+
+        return Response(_payload(kind, ticket))
