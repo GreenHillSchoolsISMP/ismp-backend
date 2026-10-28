@@ -15,6 +15,8 @@ from django.db import DatabaseError, IntegrityError
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from ismp.models import  RoutingRule
+
 from ismp.idempotency import REPLAY_HEADER
 from ismp.models import (
     Campus,
@@ -452,3 +454,88 @@ def test_required_by_in_the_future_is_saved():
 
     assert response.status_code == 201, response.data
     assert response.data["required_by"] is not None
+
+def make_destination_campus(name="Routing destination campus"):
+    return Campus.objects.create(name=name, location="Kampala")
+
+
+@pytest.mark.django_db
+def test_campus_rule_routes_service_request_to_destination_campus():
+    service, source_campus, _ = create_catalogue_service()
+    destination = make_destination_campus()
+    RoutingRule.objects.create(
+        ticket_type="SERVICE",
+        campus=source_campus,
+        destination_campus=destination,
+    )
+
+    response = APIClient().post(
+        SUBMIT_URL,
+        submission_payload(service, source_campus),
+        format="json",
+    )
+
+    assert response.status_code in (200, 201)
+    assert ServiceRequest.objects.get().campus_id == destination.id
+
+
+@pytest.mark.django_db
+def test_service_request_stays_in_source_campus_without_a_matching_rule():
+    service, source_campus, _ = create_catalogue_service()
+    destination = make_destination_campus()
+    other_campus = make_destination_campus("Unrelated campus")
+    RoutingRule.objects.create(
+        ticket_type="SERVICE",
+        campus=other_campus,
+        destination_campus=destination,
+    )
+
+    response = APIClient().post(
+        SUBMIT_URL,
+        submission_payload(service, source_campus),
+        format="json",
+    )
+
+    assert response.status_code in (200, 201)
+    assert ServiceRequest.objects.get().campus_id == source_campus.id
+
+
+@pytest.mark.django_db
+def test_incident_rule_does_not_route_service_requests():
+    service, source_campus, _ = create_catalogue_service()
+    destination = make_destination_campus()
+    RoutingRule.objects.create(
+        ticket_type="INCIDENT",
+        campus=source_campus,
+        destination_campus=destination,
+    )
+
+    response = APIClient().post(
+        SUBMIT_URL,
+        submission_payload(service, source_campus),
+        format="json",
+    )
+
+    assert response.status_code in (200, 201)
+    assert ServiceRequest.objects.get().campus_id == source_campus.id
+
+
+@pytest.mark.django_db
+def test_inactive_rule_does_not_route_service_requests():
+    service, source_campus, _ = create_catalogue_service()
+    destination = make_destination_campus()
+    RoutingRule.objects.create(
+        ticket_type="SERVICE",
+        campus=source_campus,
+        destination_campus=destination,
+        is_active=False,
+    )
+
+    response = APIClient().post(
+        SUBMIT_URL,
+        submission_payload(service, source_campus),
+        format="json",
+    )
+
+    assert response.status_code in (200, 201)
+    assert ServiceRequest.objects.get().campus_id == source_campus.id
