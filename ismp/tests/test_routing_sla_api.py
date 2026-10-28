@@ -171,3 +171,5 @@ def test_service_routing_rule_rejects_incident_category(admin_client):
 
     assert response.status_code == 400
     assert RoutingRule.objects.count() == 0
+
+
