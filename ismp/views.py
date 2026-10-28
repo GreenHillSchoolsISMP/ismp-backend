@@ -1119,13 +1119,21 @@ def create_service(request):
     )
     serializer.is_valid(raise_exception=True)
 
+    source_campus = serializer.validated_data.get("campus")
+    destination_campus = get_routing_destination(
+        ticket_type="SERVICE",
+        campus=source_campus,
+    )
+
     try:
         ticket = serializer.save(
             ticket_type="SERVICE",
             requester=user,
+            campus=destination_campus or source_campus,
             idempotency_key=idempotency_key,
             request_fingerprint=fingerprint,
         )
+        
     except MalwareScannerUnavailable:
         return Response(
             {
