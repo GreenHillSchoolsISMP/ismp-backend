@@ -622,6 +622,58 @@ class WorkNote(models.Model):
     def __str__(self):
         return f"Work note #{self.pk}"
 
+
+class TicketPublicMessage(models.Model):
+    """A message explicitly intended to be visible to the ticket requester."""
+
+    incident = models.ForeignKey(
+        Incident,
+        on_delete=models.CASCADE,
+        related_name="public_messages",
+        null=True,
+        blank=True,
+    )
+    service_request = models.ForeignKey(
+        ServiceRequest,
+        on_delete=models.CASCADE,
+        related_name="public_messages",
+        null=True,
+        blank=True,
+    )
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="ticket_public_messages",
+        null=True,
+        blank=True,
+    )
+    body = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Ticket public message"
+        verbose_name_plural = "Ticket public messages"
+        ordering = ["created_at", "id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        incident__isnull=False,
+                        service_request__isnull=True,
+                    )
+                    | models.Q(
+                        incident__isnull=True,
+                        service_request__isnull=False,
+                    )
+                ),
+                name="ticket_public_message_has_exactly_one_ticket",
+            )
+        ]
+
+    def __str__(self):
+        return f"Public message #{self.pk}"
+
+
 class PurchaseRequisition(models.Model):
     """A request to buy parts or supplies for a ticket (CA-05).
 
