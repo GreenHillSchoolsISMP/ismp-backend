@@ -10,6 +10,7 @@ from rest_framework.views import APIView
 
 from ismp.models import Incident, ServiceRequest
 from ismp.ticket_state import get_state, get_state_label
+from ismp.ticket_progress_tracker import get_tracker_progress
 from ismp.views import (
     DEFAULT_PROGRESS,
     INCIDENT_PROGRESS,
@@ -20,6 +21,21 @@ from ismp.views import (
 class TicketPersonSerializer(serializers.Serializer):
     id = serializers.IntegerField()
     name = serializers.CharField()
+
+
+class TicketTrackerStageSerializer(serializers.Serializer):
+    stage = serializers.ChoiceField(
+        choices=("Reported", "In Progress", "On Hold", "Resolved")
+    )
+    reached = serializers.BooleanField()
+
+
+class TicketTrackerEventSerializer(serializers.Serializer):
+    stage = serializers.ChoiceField(
+        choices=("Reported", "In Progress", "On Hold", "Resolved")
+    )
+    status = serializers.CharField(allow_null=True, allow_blank=True)
+    timestamp = serializers.DateTimeField(allow_null=True)
 
 
 class TicketProgressDetailsSerializer(serializers.Serializer):
@@ -38,6 +54,14 @@ class TicketProgressDetailsSerializer(serializers.Serializer):
     priority = serializers.CharField(allow_null=True)
     urgency = serializers.CharField(allow_blank=True)
     description = serializers.CharField()
+    current_stage = serializers.ChoiceField(
+        choices=("Reported", "In Progress", "On Hold", "Resolved"),
+        allow_null=True,
+    )
+    stages = TicketTrackerStageSerializer(many=True)
+    timeline = TicketTrackerEventSerializer(many=True)
+    current_stage_timestamp = serializers.DateTimeField(allow_null=True)
+    history_complete = serializers.BooleanField()
 
 
 def _person_details(user):
@@ -81,6 +105,7 @@ def _incident_payload(incident):
         "priority": incident.priority,
         "urgency": "",
         "description": incident.description,
+        **get_tracker_progress("incident", incident),
     }
 
 
@@ -106,6 +131,7 @@ def _service_request_payload(ticket):
         "priority": None,
         "urgency": ticket.urgency,
         "description": ticket.description,
+        **get_tracker_progress("service", ticket),
     }
 
 
@@ -119,7 +145,10 @@ class TicketProgressDetailsView(APIView):
         description=(
             "Returns the authenticated requester's Incident or Service "
             "Request details. Tickets that do not belong to the requester "
-            "are indistinguishable from missing tickets."
+            "are indistinguishable from missing tickets. The four-stage "
+            "tracker uses status audit records. ``history_complete`` is "
+            "false for legacy tickets created before status tracking began; "
+            "unknown historical timestamps are omitted rather than inferred."
         ),
         responses={
             200: TicketProgressDetailsSerializer,
