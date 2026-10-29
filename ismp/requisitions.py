@@ -31,6 +31,7 @@ from ismp.accounts import (
     create_approval_request_notification,
     create_requisition_decision_notification,
 )
+from ismp.audit import record_status_change
 from ismp.campus_queue import ROLE_OFFICER, ROLE_SUPERVISOR, get_queue_scope
 from ismp.capital import is_capital
 from ismp.models import (
@@ -536,6 +537,14 @@ class TicketRequisitionView(APIView):
                     # auto_now fields only refresh when listed here.
                     ticket.save(
                         update_fields=["status", UPDATED_FIELD[kind]]
+                    )
+                    record_status_change(
+                        kind,
+                        ticket,
+                        request.user,
+                        old_status,
+                        PENDING_PARTS,
+                        getattr(ticket, UPDATED_FIELD[kind]),
                     )
                     notify_requester(kind, ticket, PENDING_PARTS, "")
                 requisition = serializer.save(
