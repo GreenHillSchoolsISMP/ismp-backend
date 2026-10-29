@@ -245,6 +245,23 @@ class Incident(models.Model):
     reporter_name = models.CharField(max_length=150, blank=True)
     reporter_email = models.EmailField(blank=True)
     reporter_phone = models.CharField(max_length=30, blank=True)
+    SOURCE_CHOICES = (
+        ("public", "Public"),
+        ("portal", "Portal"),
+    )
+    is_anonymous = models.BooleanField(default=False)
+    reporter_role = models.CharField(max_length=50, blank=True)
+    consent_given = models.BooleanField(default=False)
+    consent_at = models.DateTimeField(null=True, blank=True)
+    latitude = models.DecimalField(
+        max_digits=9, decimal_places=6, null=True, blank=True
+    )
+    longitude = models.DecimalField(
+        max_digits=9, decimal_places=6, null=True, blank=True
+    )
+    source = models.CharField(
+        max_length=20, choices=SOURCE_CHOICES, default="portal"
+    )
 
     department = models.ForeignKey(
         Department,
