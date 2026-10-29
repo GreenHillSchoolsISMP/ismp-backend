@@ -1,8 +1,12 @@
+from datetime import timedelta
+
 import pytest
 from django.contrib.auth import get_user_model
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework.test import APIClient
 
+from ismp.audit import record_status_change, record_status_history_started
 from ismp.models import (
     Campus,
     Category,
@@ -12,6 +16,7 @@ from ismp.models import (
     Subcategory,
     UserProfile,
 )
+from ismp.ticket_progress_tracker import STATUS_STAGE
 
 pytestmark = pytest.mark.django_db
 
@@ -137,6 +142,22 @@ def test_requester_gets_incident_progress_details(ticket_progress_data):
         "priority": "P2",
         "urgency": "",
         "description": "The corridor light has stopped working.",
+        "current_stage": "In Progress",
+        "stages": [
+            {"stage": "Reported", "reached": True},
+            {"stage": "In Progress", "reached": True},
+            {"stage": "On Hold", "reached": False},
+            {"stage": "Resolved", "reached": False},
+        ],
+        "timeline": [
+            {
+                "stage": "Reported",
+                "status": None,
+                "timestamp": data["incident"].created_at,
+            }
+        ],
+        "current_stage_timestamp": None,
+        "history_complete": False,
     }
 
 
@@ -168,6 +189,22 @@ def test_requester_gets_service_request_progress_details(ticket_progress_data):
         "priority": None,
         "urgency": "HIGH",
         "description": "Please book a bus for the school trip.",
+        "current_stage": "Reported",
+        "stages": [
+            {"stage": "Reported", "reached": True},
+            {"stage": "In Progress", "reached": False},
+            {"stage": "On Hold", "reached": False},
+            {"stage": "Resolved", "reached": False},
+        ],
+        "timeline": [
+            {
+                "stage": "Reported",
+                "status": None,
+                "timestamp": data["service_request"].createdAt,
+            }
+        ],
+        "current_stage_timestamp": data["service_request"].createdAt,
+        "history_complete": False,
     }
 
 
@@ -258,3 +295,134 @@ def test_ticket_progress_endpoint_is_documented(ticket_progress_data):
     assert operation["tags"] == ["Tickets"]
     assert "200" in operation["responses"]
     assert "404" in operation["responses"]
+
+
+@pytest.mark.parametrize(
+    ("kind", "status_value", "stage"),
+    [
+        ("incident", "OPEN", "Reported"),
+        ("incident", "IN_PROGRESS", "In Progress"),
+        ("incident", "PENDING", "On Hold"),
+        ("incident", "PENDING_PARTS", "On Hold"),
+        ("incident", "RESOLVED", "Resolved"),
+        ("incident", "CLOSED", "Resolved"),
+        ("service", "SUBMITTED", "Reported"),
+        ("service", "PENDING_APPROVAL", "Reported"),
+        ("service", "OPEN", "Reported"),
+        ("service", "IN_PROGRESS", "In Progress"),
+        ("service", "PENDING_PARTS", "On Hold"),
+        ("service", "RESOLVED", "Resolved"),
+    ],
+)
+def test_statuses_map_to_the_confirmed_tracker_stages(
+    kind, status_value, stage
+):
+    assert STATUS_STAGE[kind][status_value] == stage
+
+
+@pytest.mark.parametrize("ticket_key", ["incident", "service_request"])
+def test_tracker_preserves_repeated_stage_visits_and_real_timestamps(
+    ticket_progress_data, ticket_key
+):
+    data = ticket_progress_data
+    ticket = data[ticket_key]
+    kind = "incident" if ticket_key == "incident" else "service"
+    initial_status = "OPEN" if kind == "incident" else "SUBMITTED"
+    type(ticket).objects.filter(pk=ticket.pk).update(status=initial_status)
+    ticket.refresh_from_db()
+    record_status_history_started(kind, ticket)
+
+    next_statuses = (
+        "IN_PROGRESS",
+        "PENDING_PARTS",
+        "IN_PROGRESS",
+        "RESOLVED",
+        "IN_PROGRESS",
+        "RESOLVED",
+    )
+    transition_times = []
+    old_status = initial_status
+    start = timezone.now() + timedelta(minutes=1)
+    for index, new_status in enumerate(next_statuses):
+        reached_at = start + timedelta(seconds=index)
+        transition_times.append(reached_at)
+        record_status_change(
+            kind,
+            ticket,
+            data["requester"],
+            old_status,
+            new_status,
+            reached_at,
+        )
+        type(ticket).objects.filter(pk=ticket.pk).update(status=new_status)
+        old_status = new_status
+
+    number = ticket.ticket_number if kind == "incident" else ticket.ticketNumber
+    response = get_progress(data["client"], number)
+
+    assert response.status_code == 200
+    assert response.data["current_stage"] == "Resolved"
+    assert response.data["history_complete"] is True
+    assert [event["stage"] for event in response.data["timeline"]] == [
+        "Reported",
+        "In Progress",
+        "On Hold",
+        "In Progress",
+        "Resolved",
+        "In Progress",
+        "Resolved",
+    ]
+    assert [
+        event["timestamp"] for event in response.data["timeline"][1:]
+    ] == transition_times
+    assert response.data["current_stage_timestamp"] == transition_times[-1]
+    assert all(stage["reached"] for stage in response.data["stages"])
+
+
+def test_same_stage_status_change_does_not_duplicate_tracker_stage(
+    ticket_progress_data,
+):
+    data = ticket_progress_data
+    ticket = data["service_request"]
+    record_status_history_started("service", ticket)
+    reached_at = timezone.now() + timedelta(minutes=1)
+    record_status_change(
+        "service",
+        ticket,
+        data["requester"],
+        "SUBMITTED",
+        "PENDING_APPROVAL",
+        reached_at,
+    )
+    ServiceRequest.objects.filter(pk=ticket.pk).update(
+        status="PENDING_APPROVAL"
+    )
+
+    response = get_progress(data["client"], ticket.ticketNumber)
+
+    assert response.status_code == 200
+    assert response.data["history_complete"] is True
+    assert [event["stage"] for event in response.data["timeline"]] == [
+        "Reported"
+    ]
+    assert response.data["current_stage"] == "Reported"
+    assert response.data["current_stage_timestamp"] == ticket.createdAt
+
+
+def test_unknown_current_status_does_not_invent_a_tracker_stage(
+    ticket_progress_data,
+):
+    ticket = ticket_progress_data["incident"]
+    Incident.objects.filter(pk=ticket.pk).update(status="UNKNOWN_STATUS")
+
+    response = get_progress(
+        ticket_progress_data["client"],
+        ticket.ticket_number,
+    )
+
+    assert response.status_code == 200
+    assert response.data["current_stage"] is None
+    assert response.data["history_complete"] is False
+    assert [event["stage"] for event in response.data["timeline"]] == [
+        "Reported"
+    ]
