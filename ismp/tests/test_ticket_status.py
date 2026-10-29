@@ -16,6 +16,7 @@ from ismp.models import (
     SLATarget,
     ServiceRequest,
     Subcategory,
+    TicketAuditEntry,
     UserProfile,
 )
 
@@ -96,6 +97,13 @@ class TicketStatusUpdateTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         incident.refresh_from_db()
         self.assertEqual(incident.status, "IN_PROGRESS")
+        transition = TicketAuditEntry.objects.get(
+            incident=incident,
+            action=TicketAuditEntry.ACTION_STATUS_CHANGED,
+        )
+        self.assertEqual(transition.old_value, "OPEN")
+        self.assertEqual(transition.new_value, "IN_PROGRESS")
+        self.assertEqual(transition.created_at, incident.updated_at)
         note = Notification.objects.get(
             user=self.requester, ticket_number=incident.ticket_number
         )
@@ -137,6 +145,13 @@ class TicketStatusUpdateTests(APITestCase):
         self.assertEqual(ticket.status, "RESOLVED")
         self.assertEqual(ticket.resolution_summary, "Socket fitted.")
         self.assertIsNotNone(ticket.resolved_at)
+        transition = TicketAuditEntry.objects.get(
+            service_request=ticket,
+            action=TicketAuditEntry.ACTION_STATUS_CHANGED,
+        )
+        self.assertEqual(transition.old_value, "OPEN")
+        self.assertEqual(transition.new_value, "RESOLVED")
+        self.assertEqual(transition.created_at, ticket.resolved_at)
         note = Notification.objects.get(
             user=self.requester, ticket_number=ticket.ticketNumber
         )
