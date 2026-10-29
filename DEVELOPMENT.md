@@ -152,6 +152,65 @@ Department Supervisors can list active escalation events with
 through the existing `POST /api/v1/technician/tickets/<ticket_number>/reassign/`
 endpoint.
 
+## Ticket progress timeline
+
+The authenticated requester-owned endpoint
+`GET /api/v1/tickets/<ticket_number>/progress/` returns the existing ticket
+details together with `current_stage`, ordered `stages`, a chronological
+`timeline`, `current_stage_timestamp`, and `history_complete`. Both Incidents
+and Service Requests are supported. The public
+`/api/v1/tickets/track/<ticket_number>/` endpoint is separate and unchanged.
+
+The tracker stages are Reported, In Progress, On Hold, and Resolved. Incident
+statuses `PENDING` and `PENDING_PARTS`, and Service Request status
+`PENDING_PARTS`, map to On Hold. Service Request statuses `SUBMITTED`,
+`PENDING_APPROVAL`, and `OPEN` map to Reported. Incident `CLOSED` maps to
+Resolved. Each transition that changes tracker stage is kept as a timeline
+visit; repeated visits, such as In Progress to On Hold to In Progress, remain
+separate. Raw status transitions within one stage are audited but do not add a
+duplicate tracker-stage visit.
+
+`current_stage` is nullable for an unrecognized status. Each `stages` entry
+contains the stage name and whether it has ever been reached; the current stage
+is considered reached even when its historical timestamp is unavailable.
+`timeline` contains the Reported event and known stage-entry visits, with the
+raw status and timestamp for each event. A legacy Reported event may have a
+null status because its initial status was not recorded. `current_stage_timestamp`
+is the latest known entry time for the current stage, or null when it is
+unknown. `history_complete` is true only when the ticket has a creation marker
+and its recorded raw status transitions form a complete chain to the current
+status.
+
+Newly created tickets start status-history tracking in the existing audit
+table. Their initial Reported timestamp uses the stored ticket creation time;
+subsequent stage timestamps use recorded status-transition times. Tickets
+created before tracking was introduced can expose any existing status audit
+events, but return `history_complete: false`. Missing historical transitions
+are not reconstructed from `updated_at` or `resolved_at`; an unknown current
+stage has a null `current_stage`. A stage can be marked reached from the
+current status even when its historical entry timestamp is unknown.
+
+Example tracker fields:
+
+```json
+{
+  "current_stage": "On Hold",
+  "stages": [
+    {"stage": "Reported", "reached": true},
+    {"stage": "In Progress", "reached": true},
+    {"stage": "On Hold", "reached": true},
+    {"stage": "Resolved", "reached": false}
+  ],
+  "timeline": [
+    {"stage": "Reported", "status": "OPEN", "timestamp": "2026-02-01T10:00:00Z"},
+    {"stage": "In Progress", "status": "IN_PROGRESS", "timestamp": "2026-02-01T10:30:00Z"},
+    {"stage": "On Hold", "status": "PENDING_PARTS", "timestamp": "2026-02-01T11:00:00Z"}
+  ],
+  "current_stage_timestamp": "2026-02-01T11:00:00Z",
+  "history_complete": true
+}
+```
+
 ## Branch workflow
 
 Create feature branches from `dev` and open pull requests into `dev`. Promote reviewed changes from `dev` to `main` through a pull request.
