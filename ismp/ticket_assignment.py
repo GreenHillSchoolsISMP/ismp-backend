@@ -22,7 +22,7 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ismp.audit import record_audit
+from ismp.audit import record_audit, record_status_change
 from ismp.campus_queue import (
     ROLE_OFFICER,
     ROLE_SUPERVISOR,
@@ -152,15 +152,7 @@ def _start_work(kind, ticket, actor, now):
         return False
 
     ticket.refresh_from_db()
-    record_audit(
-        kind,
-        ticket,
-        actor,
-        TicketAuditEntry.ACTION_STATUS_CHANGED,
-        field="status",
-        old_value=old_status,
-        new_value=STARTED_STATUS,
-    )
+    record_status_change(kind, ticket, actor, old_status, STARTED_STATUS, now)
     notify_requester(kind, ticket, STARTED_STATUS, "")
     return True
 
