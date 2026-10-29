@@ -19,6 +19,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ismp.accounts import create_status_notification, get_default_user
+from ismp.audit import record_status_change
 from ismp.campus_queue import ROLE_OFFICER, get_queue_scope
 from ismp.models import Incident, ServiceRequest, SLATarget, UserProfile
 
@@ -199,29 +200,29 @@ class TicketStatusUpdateView(APIView):
                 status=status.HTTP_409_CONFLICT,
             )
 
-        # auto_now fields are only refreshed when listed in update_fields.
-        update_fields = ["status", UPDATED_FIELD[kind]]
-        ticket.status = new_status
+        transitioned_at = timezone.now()
+        updates = {
+            "status": new_status,
+            UPDATED_FIELD[kind]: transitioned_at,
+        }
         if new_status == RESOLVED:
-            ticket.resolution_summary = summary
-            ticket.resolved_at = timezone.now()
-            update_fields += ["resolution_summary", "resolved_at"]
+            updates.update(
+                resolution_summary=summary,
+                resolved_at=transitioned_at,
+            )
         elif old_status == RESOLVED:
-            # Reopened: it is no longer resolved.
-            ticket.resolved_at = None
-            update_fields.append("resolved_at")
+            updates["resolved_at"] = None
 
         # The status change and its notification succeed or fail together.
         with transaction.atomic():
             if kind == KIND_INCIDENT and old_status == RESOLVED:
-                reopened_at = timezone.now()
                 target = SLATarget.objects.filter(
                     category_id=ticket.category_id,
                     priority=ticket.priority,
                     is_active=True,
                 ).first()
                 sla_due_at = (
-                    reopened_at + timedelta(minutes=target.target_minutes)
+                    transitioned_at + timedelta(minutes=target.target_minutes)
                     if target is not None
                     else None
                 )
@@ -232,12 +233,9 @@ class TicketStatusUpdateView(APIView):
                     priority=ticket.priority,
                     deleted_at__isnull=True,
                 ).update(
-                    status=new_status,
-                    resolution_summary=ticket.resolution_summary,
-                    resolved_at=None,
+                    **updates,
                     sla_due_at=sla_due_at,
                     sla_escalation_episode=F("sla_escalation_episode") + 1,
-                    updated_at=reopened_at,
                 )
                 if not reopened:
                     return Response(
@@ -251,7 +249,30 @@ class TicketStatusUpdateView(APIView):
                     )
                 ticket.refresh_from_db()
             else:
-                ticket.save(update_fields=update_fields)
+                updated = type(ticket).objects.filter(
+                    pk=ticket.pk,
+                    status=old_status,
+                    deleted_at__isnull=True,
+                ).update(**updates)
+                if not updated:
+                    return Response(
+                        {
+                            "detail": (
+                                "The ticket changed while the status update "
+                                "was in progress."
+                            )
+                        },
+                        status=status.HTTP_409_CONFLICT,
+                    )
+                ticket.refresh_from_db()
+            record_status_change(
+                kind,
+                ticket,
+                request.user,
+                old_status,
+                new_status,
+                transitioned_at,
+            )
             notify_requester(kind, ticket, new_status, summary)
 
         return Response(
