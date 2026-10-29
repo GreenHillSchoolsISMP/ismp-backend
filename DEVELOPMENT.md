@@ -227,10 +227,11 @@ they remain available only through the staff-scoped technician notes endpoint.
 
 Post a requester-visible message with `{"message": "..."}`. Public messages
 are stored separately from internal work notes and are attributed to the
-authenticated requester. A status update may provide `hold_reason` when
-setting a ticket to `PENDING_PARTS`; the value is stored in the existing audit
-reason field and included only in that hold transition. No reason is inferred
-for older hold events.
+authenticated requester. Every transition into `PENDING_PARTS` requires a
+nonblank `hold_reason`. The status-update and purchase-requisition APIs accept
+this field, and Django Admin requires it when changing an Incident into that
+status. The value is stored in the existing audit reason field and included
+only in that hold transition. No reason is inferred for older hold events.
 
 ## Branch workflow
 
