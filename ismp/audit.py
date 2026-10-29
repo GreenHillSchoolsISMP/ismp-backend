@@ -66,8 +66,16 @@ def record_status_history_started(kind, ticket):
     )
 
 
-def record_status_change(kind, ticket, actor, old_status, new_status, at):
-    """Record a status transition at the same time as the status update."""
+def record_status_change(
+    kind,
+    ticket,
+    actor,
+    old_status,
+    new_status,
+    at,
+    requester_visible_reason="",
+):
+    """Record a transition and its explicitly requester-visible reason."""
 
     return record_audit(
         kind,
@@ -77,5 +85,6 @@ def record_status_change(kind, ticket, actor, old_status, new_status, at):
         field="status",
         old_value=old_status,
         new_value=new_status,
+        reason=requester_visible_reason,
         created_at=at,
     )
