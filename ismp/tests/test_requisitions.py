@@ -6,7 +6,7 @@ from django.contrib.auth import get_user_model
 from django.db import connection
 from django.db import IntegrityError, transaction
 from django.urls import reverse
-from rest_framework.test import APITestCase
+from rest_framework.test import APIClient, APITestCase
 
 from ismp.models import (
     Campus,
@@ -115,6 +115,7 @@ class RequisitionTests(APITestCase):
             "quantity": 6,
             "estimated_cost": "25000.50",
             "justification": "The old bulbs have failed.",
+            "hold_reason": "Replacement bulbs are required.",
         }
         data.update(overrides)
         return data
@@ -160,6 +161,20 @@ class RequisitionTests(APITestCase):
         self.assertEqual(transition.old_value, "OPEN")
         self.assertEqual(transition.new_value, "PENDING_PARTS")
         self.assertEqual(transition.created_at, incident.updated_at)
+        self.assertEqual(
+            transition.reason,
+            "Replacement bulbs are required.",
+        )
+        requester_client = APIClient()
+        requester_client.force_authenticate(self.requester)
+        updates = requester_client.get(
+            reverse("ticket-updates", args=[incident.ticket_number])
+        )
+        self.assertEqual(updates.status_code, 200)
+        self.assertIn(
+            "Reason: Replacement bulbs are required.",
+            updates.data["timeline"][0]["note"],
+        )
 
     def test_officer_raises_requisition_on_service_request(self):
         ticket = self.make_service()
@@ -177,6 +192,26 @@ class RequisitionTests(APITestCase):
         self.assertEqual(transition.old_value, "OPEN")
         self.assertEqual(transition.new_value, "PENDING_PARTS")
         self.assertEqual(transition.created_at, ticket.updatedAt)
+        self.assertEqual(
+            transition.reason,
+            "Replacement bulbs are required.",
+        )
+
+    def test_requisition_requires_hold_reason_before_entering_pending_parts(
+        self,
+    ):
+        incident = self.make_incident()
+        for reason in ("", "   "):
+            with self.subTest(reason=reason):
+                response = self.post_requisition(
+                    incident.ticket_number,
+                    hold_reason=reason,
+                )
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("hold_reason", response.data)
+                incident.refresh_from_db()
+                self.assertEqual(incident.status, "OPEN")
+                self.assertFalse(PurchaseRequisition.objects.exists())
 
     def test_requester_is_told_the_status_but_not_the_details(self):
         incident = self.make_incident()
@@ -230,7 +265,13 @@ class RequisitionTests(APITestCase):
                 )
                 self.assertEqual(response.status_code, 400)
                 self.assertIn(field, response.data)
-        for field in ("item", "quantity", "estimated_cost", "justification"):
+        for field in (
+            "item",
+            "quantity",
+            "estimated_cost",
+            "justification",
+            "hold_reason",
+        ):
             with self.subTest(missing=field):
                 data = self.payload()
                 del data[field]
