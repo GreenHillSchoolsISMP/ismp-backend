@@ -304,6 +304,7 @@ class IncidentSerializer(serializers.ModelSerializer):
             attrs["reporter_name"] = ""
             attrs["reporter_email"] = ""
             attrs["reporter_phone"] = ""
+            attrs["consent_given"] = False
 
         # A map pin needs both numbers, or neither.
         latitude = attrs.get("latitude")

@@ -737,6 +737,9 @@ class IncidentSubmissionView(APIView):
             category=category,
         )
 
+        is_public = not request.user.is_authenticated
+        consent_given = serializer.validated_data.get("consent_given", False)
+
         incident = serializer.save(
             requester=(
                 request.user if request.user.is_authenticated else None
@@ -748,6 +751,8 @@ class IncidentSubmissionView(APIView):
             sla=sla,
             sla_due_at=sla_due_at,
             ticket_number=generate_ticket_number(),
+            source="public" if is_public else "portal",
+            consent_at=timezone.now() if consent_given else None,
         )
 
         # Create a notification for the incident reporter.

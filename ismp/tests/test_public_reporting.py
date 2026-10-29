@@ -76,3 +76,41 @@ def test_report_rejects_out_of_range_coordinates(payload):
     response = APIClient().post(URL, payload, format="json")
 
     assert response.status_code == 400
+
+def test_public_report_is_marked_as_public_source(payload):
+    response = APIClient().post(URL, payload, format="json")
+
+    assert response.status_code == 201
+    incident = Incident.objects.get(ticket_number=response.data["ticket_number"])
+    assert incident.source == "public"
+
+
+def test_client_cannot_choose_the_source(payload):
+    payload["source"] = "portal"
+    response = APIClient().post(URL, payload, format="json")
+
+    incident = Incident.objects.get(ticket_number=response.data["ticket_number"])
+    assert incident.source == "public"
+
+
+def test_consent_time_is_recorded_by_the_server(payload):
+    payload.update(
+        reporter_email="jane@example.com",
+        consent_given=True,
+        consent_at="2000-01-01T00:00:00Z",
+    )
+    response = APIClient().post(URL, payload, format="json")
+
+    incident = Incident.objects.get(ticket_number=response.data["ticket_number"])
+    assert incident.consent_given is True
+    assert incident.consent_at is not None
+    assert incident.consent_at.year != 2000
+
+
+def test_anonymous_report_stores_no_consent(payload):
+    payload.update(is_anonymous=True, consent_given=True)
+    response = APIClient().post(URL, payload, format="json")
+
+    incident = Incident.objects.get(ticket_number=response.data["ticket_number"])
+    assert incident.consent_given is False
+    assert incident.consent_at is None
