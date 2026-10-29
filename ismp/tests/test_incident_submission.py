@@ -12,6 +12,7 @@ from ismp.models import (
     Department,
     Incident,
     Subcategory,
+    TicketAuditEntry,
 )
 
 
@@ -111,6 +112,13 @@ def test_logged_in_user_can_submit_incident():
     assert data["ticket_number"].startswith("INC-")
     assert data["department"] == department.id
     assert data["department_name"] == department.name
+    incident = Incident.objects.get(ticket_number=data["ticket_number"])
+    marker = TicketAuditEntry.objects.get(
+        incident=incident,
+        action=TicketAuditEntry.ACTION_STATUS_HISTORY_STARTED,
+    )
+    assert marker.new_value == incident.status
+    assert marker.created_at == incident.created_at
 
 
 @pytest.mark.django_db
