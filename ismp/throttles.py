@@ -9,3 +9,8 @@ class PublicIncidentThrottle(AnonRateThrottle):
     """
 
     scope = "public_incident"
+
+class TrackVerifyThrottle(AnonRateThrottle):
+    """Slow down anyone scanning ticket numbers from one address."""
+
+    scope = "track_verify"

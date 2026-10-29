@@ -1057,3 +1057,7 @@ class SLATargetSerializer(serializers.ModelSerializer):
                 "Target minutes must be greater than zero."
             )
         return value
+
+class TrackVerifySerializer(serializers.Serializer):
+    ticket_number = serializers.CharField(max_length=30)
+    proof = serializers.CharField(max_length=254)

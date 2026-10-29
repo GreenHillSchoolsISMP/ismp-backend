@@ -213,6 +213,7 @@ REST_FRAMEWORK = {
     "NUM_PROXIES": int(os.environ.get("THROTTLE_NUM_PROXIES", "1")),
     "DEFAULT_THROTTLE_RATES": {
         "public_incident": os.environ.get("PUBLIC_INCIDENT_RATE", "20/hour"),
+        "track_verify": os.environ.get("TRACK_VERIFY_RATE", "30/hour"),
     },
 }
 

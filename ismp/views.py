@@ -4,7 +4,7 @@ from datetime import timedelta
 from typing import ClassVar
 
 from django.contrib.auth import get_user_model
-from django.db import DatabaseError, IntegrityError
+from django.db import DatabaseError, IntegrityError,transaction
 from django.db.models import Count, ProtectedError, Q
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
@@ -17,6 +17,7 @@ from rest_framework.decorators import (
     api_view,
     parser_classes,
     permission_classes,
+    throttle_classes,
 )
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
@@ -50,9 +51,9 @@ from ismp.services import (
     get_routing_destination,
     validate_category_subcategory,
 )
-from ismp.throttles import PublicIncidentThrottle
+from ismp.throttles import PublicIncidentThrottle,TrackVerifyThrottle
 from ismp.ticket_state import get_state, get_state_label
-from ismp.tracking import generate_tracking_code
+from ismp.tracking import generate_tracking_code,proof_matches
 
 from .models import (
     Campus,
@@ -94,6 +95,7 @@ from .serializers import (
     UserProfileWriteSerializer,
     UserSessionSerializer,
     UserSettingsWriteSerializer,
+    TrackVerifySerializer,
 )
 
 '''
@@ -949,6 +951,80 @@ def track_ticket(request, ticket_number):
         {"error": "Ticket not found"},
         status=status.HTTP_404_NOT_FOUND,
     )
+
+MAX_TRACK_ATTEMPTS = 5
+TRACK_LOCK_MINUTES = 15
+TRACK_FAILED = {
+    "error": "We could not verify those details. "
+    "Check your ticket number and try again."
+}
+TRACK_LOCKED = {
+    "error": "Too many failed attempts. Please try again in 15 minutes."
+}
+
+
+@extend_schema(
+    operation_id="verify_and_track_ticket",
+    tags=["Tickets"],
+    request=TrackVerifySerializer,
+    responses={
+        200: OpenApiTypes.OBJECT,
+        403: OpenApiTypes.OBJECT,
+        429: OpenApiTypes.OBJECT,
+    },
+)
+@api_view(["POST"])
+@permission_classes([AllowAny])
+@throttle_classes([TrackVerifyThrottle])
+def verify_and_track_ticket(request):
+    serializer = TrackVerifySerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    ticket_number = serializer.validated_data["ticket_number"].strip()
+    proof = serializer.validated_data["proof"]
+
+    with transaction.atomic():
+        incident = (
+            Incident.objects.select_for_update()
+            .filter(ticket_number=ticket_number)
+            .first()
+        )
+        if incident is None:
+            # Same answer as a wrong code, so this endpoint cannot be used
+            # to find out which ticket numbers exist.
+            return Response(TRACK_FAILED, status=status.HTTP_403_FORBIDDEN)
+
+        now = timezone.now()
+        if incident.track_locked_until and incident.track_locked_until > now:
+            return Response(
+                TRACK_LOCKED, status=status.HTTP_429_TOO_MANY_REQUESTS
+            )
+
+        if proof_matches(incident, proof):
+            if incident.track_failed_attempts or incident.track_locked_until:
+                incident.track_failed_attempts = 0
+                incident.track_locked_until = None
+                incident.save(
+                    update_fields=["track_failed_attempts", "track_locked_until"]
+                )
+            return Response(_track_incident(ticket_number, request.user))
+
+        incident.track_failed_attempts += 1
+        locked = incident.track_failed_attempts >= MAX_TRACK_ATTEMPTS
+        if locked:
+            incident.track_locked_until = now + timedelta(
+                minutes=TRACK_LOCK_MINUTES
+            )
+            incident.track_failed_attempts = 0
+        # update_fields keeps `updated_at` untouched, so failed guesses do not
+        # change the "last updated" time the reporter sees.
+        incident.save(
+            update_fields=["track_failed_attempts", "track_locked_until"]
+        )
+
+    if locked:
+        return Response(TRACK_LOCKED, status=status.HTTP_429_TOO_MANY_REQUESTS)
+    return Response(TRACK_FAILED, status=status.HTTP_403_FORBIDDEN)
+
 '''
 This view allows administrators to retrieve the details of a specific incident by its ticket number.
 It includes related information such as department, category, subcategory, and campus.

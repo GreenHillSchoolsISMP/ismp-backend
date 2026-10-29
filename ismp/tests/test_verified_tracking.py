@@ -1,0 +1,163 @@
+from datetime import timedelta
+
+import pytest
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from ismp.models import Campus, Category, Incident, Subcategory
+from ismp.throttles import TrackVerifyThrottle
+
+URL = "/api/v1/tickets/track/verify/"
+CODE = "K7M2-9QXA"
+
+
+@pytest.fixture
+def make_incident(db):
+    campus = Campus.objects.create(name="Verify Campus", location="Kampala")
+    category = Category.objects.create(name="Verify Category")
+    subcategory = Subcategory.objects.create(
+        category=category, name="Verify Sub", priority="P3", sla="24 hours"
+    )
+    counter = {"n": 0}
+
+    def _make(**extra):
+        counter["n"] += 1
+        data = {
+            "category": category,
+            "subcategory": subcategory,
+            "campus": campus,
+            "title": "Verify test",
+            "location": "Library",
+            "description": "Testing.",
+            "priority": "P3",
+            "sla": "24 hours",
+            "ticket_number": f"INC-20261029-{counter['n']:04d}",
+        }
+        data.update(extra)
+        return Incident.objects.create(**data)
+
+    return _make
+
+
+def post(client, ticket_number, proof):
+    return client.post(
+        URL, {"ticket_number": ticket_number, "proof": proof}, format="json"
+    )
+
+
+def test_tracking_code_opens_the_ticket_in_any_case(make_incident):
+    incident = make_incident(tracking_code=CODE)
+    response = post(APIClient(), incident.ticket_number, "k7m2 9qxa")
+
+    assert response.status_code == 200
+    assert response.data["ticket_number"] == incident.ticket_number
+    assert "tracking_code" not in response.data
+    assert "reporter_email" not in response.data
+
+
+def test_wrong_tracking_code_is_refused(make_incident):
+    incident = make_incident(tracking_code=CODE)
+    response = post(APIClient(), incident.ticket_number, "AAAA-BBBB")
+
+    assert response.status_code == 403
+
+
+def test_email_opens_the_ticket_ignoring_case_and_spaces(make_incident):
+    incident = make_incident(reporter_email="jane@example.com")
+    response = post(APIClient(), incident.ticket_number, "  Jane@Example.com ")
+
+    assert response.status_code == 200
+
+
+def test_phone_matches_local_and_international_forms(make_incident):
+    incident = make_incident(reporter_phone="0700123456")
+    response = post(APIClient(), incident.ticket_number, "+256 700 123 456")
+
+    assert response.status_code == 200
+
+
+def test_contact_details_of_another_ticket_do_not_work(make_incident):
+    make_incident(reporter_email="a@example.com")
+    other = make_incident(reporter_email="b@example.com")
+    response = post(APIClient(), other.ticket_number, "a@example.com")
+
+    assert response.status_code == 403
+
+
+def test_ticket_without_code_or_contact_cannot_be_verified(make_incident):
+    incident = make_incident()
+    response = post(APIClient(), incident.ticket_number, "anything")
+
+    assert response.status_code == 403
+
+
+def test_unknown_ticket_looks_the_same_as_a_wrong_code(make_incident):
+    incident = make_incident(tracking_code=CODE)
+    client = APIClient()
+    wrong = post(client, incident.ticket_number, "AAAA-BBBB")
+    unknown = post(client, "INC-20261029-9999", "AAAA-BBBB")
+
+    assert wrong.status_code == unknown.status_code == 403
+    assert wrong.data == unknown.data
+
+
+def test_five_wrong_attempts_lock_the_ticket(make_incident):
+    incident = make_incident(tracking_code=CODE)
+    client = APIClient()
+
+    for _ in range(4):
+        assert post(client, incident.ticket_number, "WRONG").status_code == 403
+    assert post(client, incident.ticket_number, "WRONG").status_code == 429
+    # While locked, even the right code is refused.
+    assert post(client, incident.ticket_number, CODE).status_code == 429
+    incident.refresh_from_db()
+    assert incident.track_locked_until > timezone.now()
+
+
+def test_lock_ends_after_fifteen_minutes(make_incident):
+    incident = make_incident(
+        tracking_code=CODE,
+        track_locked_until=timezone.now() - timedelta(minutes=1),
+    )
+    response = post(APIClient(), incident.ticket_number, CODE)
+
+    assert response.status_code == 200
+    incident.refresh_from_db()
+    assert incident.track_locked_until is None
+
+
+def test_a_correct_answer_resets_the_failure_count(make_incident):
+    incident = make_incident(tracking_code=CODE)
+    client = APIClient()
+
+    for _ in range(3):
+        post(client, incident.ticket_number, "WRONG")
+    assert post(client, incident.ticket_number, CODE).status_code == 200
+    for _ in range(4):
+        assert post(client, incident.ticket_number, "WRONG").status_code == 403
+
+
+def test_failed_guesses_do_not_change_last_updated(make_incident):
+    incident = make_incident(tracking_code=CODE)
+    before = incident.updated_at
+    post(APIClient(), incident.ticket_number, "WRONG")
+    incident.refresh_from_db()
+
+    assert incident.updated_at == before
+
+
+def test_missing_fields_are_rejected(db):
+    response = APIClient().post(URL, {"ticket_number": "INC-1"}, format="json")
+
+    assert response.status_code == 400
+
+
+def test_verification_is_rate_limited_per_address(db, monkeypatch):
+    monkeypatch.setattr(
+        TrackVerifyThrottle, "THROTTLE_RATES", {"track_verify": "2/hour"}
+    )
+    client = APIClient()
+    post(client, "INC-0", "x")
+    post(client, "INC-0", "x")
+
+    assert post(client, "INC-0", "x").status_code == 429

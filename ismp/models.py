@@ -265,6 +265,12 @@ class Incident(models.Model):
     tracking_code = models.CharField(
         max_length=9, unique=True, null=True, blank=True, editable=False
     )
+    track_failed_attempts = models.PositiveSmallIntegerField(
+        default=0, editable=False
+    )
+    track_locked_until = models.DateTimeField(
+        null=True, blank=True, editable=False
+    )
 
     department = models.ForeignKey(
         Department,
