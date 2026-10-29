@@ -67,9 +67,24 @@ class TicketStatusUpdateSerializer(serializers.Serializer):
         allow_blank=True,
         max_length=MAX_SUMMARY_LENGTH,
     )
+    hold_reason = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=MAX_SUMMARY_LENGTH,
+    )
 
     def validate(self, attrs):
         summary = attrs.get("resolution_summary", "")
+        hold_reason = attrs.get("hold_reason", "")
+        if hold_reason and attrs["status"] != "PENDING_PARTS":
+            raise serializers.ValidationError(
+                {
+                    "hold_reason": [
+                        "A hold reason can only be provided when putting "
+                        "the ticket on hold."
+                    ]
+                }
+            )
         if attrs["status"] == RESOLVED and not summary:
             raise serializers.ValidationError(
                 {
@@ -183,6 +198,7 @@ class TicketStatusUpdateView(APIView):
         serializer.is_valid(raise_exception=True)
         new_status = serializer.validated_data["status"]
         summary = serializer.validated_data["resolution_summary"]
+        hold_reason = serializer.validated_data.get("hold_reason", "")
 
         old_status = ticket.status
         if old_status in LOCKED_STATUSES:
@@ -272,6 +288,9 @@ class TicketStatusUpdateView(APIView):
                 old_status,
                 new_status,
                 transitioned_at,
+                requester_visible_reason=(
+                    hold_reason if new_status == "PENDING_PARTS" else ""
+                ),
             )
             notify_requester(kind, ticket, new_status, summary)
 
