@@ -33,9 +33,6 @@ AWS_S3_SIGNATURE_VERSION = "s3v4"
 # if not DEBUG and not os.environ.get("CLAMD_HOST"):
 #     raise ValueError("CLAMD_HOST must be set when DEBUG is disabled.")
 
-# Use standard file system storage for now
-DEFAULT_FILE_STORAGE = 'django.core.files.storage.FileSystemStorage'
-STATICFILES_STORAGE = 'django.contrib.staticfiles.storage.StaticFilesStorage'
 
 STATIC_URL = '/static/'
 STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
@@ -65,10 +62,6 @@ CORS_ALLOWED_ORIGINS = [
     "http://localhost:3000",
     "https://ismp-frontend.onrender.com", # Live Render frontend (must include https://)
 ]
-
-# Optional: Set to True if you want ANY PC on any port to connect without CORS issues during testing
-CORS_ALLOW_ALL_ORIGINS = True
-
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -201,6 +194,16 @@ CORS_ALLOWED_ORIGINS = [
     ).split(",")
     if origin.strip()
 ]
+
+CSRF_TRUSTED_ORIGINS = [
+    origin.strip()
+    for origin in os.environ.get("CSRF_TRUSTED_ORIGINS", "").split(",")
+    if origin.strip()
+]
+
+# Caddy terminates HTTPS and tells Django the original scheme.
+# Safe here because the backend is only reachable through Caddy.
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 REST_FRAMEWORK = {
     "DEFAULT_RENDERER_CLASSES": [

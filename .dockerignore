@@ -7,3 +7,6 @@ __pycache__
 .env
 staticfiles
 media
+*.log
+.github
+.env.*
