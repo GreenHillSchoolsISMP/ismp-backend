@@ -2,6 +2,7 @@ from django.contrib import admin
 from django.utils.html import format_html
 from django.urls import reverse
 
+from ismp.audit import record_status_change, record_status_history_started
 from ismp.models import (
     AppInfo,
     Category,
@@ -124,6 +125,28 @@ class IncidentAdmin(admin.ModelAdmin):
         "category",
         "campus",
     )
+
+    def save_model(self, request, obj, form, change):
+        old_status = None
+        if change:
+            old_status = (
+                Incident.objects.filter(pk=obj.pk)
+                .values_list("status", flat=True)
+                .first()
+            )
+
+        super().save_model(request, obj, form, change)
+        if not change:
+            record_status_history_started("incident", obj)
+        elif old_status is not None and old_status != obj.status:
+            record_status_change(
+                "incident",
+                obj,
+                request.user,
+                old_status,
+                obj.status,
+                obj.updated_at,
+            )
 
 
 class ServiceRequestAttachmentInline(admin.TabularInline):
