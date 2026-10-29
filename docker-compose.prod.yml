@@ -1,0 +1,49 @@
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: ismp-db
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    networks: [internal]
+
+  clamav:
+    image: clamav/clamav:stable
+    container_name: ismp-clamav
+    restart: unless-stopped
+    networks: [internal]
+
+  backend:
+    build: .
+    container_name: ismp-backend
+    command: sh -c "python manage.py migrate && python manage.py seed_initial_configuration && python manage.py collectstatic --noinput && gunicorn greenhill.wsgi:application --bind 0.0.0.0:8000 --workers 2"
+    env_file: .env
+    expose:
+      - "8000"
+    volumes:
+      - media_data:/app/media
+    depends_on:
+      db:
+        condition: service_healthy
+      clamav:
+        condition: service_started
+    restart: unless-stopped
+    networks: [internal, ismp_net]
+
+networks:
+  internal:
+  ismp_net:
+    external: true
+
+volumes:
+  postgres_data:
+  media_data:

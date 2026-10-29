@@ -1,0 +1,49 @@
+name: Deploy backend
+on:
+  workflow_run:
+    workflows: ["Backend CI"]
+    branches: [main]
+    types: [completed]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Prepare SSH key
+        run: |
+          echo "${{ secrets.SSH_KEY_B64 }}" | base64 -d > "$RUNNER_TEMP/deploy_key"
+          chmod 600 "$RUNNER_TEMP/deploy_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/deploy_key" > /dev/null && echo "Key is valid"
+
+      - name: Bundle source
+        run: tar --exclude=.git -czf /tmp/app.tgz .
+
+      - name: Copy bundle to server
+        uses: appleboy/scp-action@v1
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key_path: ${{ runner.temp }}/deploy_key
+          source: /tmp/app.tgz
+          target: /srv/backend
+          strip_components: 1
+          overwrite: true
+
+      - name: Build and restart
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key_path: ${{ runner.temp }}/deploy_key
+          script: |
+            cd /srv/backend
+            tar -xzf app.tgz
+            rm app.tgz
+            docker compose -f docker-compose.prod.yml up -d --build
+            docker image prune -f
