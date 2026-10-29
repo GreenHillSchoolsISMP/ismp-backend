@@ -306,6 +306,21 @@ class IncidentSerializer(serializers.ModelSerializer):
             attrs["reporter_phone"] = ""
             attrs["consent_given"] = False
 
+        request = self.context.get("request")
+        is_public = request is not None and not request.user.is_authenticated
+        has_contact = any(
+            attrs.get(field)
+            for field in ("reporter_name", "reporter_email", "reporter_phone")
+        )
+        if is_public and has_contact and not attrs.get("consent_given"):
+            raise serializers.ValidationError(
+                {
+                    "consent_given": (
+                        "Please agree to be contacted, "
+                        "or choose to report anonymously."
+                    )
+                }
+            )
         # A map pin needs both numbers, or neither.
         latitude = attrs.get("latitude")
         longitude = attrs.get("longitude")

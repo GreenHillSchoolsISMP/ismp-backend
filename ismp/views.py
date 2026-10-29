@@ -667,7 +667,10 @@ class IncidentSubmissionView(APIView):
         responses={201: IncidentSerializer},
     )
     def post(self, request):
-        serializer = IncidentSerializer(data=request.data)
+        serializer = IncidentSerializer(
+            data=request.data,
+            context={"request": request},
+        )
         serializer.is_valid(raise_exception=True)
         subcategory = serializer.validated_data["subcategory"]
 

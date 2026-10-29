@@ -174,6 +174,7 @@ def test_guest_can_submit_incident():
             reporter_email="john@example.com",
             reporter_phone="0700000000",
             title="Broken classroom window",
+            consent_given=True,
             location="Block B Room 12",
             description="The classroom window is broken.",
         ),

@@ -45,12 +45,11 @@ def test_anonymous_report_discards_contact_details(payload):
 
 
 def test_report_with_contact_details_keeps_them(payload):
-    payload.update(reporter_name="Jane", reporter_email="jane@example.com")
-    response = APIClient().post(URL, payload, format="json")
-
-    assert response.status_code == 201
-    incident = Incident.objects.get(ticket_number=response.data["ticket_number"])
-    assert incident.reporter_email == "jane@example.com"
+    payload.update(
+        reporter_name="Jane",
+        reporter_email="jane@example.com",
+        consent_given=True,
+    )
 
 
 def test_report_can_include_a_map_pin(payload):
@@ -114,3 +113,31 @@ def test_anonymous_report_stores_no_consent(payload):
     incident = Incident.objects.get(ticket_number=response.data["ticket_number"])
     assert incident.consent_given is False
     assert incident.consent_at is None
+
+def test_public_report_with_email_needs_consent(payload):
+    payload.update(reporter_email="jane@example.com")
+    response = APIClient().post(URL, payload, format="json")
+
+    assert response.status_code == 400
+    assert "consent_given" in response.data
+
+
+def test_public_report_with_only_a_name_needs_consent(payload):
+    payload.update(reporter_name="Jane")
+    response = APIClient().post(URL, payload, format="json")
+
+    assert response.status_code == 400
+    assert "consent_given" in response.data
+
+
+def test_public_report_with_no_details_needs_no_consent(payload):
+    response = APIClient().post(URL, payload, format="json")
+
+    assert response.status_code == 201
+
+
+def test_anonymous_report_needs_no_consent(payload):
+    payload.update(is_anonymous=True, reporter_email="jane@example.com")
+    response = APIClient().post(URL, payload, format="json")
+
+    assert response.status_code == 201

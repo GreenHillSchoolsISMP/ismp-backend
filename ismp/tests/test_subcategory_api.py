@@ -417,6 +417,7 @@ def test_incident_routing_changes_campus_but_preserves_department():
             "campus": source_campus.pk,
             "reporter_name": "Test Reporter",
             "reporter_email": "reporter@example.com",
+            "consent_given": True,
             "title": "Laptop problem",
             "location": "Library",
             "description": "The laptop will not start.",
