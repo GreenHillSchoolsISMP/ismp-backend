@@ -51,7 +51,6 @@ def test_report_with_contact_details_keeps_them(payload):
         consent_given=True,
     )
 
-
 def test_report_can_include_a_map_pin(payload):
     payload.update(latitude="0.347596", longitude="32.582520")
     response = APIClient().post(URL, payload, format="json")
@@ -141,3 +140,18 @@ def test_anonymous_report_needs_no_consent(payload):
     response = APIClient().post(URL, payload, format="json")
 
     assert response.status_code == 201
+
+def test_logged_in_user_needs_no_consent(payload, django_user_model):
+    user = django_user_model.objects.create_user(
+        username="staff1", password="pass12345"
+    )
+    client = APIClient()
+    client.force_authenticate(user)
+    payload.update(reporter_email="jane@example.com")
+
+    response = client.post(URL, payload, format="json")
+
+    assert response.status_code == 201
+    incident = Incident.objects.get(ticket_number=response.data["ticket_number"])
+    assert incident.source == "portal"
+    assert incident.requester == user
