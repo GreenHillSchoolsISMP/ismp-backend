@@ -240,6 +240,7 @@ SPECTACULAR_SETTINGS = {
         {"name": "Routing Rules"},
         {"name": "SLA Targets"},
         {"name": "Executive Reports"},
+        {"name": "Department Reports"},
     ],
 }
 
