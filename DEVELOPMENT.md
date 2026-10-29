@@ -211,6 +211,27 @@ Example tracker fields:
 }
 ```
 
+## Ticket updates
+
+Authenticated requesters can list and add public messages for their own
+incidents and service requests at
+`GET` and `POST /api/v1/tickets/<ticket_number>/updates/`. Requests for
+missing, deleted, or another user's ticket return the same `404`.
+
+The response `timeline` combines recorded status transitions and explicit
+public messages, newest first. Each item contains `at`, `label`, `note`, and
+`type` (`status_change` or `public_message`). Status-history completeness is
+reported separately as `status_history_complete`. Events that predate recorded
+history are not reconstructed. Internal `WorkNote` records are never included;
+they remain available only through the staff-scoped technician notes endpoint.
+
+Post a requester-visible message with `{"message": "..."}`. Public messages
+are stored separately from internal work notes and are attributed to the
+authenticated requester. A status update may provide `hold_reason` when
+setting a ticket to `PENDING_PARTS`; the value is stored in the existing audit
+reason field and included only in that hold transition. No reason is inferred
+for older hold events.
+
 ## Branch workflow
 
 Create feature branches from `dev` and open pull requests into `dev`. Promote reviewed changes from `dev` to `main` through a pull request.
