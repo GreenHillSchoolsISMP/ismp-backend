@@ -111,10 +111,38 @@ class TicketStatusUpdateTests(APITestCase):
 
     def test_service_request_moves_to_pending_parts(self):
         ticket = self.make_service()
-        response = self.patch(ticket.ticketNumber, status="PENDING_PARTS")
+        response = self.patch(
+            ticket.ticketNumber,
+            status="PENDING_PARTS",
+            hold_reason="A replacement part is needed.",
+        )
         self.assertEqual(response.status_code, 200)
         ticket.refresh_from_db()
         self.assertEqual(ticket.status, "PENDING_PARTS")
+        transition = TicketAuditEntry.objects.get(
+            service_request=ticket,
+            action=TicketAuditEntry.ACTION_STATUS_CHANGED,
+        )
+        self.assertEqual(transition.reason, "A replacement part is needed.")
+
+    def test_entering_pending_parts_requires_a_nonblank_reason(self):
+        for reason in (None, "", "   "):
+            with self.subTest(reason=reason):
+                ticket = self.make_service()
+                payload = {"status": "PENDING_PARTS"}
+                if reason is not None:
+                    payload["hold_reason"] = reason
+                response = self.patch(ticket.ticketNumber, **payload)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("hold_reason", response.data)
+                ticket.refresh_from_db()
+                self.assertEqual(ticket.status, "OPEN")
+                self.assertFalse(
+                    TicketAuditEntry.objects.filter(
+                        service_request=ticket,
+                        action=TicketAuditEntry.ACTION_STATUS_CHANGED,
+                    ).exists()
+                )
 
     def test_resolving_requires_a_summary(self):
         incident = self.make_incident()
@@ -334,7 +362,11 @@ class TicketStatusUpdateTests(APITestCase):
 
     def test_tracking_shows_the_pending_parts_message(self):
         incident = self.make_incident()
-        self.patch(incident.ticket_number, status="PENDING_PARTS")
+        self.patch(
+            incident.ticket_number,
+            status="PENDING_PARTS",
+            hold_reason="Replacement parts are being sourced.",
+        )
         response = self.client.get(
             reverse("track-ticket", args=[incident.ticket_number])
         )
