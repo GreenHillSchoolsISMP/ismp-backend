@@ -155,3 +155,32 @@ def test_logged_in_user_needs_no_consent(payload, django_user_model):
     incident = Incident.objects.get(ticket_number=response.data["ticket_number"])
     assert incident.source == "portal"
     assert incident.requester == user
+
+def test_public_report_with_honeypot_filled_is_rejected(payload):
+    payload["website"] = "http://spam.example.com"
+    response = APIClient().post(URL, payload, format="json")
+
+    assert response.status_code == 400
+    assert Incident.objects.count() == 0
+
+
+def test_public_report_with_empty_honeypot_is_accepted(payload):
+    payload["website"] = ""
+    response = APIClient().post(URL, payload, format="json")
+
+    assert response.status_code == 201
+
+
+def test_logged_in_user_is_not_blocked_by_the_honeypot(
+    payload, django_user_model
+):
+    user = django_user_model.objects.create_user(
+        username="staff2", password="pass12345"
+    )
+    client = APIClient()
+    client.force_authenticate(user)
+    payload["website"] = "autofilled by the browser"
+
+    response = client.post(URL, payload, format="json")
+
+    assert response.status_code == 201

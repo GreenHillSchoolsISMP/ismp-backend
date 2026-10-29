@@ -216,6 +216,12 @@ class IncidentSerializer(serializers.ModelSerializer):
         source="attachments.count",
         read_only=True,
     )
+    website = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        write_only=True,
+        help_text="Spam trap. Leave empty.",
+    )
 
     class Meta:
         model = Incident
@@ -251,6 +257,7 @@ class IncidentSerializer(serializers.ModelSerializer):
             "created_at",
             "attachments",
             "attachment_count",
+            "website",
         ]
         read_only_fields = [
                         "department_name",
@@ -300,6 +307,15 @@ class IncidentSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         # An anonymous report keeps no contact details, even if the
         # client sent some by mistake.
+                # Honeypot: real people never see this field, bots fill it in.
+        honeypot = attrs.pop("website", "")
+        request = self.context.get("request")
+        is_public = request is not None and not request.user.is_authenticated
+        if honeypot and is_public:
+            raise serializers.ValidationError(
+                "Unable to submit this report."
+            )
+        
         if attrs.get("is_anonymous"):
             attrs["reporter_name"] = ""
             attrs["reporter_email"] = ""
