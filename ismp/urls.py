@@ -23,6 +23,7 @@ from ismp.work_notes import TicketWorkNoteView
 from ismp.ticket_status import TicketStatusUpdateView
 from ismp.campus_queue import CampusQueueView
 from ismp.queue_summary import QueueSummaryView
+from ismp.department_report import DepartmentReportView
 from ismp.executive_report import ExecutiveReportView
 from ismp.rca import (
     RcaDetailView,
@@ -354,4 +355,9 @@ urlpatterns = [
     path("rcas/<int:pk>/sign-off/", RcaSignOffView.as_view(), name="rca-sign-off"),
     path("rcas/<int:pk>/return/", RcaReturnView.as_view(), name="rca-return"),
     path("reports/executive/", ExecutiveReportView.as_view(), name="executive-report"),
+    path(
+        "reports/department/",
+        DepartmentReportView.as_view(),
+        name="department-report",
+    ),
 ]
