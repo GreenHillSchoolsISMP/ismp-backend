@@ -7,6 +7,7 @@ from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from ismp.audit import record_status_history_started
 from ismp.filevalidation import (
     validate_attachment_count,
     validate_file,
@@ -290,6 +291,7 @@ class IncidentSerializer(serializers.ModelSerializer):
         try:
             with transaction.atomic():
                 incident = Incident.objects.create(**validated_data)
+                record_status_history_started("incident", incident)
 
                 for uploaded_file in uploaded_files:
                     original_name = (
@@ -492,6 +494,7 @@ class TicketSerializer(serializers.ModelSerializer):
         try:
             with transaction.atomic():
                 ticket = ServiceRequest.objects.create(**validated_data)
+                record_status_history_started("service", ticket)
 
                 for uploaded_file in uploaded_files:
                     original_name = (
