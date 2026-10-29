@@ -5,6 +5,7 @@ from rest_framework.test import APIClient
 
 from ismp.models import Campus, Category, Department, Incident, Subcategory
 from ismp.throttles import PublicIncidentThrottle
+import re
 
 URL = "/api/v1/incidents/"
 
@@ -227,3 +228,54 @@ def test_logged_in_users_are_not_rate_limited(
 
     for _ in range(3):
         assert client.post(URL, payload, format="json").status_code == 201
+
+def test_anonymous_report_returns_a_tracking_code(payload):
+    payload["is_anonymous"] = True
+    response = APIClient().post(URL, payload, format="json")
+
+    assert response.status_code == 201
+    code = response.data["tracking_code"]
+    assert re.fullmatch(r"[A-Z2-9]{4}-[A-Z2-9]{4}", code)
+    incident = Incident.objects.get(ticket_number=response.data["ticket_number"])
+    assert incident.tracking_code == code
+
+
+def test_each_anonymous_report_gets_a_different_code(payload):
+    payload["is_anonymous"] = True
+    client = APIClient()
+    first = client.post(URL, payload, format="json")
+    second = client.post(URL, payload, format="json")
+
+    assert first.data["tracking_code"] != second.data["tracking_code"]
+
+
+def test_report_with_contact_details_gets_no_tracking_code(payload):
+    payload.update(reporter_email="jane@example.com", consent_given=True)
+    response = APIClient().post(URL, payload, format="json")
+
+    assert response.status_code == 201
+    assert "tracking_code" not in response.data
+    incident = Incident.objects.get(ticket_number=response.data["ticket_number"])
+    assert incident.tracking_code is None
+
+
+def test_anonymous_report_that_sends_an_email_still_gets_a_code(payload):
+    payload.update(is_anonymous=True, reporter_email="jane@example.com")
+    response = APIClient().post(URL, payload, format="json")
+
+    assert response.status_code == 201
+    assert "tracking_code" in response.data
+    incident = Incident.objects.get(ticket_number=response.data["ticket_number"])
+    assert incident.reporter_email == ""
+
+
+def test_logged_in_report_gets_no_tracking_code(payload, django_user_model):
+    user = django_user_model.objects.create_user(
+        username="staff4", password="pass12345"
+    )
+    client = APIClient()
+    client.force_authenticate(user)
+    response = client.post(URL, payload, format="json")
+
+    assert response.status_code == 201
+    assert "tracking_code" not in response.data

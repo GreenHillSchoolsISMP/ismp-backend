@@ -2,11 +2,10 @@
 import logging
 from datetime import timedelta
 from typing import ClassVar
-from ismp.filevalidation import attachment_rules
 
 from django.contrib.auth import get_user_model
 from django.db import DatabaseError, IntegrityError
-from django.db.models import ProtectedError, Q, Count
+from django.db.models import Count, ProtectedError, Q
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -34,7 +33,8 @@ from ismp.accounts import (
     get_default_user,
     owned_tickets_query,
 )
-from ismp.throttles import PublicIncidentThrottle
+from ismp.campus_queue import _assignee_name, get_queue_scope
+from ismp.filevalidation import attachment_rules
 from ismp.help_content import get_department_faqs, get_info_content
 from ismp.idempotency import (
     IDEMPOTENCY_HEADER,
@@ -50,6 +50,9 @@ from ismp.services import (
     get_routing_destination,
     validate_category_subcategory,
 )
+from ismp.throttles import PublicIncidentThrottle
+from ismp.ticket_state import get_state, get_state_label
+from ismp.tracking import generate_tracking_code
 
 from .models import (
     Campus,
@@ -61,12 +64,12 @@ from .models import (
     Notification,
     PopularDepartment,
     RoutingRule,
-    SLATarget,
     Service,
     ServiceCategory,
-    ServiceRequestAttachment,
-    Subcategory,
     ServiceRequest,
+    ServiceRequestAttachment,
+    SLATarget,
+    Subcategory,
     UserSession,
 )
 from .serializers import (
@@ -81,10 +84,10 @@ from .serializers import (
     PopularDepartmentSerializer,
     PopularDepartmentWriteSerializer,
     RoutingRuleSerializer,
-    SLATargetSerializer,
     ServiceCategorySerializer,
     ServiceRequestHistorySerializer,
     ServiceSerializer,
+    SLATargetSerializer,
     SubcategorySerializer,
     TicketSerializer,
     UserProfileSerializer,
@@ -93,8 +96,6 @@ from .serializers import (
     UserSettingsWriteSerializer,
 )
 
-from ismp.campus_queue import _assignee_name, get_queue_scope
-from ismp.ticket_state import get_state, get_state_label
 '''
 Department views that allow listing, creating, updating, and deleting departments.
 These views are accessible to both admin users and the public, with appropriate permissions enforced for each action.
@@ -647,13 +648,7 @@ class ServiceRequestHistoryView(APIView):
             many=True,
         )
         return paginator.get_paginated_response(serializer.data)
-
-        serializer = ServiceRequestHistorySerializer(
-            page,
-            many=True,
-        )
-        return paginator.get_paginated_response(serializer.data)
-
+    
 '''
 Incident submission view. This view allows users to submit new incidents. 
 It handles both authenticated and unauthenticated users, validates the submitted data, generates a unique ticket number, and creates a notification for the user.
@@ -741,9 +736,13 @@ class IncidentSubmissionView(APIView):
             campus=source_campus,
             category=category,
         )
-
         is_public = not request.user.is_authenticated
         consent_given = serializer.validated_data.get("consent_given", False)
+        has_contact_proof = bool(
+            serializer.validated_data.get("reporter_email")
+            or serializer.validated_data.get("reporter_phone")
+        )
+        needs_tracking_code = is_public and not has_contact_proof
 
         incident = serializer.save(
             requester=(
@@ -758,6 +757,9 @@ class IncidentSubmissionView(APIView):
             ticket_number=generate_ticket_number(),
             source="public" if is_public else "portal",
             consent_at=timezone.now() if consent_given else None,
+            tracking_code=(
+                generate_tracking_code() if needs_tracking_code else None
+            ),
         )
 
         # Create a notification for the incident reporter.
@@ -773,10 +775,10 @@ class IncidentSubmissionView(APIView):
             category_name=category.name,
         )
 
-        return Response(
-            IncidentSerializer(incident).data,
-            status=status.HTTP_201_CREATED,
-        )
+        data = IncidentSerializer(incident).data
+        if incident.tracking_code:
+            data["tracking_code"] = incident.tracking_code
+        return Response(data, status=status.HTTP_201_CREATED)
 
     def get_permissions(self):
         if self.request.method == "GET":
