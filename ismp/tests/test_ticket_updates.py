@@ -7,7 +7,10 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from ismp.audit import record_status_change, record_status_history_started
+from ismp.audit import (
+    record_status_change,
+    record_status_history_started,
+)
 from ismp.models import (
     Campus,
     Category,
@@ -344,8 +347,12 @@ def test_hold_reason_is_not_invented_when_none_was_recorded(
 ):
     data = ticket_updates_data
     incident = data["incident"]
-    record_status_change(
-        "incident", incident, None, "OPEN", "PENDING_PARTS", timezone.now()
+    TicketAuditEntry.objects.create(
+        incident=incident,
+        action=TicketAuditEntry.ACTION_STATUS_CHANGED,
+        field="status",
+        old_value="OPEN",
+        new_value="PENDING_PARTS",
     )
 
     response = data["client"].get(updates_url(incident.ticket_number))
@@ -355,6 +362,23 @@ def test_hold_reason_is_not_invented_when_none_was_recorded(
         "Status changed from Open to Pending Parts."
     )
     assert "Reason:" not in response.data["timeline"][0]["note"]
+
+
+@pytest.mark.parametrize("reason", ("", "   "))
+def test_shared_status_audit_rejects_missing_hold_reason(
+    ticket_updates_data,
+    reason,
+):
+    with pytest.raises(ValueError, match="A hold reason is required"):
+        record_status_change(
+            "incident",
+            ticket_updates_data["incident"],
+            ticket_updates_data["requester"],
+            "OPEN",
+            "PENDING_PARTS",
+            timezone.now(),
+            requester_visible_reason=reason,
+        )
 
 
 def test_status_endpoint_records_explicit_hold_reason(ticket_updates_data):
