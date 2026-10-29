@@ -353,6 +353,11 @@ def test_tracker_preserves_repeated_stage_visits_and_real_timestamps(
             old_status,
             new_status,
             reached_at,
+            requester_visible_reason=(
+                "Waiting for parts."
+                if new_status == "PENDING_PARTS"
+                else ""
+            ),
         )
         type(ticket).objects.filter(pk=ticket.pk).update(status=new_status)
         old_status = new_status
