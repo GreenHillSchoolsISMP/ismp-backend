@@ -22,7 +22,7 @@ jobs:
           ssh-keygen -y -f "$RUNNER_TEMP/deploy_key" > /dev/null && echo "Key is valid"
 
       - name: Bundle source
-        run: tar --exclude=.git -czf /tmp/app.tgz .
+        run:  tar --exclude=.git --exclude=.env -czf /tmp/app.tgz . 
 
       - name: Copy bundle to server
         uses: appleboy/scp-action@v1
