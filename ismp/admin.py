@@ -1,8 +1,15 @@
 from django.contrib import admin
+from django import forms
+from django.core.exceptions import ValidationError
 from django.utils.html import format_html
 from django.urls import reverse
 
-from ismp.audit import record_status_change, record_status_history_started
+from ismp.audit import (
+    PENDING_PARTS,
+    validate_status_transition_reason,
+    record_status_change,
+    record_status_history_started,
+)
 from ismp.models import (
     AppInfo,
     Category,
@@ -23,6 +30,34 @@ from ismp.models import (
     UserProfile,
     UserSession,
 )
+
+
+class IncidentAdminForm(forms.ModelForm):
+    hold_reason = forms.CharField(
+        required=False,
+        max_length=1000,
+        strip=True,
+        help_text="Required when changing the status to Pending Parts.",
+    )
+
+    class Meta:
+        model = Incident
+        fields = "__all__"
+
+    def clean(self):
+        cleaned_data = super().clean()
+        new_status = cleaned_data.get("status")
+        old_status = self.instance.status
+        reason = cleaned_data.get("hold_reason", "")
+        try:
+            cleaned_data["hold_reason"] = validate_status_transition_reason(
+                old_status,
+                new_status,
+                reason,
+            )
+        except ValueError as error:
+            self.add_error("hold_reason", ValidationError(str(error)))
+        return cleaned_data
 
 
 class IncidentAttachmentInline(admin.TabularInline):
@@ -101,6 +136,7 @@ class CampusAdmin(admin.ModelAdmin):
 
 @admin.register(Incident)
 class IncidentAdmin(admin.ModelAdmin):
+    form = IncidentAdminForm
     inlines = [IncidentAttachmentInline]
 
     list_display = (
@@ -137,7 +173,26 @@ class IncidentAdmin(admin.ModelAdmin):
 
         super().save_model(request, obj, form, change)
         if not change:
-            record_status_history_started("incident", obj)
+            if obj.status == PENDING_PARTS:
+                initial_status = Incident._meta.get_field(
+                    "status"
+                ).get_default()
+                record_status_history_started(
+                    "incident",
+                    obj,
+                    initial_status=initial_status,
+                )
+                record_status_change(
+                    "incident",
+                    obj,
+                    request.user,
+                    initial_status,
+                    obj.status,
+                    obj.created_at,
+                    requester_visible_reason=form.cleaned_data["hold_reason"],
+                )
+            else:
+                record_status_history_started("incident", obj)
         elif old_status is not None and old_status != obj.status:
             record_status_change(
                 "incident",
@@ -146,6 +201,9 @@ class IncidentAdmin(admin.ModelAdmin):
                 old_status,
                 obj.status,
                 obj.updated_at,
+                requester_visible_reason=form.cleaned_data.get(
+                    "hold_reason", ""
+                ),
             )
 
 
