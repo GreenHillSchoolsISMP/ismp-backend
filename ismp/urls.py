@@ -50,6 +50,7 @@ from ismp.ticket_assignment import (
 )
 from ismp.ticket_priority import TicketPriorityChangeView
 from ismp.ticket_progress import TicketProgressDetailsView
+from ismp.ticket_updates import TicketUpdatesView
 
 urlpatterns = [
     path(
@@ -136,6 +137,11 @@ urlpatterns = [
         "tickets/<str:ticket_number>/progress/",
         TicketProgressDetailsView.as_view(),
         name="ticket-progress-details",
+    ),
+    path(
+        "tickets/<str:ticket_number>/updates/",
+        TicketUpdatesView.as_view(),
+        name="ticket-updates",
     ),
     path(
         "services/",
