@@ -18,6 +18,7 @@ from ismp.models import (
     PurchaseRequisitionAuditEntry,
     ServiceRequest,
     Subcategory,
+    TicketAuditEntry,
     UserProfile,
 )
 
@@ -152,6 +153,13 @@ class RequisitionTests(APITestCase):
         self.assertEqual(requisition.requested_by, self.officer)
         incident.refresh_from_db()
         self.assertEqual(incident.status, "PENDING_PARTS")
+        transition = TicketAuditEntry.objects.get(
+            incident=incident,
+            action=TicketAuditEntry.ACTION_STATUS_CHANGED,
+        )
+        self.assertEqual(transition.old_value, "OPEN")
+        self.assertEqual(transition.new_value, "PENDING_PARTS")
+        self.assertEqual(transition.created_at, incident.updated_at)
 
     def test_officer_raises_requisition_on_service_request(self):
         ticket = self.make_service()
@@ -162,6 +170,13 @@ class RequisitionTests(APITestCase):
         self.assertIsNone(requisition.incident)
         ticket.refresh_from_db()
         self.assertEqual(ticket.status, "PENDING_PARTS")
+        transition = TicketAuditEntry.objects.get(
+            service_request=ticket,
+            action=TicketAuditEntry.ACTION_STATUS_CHANGED,
+        )
+        self.assertEqual(transition.old_value, "OPEN")
+        self.assertEqual(transition.new_value, "PENDING_PARTS")
+        self.assertEqual(transition.created_at, ticket.updatedAt)
 
     def test_requester_is_told_the_status_but_not_the_details(self):
         incident = self.make_incident()
