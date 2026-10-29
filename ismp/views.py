@@ -34,6 +34,7 @@ from ismp.accounts import (
     get_default_user,
     owned_tickets_query,
 )
+from ismp.throttles import PublicIncidentThrottle
 from ismp.help_content import get_department_faqs, get_info_content
 from ismp.idempotency import (
     IDEMPOTENCY_HEADER,
@@ -660,6 +661,7 @@ It handles both authenticated and unauthenticated users, validates the submitted
 class IncidentSubmissionView(APIView):
     permission_classes: ClassVar[list] = [AllowAny]
     parser_classes: ClassVar[list] = [JSONParser, FormParser, MultiPartParser]
+    throttle_classes: ClassVar[list] = [PublicIncidentThrottle]
 
     @extend_schema(
         tags=["Incidents"],

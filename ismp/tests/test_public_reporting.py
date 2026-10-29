@@ -4,6 +4,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from ismp.models import Campus, Category, Department, Incident, Subcategory
+from ismp.throttles import PublicIncidentThrottle
 
 URL = "/api/v1/incidents/"
 
@@ -184,3 +185,45 @@ def test_logged_in_user_is_not_blocked_by_the_honeypot(
     response = client.post(URL, payload, format="json")
 
     assert response.status_code == 201
+
+def test_public_reports_are_rate_limited(payload, monkeypatch):
+    monkeypatch.setattr(
+        PublicIncidentThrottle, "THROTTLE_RATES", {"public_incident": "2/hour"}
+    )
+    client = APIClient()
+
+    assert client.post(URL, payload, format="json").status_code == 201
+    assert client.post(URL, payload, format="json").status_code == 201
+    response = client.post(URL, payload, format="json")
+
+    assert response.status_code == 429
+    assert Incident.objects.count() == 2
+
+
+def test_different_addresses_are_counted_separately(payload, monkeypatch):
+    monkeypatch.setattr(
+        PublicIncidentThrottle, "THROTTLE_RATES", {"public_incident": "1/hour"}
+    )
+    client = APIClient()
+
+    first = client.post(URL, payload, format="json", REMOTE_ADDR="10.0.0.1")
+    second = client.post(URL, payload, format="json", REMOTE_ADDR="10.0.0.2")
+
+    assert first.status_code == 201
+    assert second.status_code == 201
+
+
+def test_logged_in_users_are_not_rate_limited(
+    payload, django_user_model, monkeypatch
+):
+    monkeypatch.setattr(
+        PublicIncidentThrottle, "THROTTLE_RATES", {"public_incident": "1/hour"}
+    )
+    user = django_user_model.objects.create_user(
+        username="staff3", password="pass12345"
+    )
+    client = APIClient()
+    client.force_authenticate(user)
+
+    for _ in range(3):
+        assert client.post(URL, payload, format="json").status_code == 201
