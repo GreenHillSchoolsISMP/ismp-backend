@@ -74,14 +74,36 @@ def public_updates(incident):
         updates.append({"label": label, "at": at})
     return updates
 
+STAGE_KEYS = {
+    "OPEN": "open",
+    "IN_PROGRESS": "in_progress",
+    "PENDING": "pending",
+    "PENDING_PARTS": "pending_parts",
+    "RESOLVED": "resolved",
+    "CLOSED": "closed",
+}
+
+
+def public_stage_dates(incident):
+    """When each stage was first reached, or None if it never was."""
+    dates = {key: None for key in STAGE_KEYS.values()}
+    dates["open"] = incident.created_at
+
+    for entry in incident.audit_entries.all():
+        if entry.action != TicketAuditEntry.ACTION_STATUS_CHANGED:
+            continue
+        key = STAGE_KEYS.get(entry.new_value)
+        if key and dates[key] is None:
+            dates[key] = entry.created_at
+
+    if dates["resolved"] is None and incident.resolved_at:
+        dates["resolved"] = incident.resolved_at
+    return dates
 
 def public_progress(incident):
     return {
-        "stage_dates": {
-            "received_at": incident.created_at,
-            "accepted_at": incident.accepted_at,
-            "resolved_at": incident.resolved_at,
-        },
+        "stage_dates": public_stage_dates(incident),
         "handler": public_handler(incident),
-        "updates": public_updates(incident),
+        # The timeline is built oldest first; the result card wants newest first.
+        "updates": list(reversed(public_updates(incident))),
     }

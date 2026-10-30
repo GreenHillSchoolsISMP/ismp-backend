@@ -193,12 +193,47 @@ def test_resolved_is_not_listed_twice(make_incident, technician):
 
     assert labels(incident).count("Resolved") == 1
 
+def test_progress_has_a_date_for_each_stage_reached(make_incident, technician):
+    incident = make_incident()
+    record_audit(
+        "incident",
+        incident,
+        technician,
+        "STATUS_CHANGED",
+        field="status",
+        old_value="OPEN",
+        new_value="IN_PROGRESS",
+    )
 
-def test_progress_includes_stage_dates(make_incident):
-    incident = make_incident(accepted_at=timezone.now())
-    progress = public_progress(incident)
+    dates = public_progress(incident)["stage_dates"]
 
-    assert progress["stage_dates"]["received_at"] == incident.created_at
-    assert progress["stage_dates"]["accepted_at"] == incident.accepted_at
-    assert progress["stage_dates"]["resolved_at"] is None
-    assert progress["handler"] is None
+    assert dates["open"] == incident.created_at
+    assert dates["in_progress"] is not None
+    assert dates["pending"] is None
+    assert dates["pending_parts"] is None
+    assert dates["resolved"] is None
+    assert dates["closed"] is None
+
+
+def test_resolved_date_falls_back_to_resolved_at(make_incident):
+    incident = make_incident(
+        resolved_at=timezone.now() + timedelta(hours=1), status="RESOLVED"
+    )
+
+    dates = public_progress(incident)["stage_dates"]
+
+    assert dates["resolved"] == incident.resolved_at
+
+
+def test_updates_are_listed_newest_first(make_incident, technician):
+    incident = make_incident(assigned_to=technician)
+    record_audit("incident", incident, technician, "SELF_ASSIGNED")
+    record_audit("incident", incident, technician, "ACCEPTED")
+
+    updates = public_progress(incident)["updates"]
+
+    assert [u["label"] for u in updates] == [
+        "Accepted by the technician",
+        "Assigned to a technician",
+        "Received",
+    ]
