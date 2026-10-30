@@ -853,6 +853,18 @@ def _assignment_fields(ticket, viewer):
         ),
     }
 
+def _viewer_sees_progress(incident, viewer):
+    """The requester and queue staff get the full progress timeline.
+
+    Same rule as the assignee name in ``_assignment_fields``: everyone else
+    keeps getting exactly what the open route has always returned.
+    """
+    if viewer is None or not viewer.is_authenticated:
+        return False
+    if incident.requester_id is not None and incident.requester_id == viewer.pk:
+        return True
+    return get_queue_scope(viewer) is not None
+
 def _track_incident(ticket_number, viewer = None):
     incident = (
         Incident.objects.select_related("department", "category", "campus", "assigned_to__profile")
@@ -862,7 +874,7 @@ def _track_incident(ticket_number, viewer = None):
     if incident is None:
         return None
 
-    return {
+    payload = {
         "kind": "incident",
         "ticket_number": incident.ticket_number,
         "title": incident.title,
@@ -883,6 +895,9 @@ def _track_incident(ticket_number, viewer = None):
         "last_updated": incident.updated_at,
     }
 
+    if _viewer_sees_progress(incident, viewer):
+        payload.update(public_progress(incident))
+    return payload
 
 def _track_service_request(ticket_number, viewer=None):
     # Binned requests and legacy incident-type rows are not trackable.
