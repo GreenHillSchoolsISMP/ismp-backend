@@ -190,10 +190,16 @@ CORS_ALLOWED_ORIGINS = [
     origin.strip()
     for origin in os.environ.get(
         "CORS_ALLOWED_ORIGINS",
-        "http://localhost:5173,http://localhost:8080",
+        "http://localhost:5173,http://127.0.0.1:5173,"
+        "http://localhost:5174,http://127.0.0.1:5174,"
+        "http://localhost:8080,"
+        "https://ismp-frontend.onrender.com",
     ).split(",")
     if origin.strip()
 ]
+
+# Dev only: open CORS locally, closed when DJANGO_DEBUG=false (e.g. on Render)
+CORS_ALLOW_ALL_ORIGINS = DEBUG
 
 CSRF_TRUSTED_ORIGINS = [
     origin.strip()
