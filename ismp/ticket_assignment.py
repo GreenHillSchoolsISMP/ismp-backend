@@ -21,6 +21,7 @@ from rest_framework import serializers, status
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from django.db.models import Count, Q
 
 from ismp.audit import record_audit, record_status_change
 from ismp.campus_queue import (
@@ -348,6 +349,7 @@ class ReassignTicketView(ReassignTicketBaseView):
                 .update(
                     assigned_to_id=new_assignee.user_id,
                     accepted_at=None,
+                    auto_assigned=False,
                     **{UPDATED_FIELD[kind]: now},
                 )
             )
@@ -426,16 +428,24 @@ class SelfAssignTicketView(TicketAssignmentBaseView):
         kind, ticket = found
 
         now = timezone.now()
+        previous_assignee = ticket.assigned_to
         with transaction.atomic():
-            # Succeeds only while the ticket is still unassigned, so two
-            # officers can never both claim it.
+            # Succeeds while the ticket is unassigned, or while it is only
+            # tagged by auto-assignment and nobody has accepted it yet.
+            # Only one officer can win: the winning update clears
+            # auto_assigned, so every later claim stops matching.
             claimed = (
                 _model_for(kind)
-                .objects.filter(pk=ticket.pk, assigned_to__isnull=True)
+                .objects.filter(
+                    Q(assigned_to__isnull=True)
+                    | Q(auto_assigned=True, accepted_at__isnull=True),
+                    pk=ticket.pk,
+                )
                 .exclude(status__in=UNASSIGNABLE_STATUSES)
                 .update(
                     assigned_to=request.user,
                     accepted_at=now,
+                    auto_assigned=False,
                     **{UPDATED_FIELD[kind]: now},
                 )
             )
@@ -447,8 +457,28 @@ class SelfAssignTicketView(TicketAssignmentBaseView):
                     request.user,
                     TicketAuditEntry.ACTION_SELF_ASSIGNED,
                     field="assigned_to",
+                    old_value=(
+                        previous_assignee.get_username()
+                        if previous_assignee
+                        else ""
+                    ),
                     new_value=request.user.get_username(),
                 )
+                if (
+                    previous_assignee is not None
+                    and previous_assignee.pk != request.user.pk
+                ):
+                    number = _ticket_number(kind, ticket)
+                    Notification.objects.create(
+                        user=previous_assignee,
+                        kind="ticket",
+                        title=f"Ticket {number} was picked up",
+                        message=(
+                            "This ticket was tagged to you automatically. "
+                            f"{_display_name(request.user)} has picked it up."
+                        ),
+                        ticket_number=number,
+                    )
                 _start_work(kind, ticket, request.user, now)
 
         if not claimed:
@@ -499,7 +529,11 @@ class AcceptTicketView(TicketAssignmentBaseView):
                     accepted_at__isnull=True,
                 )
                 .exclude(status__in=UNASSIGNABLE_STATUSES)
-                .update(accepted_at=now, **{UPDATED_FIELD[kind]: now})
+                .update(
+                    accepted_at=now,
+                    auto_assigned=False,
+                    **{UPDATED_FIELD[kind]: now},
+                )
             )
             if accepted:
                 ticket.refresh_from_db()
