@@ -39,7 +39,7 @@ def public_handler(incident):
     department = incident.department
     return {
         "first_name": first_name,
-        "team": department.name if department else None,
+        "role": department.name if department else None,
     }
 
 
@@ -99,6 +99,16 @@ def public_stage_dates(incident):
     if dates["resolved"] is None and incident.resolved_at:
         dates["resolved"] = incident.resolved_at
     return dates
+
+TITLE_LIMIT = 40
+
+
+def public_title(incident):
+    """The title, cut to 40 characters so long free text stays out."""
+    title = (incident.title or "").strip()
+    if len(title) <= TITLE_LIMIT:
+        return title
+    return title[:TITLE_LIMIT].rstrip() + "…"
 
 def public_progress(incident):
     return {

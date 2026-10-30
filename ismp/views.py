@@ -19,6 +19,7 @@ from rest_framework.decorators import (
     permission_classes,
     throttle_classes,
 )
+from ismp.public_tracking import public_progress, public_title
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAdminUser, IsAuthenticated
@@ -1027,7 +1028,10 @@ def verify_and_track_ticket(request):
                 incident.save(
                     update_fields=["track_failed_attempts", "track_locked_until"]
                 )
-            return Response(_track_incident(ticket_number, request.user))
+            payload = _track_incident(ticket_number, request.user)
+            payload.update(public_progress(incident))
+            payload["title"] = public_title(incident)
+            return Response(payload)
 
         incident.track_failed_attempts += 1
         locked = incident.track_failed_attempts >= MAX_TRACK_ATTEMPTS

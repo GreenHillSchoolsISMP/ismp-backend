@@ -2,6 +2,7 @@ from datetime import timedelta
 
 import pytest
 from django.utils import timezone
+from ismp.public_tracking import public_title
 
 from ismp.audit import record_audit
 from ismp.models import (
@@ -69,7 +70,7 @@ def test_handler_shows_first_name_and_team_only(make_incident, technician):
 
     handler = public_handler(incident)
 
-    assert handler == {"first_name": "Ivan", "team": "ICT Department"}
+    assert handler == {"first_name": "Ivan", "role": "ICT Department"}
 
 
 def test_handler_never_falls_back_to_the_username(
@@ -237,3 +238,12 @@ def test_updates_are_listed_newest_first(make_incident, technician):
         "Assigned to a technician",
         "Received",
     ]
+
+def test_short_titles_are_kept_whole(make_incident):
+    assert public_title(make_incident(title="Broken light")) == "Broken light"
+
+
+def test_long_titles_are_cut_to_forty_characters(make_incident):
+    shortened = public_title(make_incident(title="A" * 60))
+
+    assert shortened == "A" * 40 + "…"

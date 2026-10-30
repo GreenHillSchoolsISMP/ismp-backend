@@ -4,7 +4,8 @@ import pytest
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from ismp.models import Campus, Category, Incident, Subcategory
+from ismp.models import Campus, Category, Incident, Subcategory,Department,UserProfile
+from ismp.audit import record_audit
 from ismp.throttles import TrackVerifyThrottle
 
 URL = "/api/v1/tickets/track/verify/"
@@ -230,3 +231,87 @@ def test_app_info_announces_the_identity_check(db):
     response = APIClient().get(APP_INFO_URL)
 
     assert response.data["features"]["public_identity_check"] is True
+
+def test_verified_response_carries_public_progress(
+    make_incident, django_user_model
+):
+    technician = django_user_model.objects.create_user(
+        username="tech.login@example.com", password="pass12345"
+    )
+    UserProfile.objects.update_or_create(
+        user=technician, defaults={"full_name": "Ivan Mukasa"}
+    )
+    department = Department.objects.create(name="ICT Department")
+    incident = make_incident(
+        source="public",
+        tracking_code=CODE,
+        assigned_to=technician,
+        department=department,
+        title="A" * 60,
+        reporter_email="x@example.com",
+        reporter_phone="0700123456",
+    )
+    record_audit(
+        "incident",
+        incident,
+        technician,
+        "SELF_ASSIGNED",
+        reason="SECRET-INTERNAL-REASON",
+    )
+
+    response = post(APIClient(), incident.ticket_number, CODE)
+
+    assert response.status_code == 200
+    data = response.data
+    assert data["handler"] == {"first_name": "Ivan", "role": "ICT Department"}
+    assert [u["label"] for u in data["updates"]] == [
+        "Assigned to a technician",
+        "Received",
+    ]
+    assert set(data["stage_dates"]) == {
+        "open",
+        "in_progress",
+        "pending",
+        "pending_parts",
+        "resolved",
+        "closed",
+    }
+    assert data["title"] == "A" * 40 + "…"
+
+
+def test_verified_response_never_leaks_private_details(
+    make_incident, django_user_model
+):
+    technician = django_user_model.objects.create_user(
+        username="tech.login@example.com", password="pass12345"
+    )
+    incident = make_incident(
+        source="public",
+        tracking_code=CODE,
+        assigned_to=technician,
+        reporter_name="Jane Reporter",
+        reporter_email="x@example.com",
+        reporter_phone="0700123456",
+    )
+    record_audit(
+        "incident",
+        incident,
+        technician,
+        "REASSIGNED",
+        old_value="SECRET-OLD",
+        new_value="SECRET-NEW",
+        reason="SECRET-INTERNAL-REASON",
+    )
+
+    response = post(APIClient(), incident.ticket_number, CODE)
+
+    text = str(response.data)
+    for private in (
+        "SECRET",
+        "x@example.com",
+        "0700123456",
+        "Jane Reporter",
+        "tech.login@example.com",
+        CODE,
+    ):
+        assert private not in text
