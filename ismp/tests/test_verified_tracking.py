@@ -161,3 +161,72 @@ def test_verification_is_rate_limited_per_address(db, monkeypatch):
     post(client, "INC-0", "x")
 
     assert post(client, "INC-0", "x").status_code == 429
+
+TRACK_URL = "/api/v1/tickets/track/{}/"
+APP_INFO_URL = "/api/v1/app-info/"
+
+
+def test_existing_tickets_stay_open_to_the_old_route(make_incident):
+    incident = make_incident()  # source defaults to "portal"
+    response = APIClient().get(TRACK_URL.format(incident.ticket_number))
+
+    assert response.status_code == 200
+    assert response.data["ticket_number"] == incident.ticket_number
+
+
+def test_public_ticket_is_closed_to_lookup_by_number(make_incident):
+    incident = make_incident(source="public", tracking_code=CODE)
+    response = APIClient().get(TRACK_URL.format(incident.ticket_number))
+
+    assert response.status_code == 403
+    assert response.data["verification_required"] is True
+    assert "title" not in response.data
+
+
+def test_public_ticket_opens_with_the_tracking_code(make_incident):
+    incident = make_incident(source="public", tracking_code=CODE)
+    response = post(APIClient(), incident.ticket_number, CODE)
+
+    assert response.status_code == 200
+    assert response.data["ticket_number"] == incident.ticket_number
+
+
+def test_public_ticket_opens_with_the_contact_email(make_incident):
+    incident = make_incident(source="public", reporter_email="jane@example.com")
+    response = post(APIClient(), incident.ticket_number, "jane@example.com")
+
+    assert response.status_code == 200
+
+
+def test_unknown_ticket_still_returns_not_found(db):
+    response = APIClient().get(TRACK_URL.format("INC-20261030-9999"))
+
+    assert response.status_code == 404
+
+
+def test_service_request_tracking_is_untouched(db):
+    response = APIClient().get(TRACK_URL.format("REQ-20261030-9999"))
+
+    assert response.status_code == 404
+
+
+def test_report_submitted_without_login_needs_verification_to_track(
+    make_incident,
+):
+    from ismp.models import Department
+
+    department = Department.objects.create(name="Flow Department")
+    incident = make_incident(source="public")
+    incident.category.department = department
+    incident.category.save()
+    # The tracking code of a real submission works end to end in
+    # test_public_reporting.py; here we only confirm the gate.
+    response = APIClient().get(TRACK_URL.format(incident.ticket_number))
+
+    assert response.status_code == 403
+
+
+def test_app_info_announces_the_identity_check(db):
+    response = APIClient().get(APP_INFO_URL)
+
+    assert response.data["features"]["public_identity_check"] is True

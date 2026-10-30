@@ -922,6 +922,22 @@ def _track_service_request(ticket_number, viewer=None):
         "last_updated": service_request.updatedAt,
     }
 
+VERIFICATION_REQUIRED = {
+    "error": "Please verify your identity to track this ticket.",
+    "verification_required": True,
+}
+
+
+def _public_ticket_needs_verification(ticket_number, viewer):
+    """True for a publicly reported incident when the viewer is not staff."""
+    is_public = Incident.objects.filter(
+        ticket_number=ticket_number, source="public"
+    ).exists()
+    if not is_public:
+        return False
+    if viewer.is_authenticated and get_queue_scope(viewer) is not None:
+        return False
+    return True
 
 @extend_schema(
     operation_id="track_ticket",
@@ -932,6 +948,11 @@ def _track_service_request(ticket_number, viewer=None):
 def track_ticket(request, ticket_number):
     ticket_number = ticket_number.strip()
     prefix = ticket_number.upper()
+
+    if _public_ticket_needs_verification(ticket_number, request.user):
+        return Response(
+            VERIFICATION_REQUIRED, status=status.HTTP_403_FORBIDDEN
+        )
 
     # The prefix says which table to search; an unrecognised prefix
     # (for example an old-format number) falls back to searching both.
@@ -1673,7 +1694,9 @@ class AppInfoView(APIView):
 
     @extend_schema(tags=["Settings"], responses=AppInfoSerializer)
     def get(self, request):
-        return Response(AppInfoSerializer(ensure_app_info()).data)
+        data = AppInfoSerializer(ensure_app_info()).data
+        data["features"] = {"public_identity_check": True}
+        return Response(data)
 
 
 '''
