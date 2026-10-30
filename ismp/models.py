@@ -329,6 +329,8 @@ class Incident(models.Model):
         null=True,
         blank=True,
     )
+    auto_assigned = models.BooleanField(default=False)
+    routing_reason = models.TextField(blank=True, default="")
     accepted_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
@@ -548,6 +550,8 @@ class ServiceRequest(models.Model):
         null=True,
         blank=True,
     )
+    auto_assigned = models.BooleanField(default=False)
+    routing_reason = models.TextField(blank=True, default="")
     accepted_at = models.DateTimeField(null=True, blank=True)
 
     def save(self, *args, **kwargs):
@@ -1204,7 +1208,93 @@ class RoutingRule(models.Model):
     def __str__(self):
         return f"{self.ticket_type} routing rule #{self.pk}"
 
+class ResolverResponsibility(models.Model):
+    """Which officer is responsible for tickets of a department.
 
+    Maintained in the Django admin until AD-02. Empty campus means a
+    central (shared-service) resolver. Empty category, subcategory and
+    service mean "everything in this department".
+    """
+
+    resolver = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="responsibilities",
+    )
+    department = models.ForeignKey(
+        Department,
+        on_delete=models.CASCADE,
+        related_name="resolver_responsibilities",
+    )
+    campus = models.ForeignKey(
+        Campus,
+        on_delete=models.CASCADE,
+        related_name="resolver_responsibilities",
+    )
+    category = models.ForeignKey(
+        Category,
+        on_delete=models.CASCADE,
+        related_name="resolver_responsibilities",
+        null=True,
+        blank=True,
+    )
+    subcategory = models.ForeignKey(
+        Subcategory,
+        on_delete=models.CASCADE,
+        related_name="resolver_responsibilities",
+        null=True,
+        blank=True,
+    )
+    service = models.ForeignKey(
+        Service,
+        on_delete=models.CASCADE,
+        related_name="resolver_responsibilities",
+        null=True,
+        blank=True,
+    )
+    priority = models.PositiveSmallIntegerField(
+        default=1,
+        help_text="Lowest number is chosen first when several match.",
+    )
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["department_id", "campus_id", "priority", "id"]
+        verbose_name = "Resolver responsibility"
+        verbose_name_plural = "Resolver responsibilities"
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        from ismp.campus_queue import ROLE_OFFICER
+
+        errors = {}
+        profile = (
+            getattr(self.resolver, "profile", None)
+            if self.resolver_id
+            else None
+        )
+        if profile is None or profile.role != ROLE_OFFICER:
+            errors["resolver"] = "The resolver must be a Campus Action Officer."
+        elif profile.department_id != self.department_id:
+            errors["resolver"] = "The resolver belongs to a different department."
+        elif profile.campus_id != self.campus_id:
+            errors["resolver"] = "The resolver belongs to a different campus."
+        if self.category_id and self.category.department_id != self.department_id:
+            errors["category"] = "This category belongs to a different department."
+        if self.subcategory_id and self.category_id and (
+            self.subcategory.category_id != self.category_id
+        ):
+            errors["subcategory"] = "This subcategory does not belong to the category."
+        if self.service_id and self.service.department_id != self.department_id:
+            errors["service"] = "This service belongs to a different department."
+        if errors:
+            raise ValidationError(errors)
+
+    def __str__(self):
+        return f"{self.resolver} - {self.department} ({self.campus})"
+    
 class SLATarget(models.Model):
     """Stores incident SLA targets by category and priority."""
 
