@@ -217,6 +217,12 @@ class IncidentSerializer(serializers.ModelSerializer):
         source="attachments.count",
         read_only=True,
     )
+    website = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        write_only=True,
+        help_text="Spam trap. Leave empty.",
+    )
 
     class Meta:
         model = Incident
@@ -233,6 +239,13 @@ class IncidentSerializer(serializers.ModelSerializer):
             "reporter_name",
             "reporter_email",
             "reporter_phone",
+            "is_anonymous",
+            "reporter_role",
+            "consent_given",
+            "consent_at",
+            "latitude",
+            "longitude",
+            "source",
             "title",
             "location",
             "required_by",
@@ -245,6 +258,7 @@ class IncidentSerializer(serializers.ModelSerializer):
             "created_at",
             "attachments",
             "attachment_count",
+            "website",
         ]
         read_only_fields = [
                         "department_name",
@@ -258,7 +272,14 @@ class IncidentSerializer(serializers.ModelSerializer):
             "status",
             "created_at",
             "attachment_count",
+            "consent_at",
+            "source",
         ]
+
+        extra_kwargs = {
+            "latitude": {"min_value": -90, "max_value": 90},
+            "longitude": {"min_value": -180, "max_value": 180},
+        }
 
     def validate_attachments(self, files):
         try:
@@ -284,6 +305,49 @@ class IncidentSerializer(serializers.ModelSerializer):
 
         return files
 
+    def validate(self, attrs):
+        # An anonymous report keeps no contact details, even if the
+        # client sent some by mistake.
+                # Honeypot: real people never see this field, bots fill it in.
+        honeypot = attrs.pop("website", "")
+        request = self.context.get("request")
+        is_public = request is not None and not request.user.is_authenticated
+        if honeypot and is_public:
+            raise serializers.ValidationError(
+                "Unable to submit this report."
+            )
+        
+        if attrs.get("is_anonymous"):
+            attrs["reporter_name"] = ""
+            attrs["reporter_email"] = ""
+            attrs["reporter_phone"] = ""
+            attrs["consent_given"] = False
+
+        request = self.context.get("request")
+        is_public = request is not None and not request.user.is_authenticated
+        has_contact = any(
+            attrs.get(field)
+            for field in ("reporter_name", "reporter_email", "reporter_phone")
+        )
+        if is_public and has_contact and not attrs.get("consent_given"):
+            raise serializers.ValidationError(
+                {
+                    "consent_given": (
+                        "Please agree to be contacted, "
+                        "or choose to report anonymously."
+                    )
+                }
+            )
+        # A map pin needs both numbers, or neither.
+        latitude = attrs.get("latitude")
+        longitude = attrs.get("longitude")
+        if (latitude is None) != (longitude is None):
+            raise serializers.ValidationError(
+                {"latitude": "Send both latitude and longitude, or neither."}
+            )
+
+        return attrs
+    
     def create(self, validated_data):
         uploaded_files = validated_data.pop("attachments", [])
         stored_files = []
@@ -996,3 +1060,7 @@ class SLATargetSerializer(serializers.ModelSerializer):
                 "Target minutes must be greater than zero."
             )
         return value
+
+class TrackVerifySerializer(serializers.Serializer):
+    ticket_number = serializers.CharField(max_length=30)
+    proof = serializers.CharField(max_length=254)

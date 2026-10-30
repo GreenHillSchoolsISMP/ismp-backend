@@ -129,6 +129,11 @@ urlpatterns = [
         name="attachment-rules",
     ),
     path(
+        "tickets/track/verify/",
+        views.verify_and_track_ticket,
+        name="track-verify",
+    ),
+    path(
         "tickets/track/<str:ticket_number>/",
         views.track_ticket,
         name="track-ticket",

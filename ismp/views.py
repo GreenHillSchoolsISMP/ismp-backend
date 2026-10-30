@@ -2,11 +2,10 @@
 import logging
 from datetime import timedelta
 from typing import ClassVar
-from ismp.filevalidation import attachment_rules
 
 from django.contrib.auth import get_user_model
-from django.db import DatabaseError, IntegrityError
-from django.db.models import ProtectedError, Q, Count
+from django.db import DatabaseError, IntegrityError,transaction
+from django.db.models import Count, ProtectedError, Q
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -18,7 +17,9 @@ from rest_framework.decorators import (
     api_view,
     parser_classes,
     permission_classes,
+    throttle_classes,
 )
+from ismp.public_tracking import public_progress, public_title
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAdminUser, IsAuthenticated
@@ -34,6 +35,8 @@ from ismp.accounts import (
     get_default_user,
     owned_tickets_query,
 )
+from ismp.campus_queue import _assignee_name, get_queue_scope
+from ismp.filevalidation import attachment_rules
 from ismp.help_content import get_department_faqs, get_info_content
 from ismp.idempotency import (
     IDEMPOTENCY_HEADER,
@@ -49,6 +52,9 @@ from ismp.services import (
     get_routing_destination,
     validate_category_subcategory,
 )
+from ismp.throttles import PublicIncidentThrottle,TrackVerifyThrottle
+from ismp.ticket_state import get_state, get_state_label
+from ismp.tracking import generate_tracking_code,proof_matches
 
 from .models import (
     Campus,
@@ -60,12 +66,12 @@ from .models import (
     Notification,
     PopularDepartment,
     RoutingRule,
-    SLATarget,
     Service,
     ServiceCategory,
-    ServiceRequestAttachment,
-    Subcategory,
     ServiceRequest,
+    ServiceRequestAttachment,
+    SLATarget,
+    Subcategory,
     UserSession,
 )
 from .serializers import (
@@ -80,20 +86,19 @@ from .serializers import (
     PopularDepartmentSerializer,
     PopularDepartmentWriteSerializer,
     RoutingRuleSerializer,
-    SLATargetSerializer,
     ServiceCategorySerializer,
     ServiceRequestHistorySerializer,
     ServiceSerializer,
+    SLATargetSerializer,
     SubcategorySerializer,
     TicketSerializer,
     UserProfileSerializer,
     UserProfileWriteSerializer,
     UserSessionSerializer,
     UserSettingsWriteSerializer,
+    TrackVerifySerializer,
 )
 
-from ismp.campus_queue import _assignee_name, get_queue_scope
-from ismp.ticket_state import get_state, get_state_label
 '''
 Department views that allow listing, creating, updating, and deleting departments.
 These views are accessible to both admin users and the public, with appropriate permissions enforced for each action.
@@ -646,13 +651,7 @@ class ServiceRequestHistoryView(APIView):
             many=True,
         )
         return paginator.get_paginated_response(serializer.data)
-
-        serializer = ServiceRequestHistorySerializer(
-            page,
-            many=True,
-        )
-        return paginator.get_paginated_response(serializer.data)
-
+    
 '''
 Incident submission view. This view allows users to submit new incidents. 
 It handles both authenticated and unauthenticated users, validates the submitted data, generates a unique ticket number, and creates a notification for the user.
@@ -660,6 +659,7 @@ It handles both authenticated and unauthenticated users, validates the submitted
 class IncidentSubmissionView(APIView):
     permission_classes: ClassVar[list] = [AllowAny]
     parser_classes: ClassVar[list] = [JSONParser, FormParser, MultiPartParser]
+    throttle_classes: ClassVar[list] = [PublicIncidentThrottle]
 
     @extend_schema(
         tags=["Incidents"],
@@ -667,7 +667,10 @@ class IncidentSubmissionView(APIView):
         responses={201: IncidentSerializer},
     )
     def post(self, request):
-        serializer = IncidentSerializer(data=request.data)
+        serializer = IncidentSerializer(
+            data=request.data,
+            context={"request": request},
+        )
         serializer.is_valid(raise_exception=True)
         subcategory = serializer.validated_data["subcategory"]
 
@@ -736,6 +739,13 @@ class IncidentSubmissionView(APIView):
             campus=source_campus,
             category=category,
         )
+        is_public = not request.user.is_authenticated
+        consent_given = serializer.validated_data.get("consent_given", False)
+        has_contact_proof = bool(
+            serializer.validated_data.get("reporter_email")
+            or serializer.validated_data.get("reporter_phone")
+        )
+        needs_tracking_code = is_public and not has_contact_proof
 
         incident = serializer.save(
             requester=(
@@ -748,6 +758,11 @@ class IncidentSubmissionView(APIView):
             sla=sla,
             sla_due_at=sla_due_at,
             ticket_number=generate_ticket_number(),
+            source="public" if is_public else "portal",
+            consent_at=timezone.now() if consent_given else None,
+            tracking_code=(
+                generate_tracking_code() if needs_tracking_code else None
+            ),
         )
 
         # Create a notification for the incident reporter.
@@ -763,10 +778,10 @@ class IncidentSubmissionView(APIView):
             category_name=category.name,
         )
 
-        return Response(
-            IncidentSerializer(incident).data,
-            status=status.HTTP_201_CREATED,
-        )
+        data = IncidentSerializer(incident).data
+        if incident.tracking_code:
+            data["tracking_code"] = incident.tracking_code
+        return Response(data, status=status.HTTP_201_CREATED)
 
     def get_permissions(self):
         if self.request.method == "GET":
@@ -838,6 +853,18 @@ def _assignment_fields(ticket, viewer):
         ),
     }
 
+def _viewer_sees_progress(incident, viewer):
+    """The requester and queue staff get the full progress timeline.
+
+    Same rule as the assignee name in ``_assignment_fields``: everyone else
+    keeps getting exactly what the open route has always returned.
+    """
+    if viewer is None or not viewer.is_authenticated:
+        return False
+    if incident.requester_id is not None and incident.requester_id == viewer.pk:
+        return True
+    return get_queue_scope(viewer) is not None
+
 def _track_incident(ticket_number, viewer = None):
     incident = (
         Incident.objects.select_related("department", "category", "campus", "assigned_to__profile")
@@ -847,7 +874,7 @@ def _track_incident(ticket_number, viewer = None):
     if incident is None:
         return None
 
-    return {
+    payload = {
         "kind": "incident",
         "ticket_number": incident.ticket_number,
         "title": incident.title,
@@ -868,6 +895,9 @@ def _track_incident(ticket_number, viewer = None):
         "last_updated": incident.updated_at,
     }
 
+    if _viewer_sees_progress(incident, viewer):
+        payload.update(public_progress(incident))
+    return payload
 
 def _track_service_request(ticket_number, viewer=None):
     # Binned requests and legacy incident-type rows are not trackable.
@@ -908,6 +938,22 @@ def _track_service_request(ticket_number, viewer=None):
         "last_updated": service_request.updatedAt,
     }
 
+VERIFICATION_REQUIRED = {
+    "error": "Please verify your identity to track this ticket.",
+    "verification_required": True,
+}
+
+
+def _public_ticket_needs_verification(ticket_number, viewer):
+    """True for a publicly reported incident when the viewer is not staff."""
+    is_public = Incident.objects.filter(
+        ticket_number=ticket_number, source="public"
+    ).exists()
+    if not is_public:
+        return False
+    if viewer.is_authenticated and get_queue_scope(viewer) is not None:
+        return False
+    return True
 
 @extend_schema(
     operation_id="track_ticket",
@@ -918,6 +964,11 @@ def _track_service_request(ticket_number, viewer=None):
 def track_ticket(request, ticket_number):
     ticket_number = ticket_number.strip()
     prefix = ticket_number.upper()
+
+    if _public_ticket_needs_verification(ticket_number, request.user):
+        return Response(
+            VERIFICATION_REQUIRED, status=status.HTTP_403_FORBIDDEN
+        )
 
     # The prefix says which table to search; an unrecognised prefix
     # (for example an old-format number) falls back to searching both.
@@ -937,6 +988,83 @@ def track_ticket(request, ticket_number):
         {"error": "Ticket not found"},
         status=status.HTTP_404_NOT_FOUND,
     )
+
+MAX_TRACK_ATTEMPTS = 5
+TRACK_LOCK_MINUTES = 15
+TRACK_FAILED = {
+    "error": "We could not verify those details. "
+    "Check your ticket number and try again."
+}
+TRACK_LOCKED = {
+    "error": "Too many failed attempts. Please try again in 15 minutes."
+}
+
+
+@extend_schema(
+    operation_id="verify_and_track_ticket",
+    tags=["Tickets"],
+    request=TrackVerifySerializer,
+    responses={
+        200: OpenApiTypes.OBJECT,
+        403: OpenApiTypes.OBJECT,
+        429: OpenApiTypes.OBJECT,
+    },
+)
+@api_view(["POST"])
+@permission_classes([AllowAny])
+@throttle_classes([TrackVerifyThrottle])
+def verify_and_track_ticket(request):
+    serializer = TrackVerifySerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    ticket_number = serializer.validated_data["ticket_number"].strip()
+    proof = serializer.validated_data["proof"]
+
+    with transaction.atomic():
+        incident = (
+            Incident.objects.select_for_update()
+            .filter(ticket_number=ticket_number)
+            .first()
+        )
+        if incident is None:
+            # Same answer as a wrong code, so this endpoint cannot be used
+            # to find out which ticket numbers exist.
+            return Response(TRACK_FAILED, status=status.HTTP_403_FORBIDDEN)
+
+        now = timezone.now()
+        if incident.track_locked_until and incident.track_locked_until > now:
+            return Response(
+                TRACK_LOCKED, status=status.HTTP_429_TOO_MANY_REQUESTS
+            )
+
+        if proof_matches(incident, proof):
+            if incident.track_failed_attempts or incident.track_locked_until:
+                incident.track_failed_attempts = 0
+                incident.track_locked_until = None
+                incident.save(
+                    update_fields=["track_failed_attempts", "track_locked_until"]
+                )
+            payload = _track_incident(ticket_number, request.user)
+            payload.update(public_progress(incident))
+            payload["title"] = public_title(incident)
+            return Response(payload)
+
+        incident.track_failed_attempts += 1
+        locked = incident.track_failed_attempts >= MAX_TRACK_ATTEMPTS
+        if locked:
+            incident.track_locked_until = now + timedelta(
+                minutes=TRACK_LOCK_MINUTES
+            )
+            incident.track_failed_attempts = 0
+        # update_fields keeps `updated_at` untouched, so failed guesses do not
+        # change the "last updated" time the reporter sees.
+        incident.save(
+            update_fields=["track_failed_attempts", "track_locked_until"]
+        )
+
+    if locked:
+        return Response(TRACK_LOCKED, status=status.HTTP_429_TOO_MANY_REQUESTS)
+    return Response(TRACK_FAILED, status=status.HTTP_403_FORBIDDEN)
+
 '''
 This view allows administrators to retrieve the details of a specific incident by its ticket number.
 It includes related information such as department, category, subcategory, and campus.
@@ -1585,7 +1713,9 @@ class AppInfoView(APIView):
 
     @extend_schema(tags=["Settings"], responses=AppInfoSerializer)
     def get(self, request):
-        return Response(AppInfoSerializer(ensure_app_info()).data)
+        data = AppInfoSerializer(ensure_app_info()).data
+        data["features"] = {"public_identity_check": True}
+        return Response(data)
 
 
 '''

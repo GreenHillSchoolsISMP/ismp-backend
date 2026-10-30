@@ -291,6 +291,7 @@ class TicketStatusUpdateView(APIView):
                     )
                 ticket.refresh_from_db()
             else:
+
                 updated = type(ticket).objects.filter(
                     pk=ticket.pk,
                     status=old_status,

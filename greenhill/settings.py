@@ -210,6 +210,11 @@ REST_FRAMEWORK = {
         "rest_framework.renderers.JSONRenderer",
     ],
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    "NUM_PROXIES": int(os.environ.get("THROTTLE_NUM_PROXIES", "1")),
+    "DEFAULT_THROTTLE_RATES": {
+        "public_incident": os.environ.get("PUBLIC_INCIDENT_RATE", "20/hour"),
+        "track_verify": os.environ.get("TRACK_VERIFY_RATE", "30/hour"),
+    },
 }
 
 # How long an identical service-request submission counts as a retry rather

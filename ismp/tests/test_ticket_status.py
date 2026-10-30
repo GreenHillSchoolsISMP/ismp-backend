@@ -18,6 +18,7 @@ from ismp.models import (
     Subcategory,
     TicketAuditEntry,
     UserProfile,
+    TicketAuditEntry
 )
 
 User = get_user_model()
@@ -184,6 +185,52 @@ class TicketStatusUpdateTests(APITestCase):
             user=self.requester, ticket_number=ticket.ticketNumber
         )
         self.assertIn("Socket fitted.", note.message)
+
+    def test_status_change_is_recorded_in_the_audit_trail(self):
+        incident = self.make_incident()
+        self.patch(incident.ticket_number, status="IN_PROGRESS")
+
+        entry = TicketAuditEntry.objects.get(incident=incident)
+        self.assertEqual(entry.action, "STATUS_CHANGED")
+        self.assertEqual(entry.field, "status")
+        self.assertEqual(entry.old_value, "OPEN")
+        self.assertEqual(entry.new_value, "IN_PROGRESS")
+        self.assertEqual(entry.actor, self.officer)
+
+    def test_service_request_status_change_is_audited(self):
+        ticket = self.make_service()
+        self.patch(
+            ticket.ticketNumber,
+            status="PENDING_PARTS",
+            hold_reason="Waiting for the replacement socket to arrive.",
+        )
+
+        entry = TicketAuditEntry.objects.get(service_request=ticket)
+        self.assertEqual(entry.new_value, "PENDING_PARTS")
+
+    def test_rejected_status_change_leaves_no_audit_entry(self):
+        incident = self.make_incident()
+        response = self.patch(incident.ticket_number, status="RESOLVED")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(
+            TicketAuditEntry.objects.filter(incident=incident).exists()
+        )
+
+    def test_reopening_a_resolved_ticket_is_audited(self):
+        incident = self.make_incident()
+        self.patch(
+            incident.ticket_number,
+            status="RESOLVED",
+            resolution_summary="Replaced the bulb.",
+        )
+        self.patch(incident.ticket_number, status="IN_PROGRESS")
+
+        entries = TicketAuditEntry.objects.filter(incident=incident)
+        self.assertEqual(
+            [(e.old_value, e.new_value) for e in entries],
+            [("OPEN", "RESOLVED"), ("RESOLVED", "IN_PROGRESS")],
+        )
 
     def test_reopening_incident_starts_new_sla_episode_and_preserves_history(self):
         target = SLATarget.objects.create(
