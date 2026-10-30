@@ -3,7 +3,7 @@ from django import forms
 from django.core.exceptions import ValidationError
 from django.utils.html import format_html
 from django.urls import reverse
-
+from ismp.models import ResolverResponsibility
 from ismp.audit import (
     PENDING_PARTS,
     validate_status_transition_reason,
@@ -428,3 +428,41 @@ class GeneralFaqAdmin(admin.ModelAdmin):
 @admin.register(PopularDepartment)
 class PopularDepartmentAdmin(admin.ModelAdmin):
     list_display = ("department", "position")
+
+@admin.register(ResolverResponsibility)
+class ResolverResponsibilityAdmin(admin.ModelAdmin):
+    list_display = (
+        "resolver",
+        "department",
+        "campus",
+        "category",
+        "subcategory",
+        "service",
+        "priority",
+        "is_active",
+    )
+    list_filter = ("department", "campus", "is_active")
+    search_fields = (
+        "resolver__username",
+        "resolver__profile__full_name",
+    )
+    list_select_related = (
+        "resolver",
+        "department",
+        "campus",
+        "category",
+        "subcategory",
+        "service",
+    )
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        # Only Campus Action Officers can be made responsible for tickets.
+        if db_field.name == "resolver":
+            from django.contrib.auth import get_user_model
+            from ismp.campus_queue import ROLE_OFFICER
+
+            kwargs["queryset"] = get_user_model().objects.filter(
+                profile__role=ROLE_OFFICER,
+                is_active=True,
+            )
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
