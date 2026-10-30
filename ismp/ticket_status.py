@@ -17,10 +17,12 @@ from rest_framework import serializers, status
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from ismp.audit import record_audit
+
 
 from ismp.accounts import create_status_notification, get_default_user
 from ismp.campus_queue import ROLE_OFFICER, get_queue_scope
-from ismp.models import Incident, ServiceRequest, SLATarget, UserProfile
+from ismp.models import Incident, ServiceRequest, SLATarget, UserProfile,TicketAuditEntry
 
 # Widen this set if supervisors or administrators should update tickets too.
 STATUS_UPDATE_ROLES = {ROLE_OFFICER}
@@ -252,6 +254,15 @@ class TicketStatusUpdateView(APIView):
                 ticket.refresh_from_db()
             else:
                 ticket.save(update_fields=update_fields)
+            record_audit(
+                kind,
+                ticket,
+                request.user,
+                TicketAuditEntry.ACTION_STATUS_CHANGED,
+                field="status",
+                old_value=old_status,
+                new_value=new_status,
+            )
             notify_requester(kind, ticket, new_status, summary)
 
         return Response(
