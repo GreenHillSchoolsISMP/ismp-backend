@@ -14,6 +14,7 @@ the same ticket at the same moment the database lets exactly one of them win.
 
 from django.db import transaction
 from django.db.models import Count
+from ismp.suggestions import clear_suggested
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiResponse, extend_schema
@@ -313,8 +314,8 @@ class ReassignTicketView(ReassignTicketBaseView):
             return Response(
                 {
                     "technician_id": [
-                        "Select an active Campus Action Officer in this "
-                        "ticket's campus and department."
+                        ("Select an active Campus Action Officer in this "
+                        "ticket's campus and department.")
                     ]
                 },
                 status=status.HTTP_400_BAD_REQUEST,
@@ -359,6 +360,7 @@ class ReassignTicketView(ReassignTicketBaseView):
                 )
 
             ticket.refresh_from_db()
+            clear_suggested(ticket)
             record_audit(
                 kind,
                 ticket,
@@ -451,6 +453,7 @@ class SelfAssignTicketView(TicketAssignmentBaseView):
             )
             if claimed:
                 ticket.refresh_from_db()
+                clear_suggested(ticket)
                 record_audit(
                     kind,
                     ticket,
