@@ -361,6 +361,8 @@ def _serialize_incident(incident, now):
         "assigned_to_id": incident.assigned_to_id,
         "assigned_to_name": _assignee_name(incident.assigned_to),
         "accepted_at": incident.accepted_at,
+        "auto_assigned": incident.auto_assigned,
+        "routing_reason": incident.routing_reason,
         "created_at": incident.created_at,
         "age_days": _age_days(incident.created_at, now),
     }
@@ -390,6 +392,8 @@ def _serialize_service(ticket, now):
         "assigned_to_id": ticket.assigned_to_id,
         "assigned_to_name": _assignee_name(ticket.assigned_to),
         "accepted_at": ticket.accepted_at,
+        "auto_assigned": ticket.auto_assigned,
+        "routing_reason": ticket.routing_reason,
         "created_at": ticket.createdAt,
         "age_days": _age_days(ticket.createdAt, now),
     }
@@ -455,6 +459,8 @@ QueueResponseSerializer = inline_serializer(
                 "assigned_to_id": serializers.IntegerField(allow_null=True),
                 "assigned_to_name": serializers.CharField(),
                 "accepted_at": serializers.DateTimeField(allow_null=True),
+                 "auto_assigned": serializers.BooleanField(),
+                "routing_reason": serializers.CharField(allow_blank=True),
                 "created_at": serializers.DateTimeField(),
                 "age_days": serializers.IntegerField(),
             },

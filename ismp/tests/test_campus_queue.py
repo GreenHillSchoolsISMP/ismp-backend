@@ -22,8 +22,8 @@ from ismp.models import (
     Department,
     Incident,
     Service,
-    Subcategory,
     ServiceRequest,
+    Subcategory,
     UserProfile,
 )
 
@@ -361,6 +361,8 @@ def test_incident_and_service_results_share_one_shape(world, officer_client):
         "assigned_to_id",
         "assigned_to_name",
         "accepted_at",
+        "auto_assigned",
+        "routing_reason",
         "created_at",
         "age_days",
     }
@@ -876,9 +878,7 @@ def test_summary_counts_incidents_and_service_requests_by_state(
 def test_summary_ignores_other_campuses_and_deleted_tickets(
     world, officer_client
 ):
-    from django.utils import timezone
-    from ismp.models import Incident
-
+ 
     make_incident(world, status="OPEN")
     make_incident(world, campus=world.campus_b, status="OPEN")
     binned = make_incident(world, status="OPEN")
@@ -907,3 +907,29 @@ def test_summary_requires_queue_access():
     response = APIClient().get(reverse("campus-queue-summary"))
 
     assert response.status_code in (401, 403)
+
+def test_queue_shows_whether_a_ticket_was_auto_assigned(world, officer_client):
+    resolver = make_user("Campus Action Officer", world.campus_a, world.ict)
+    reason = (
+        "Auto-assigned using the department responsibility for "
+        "QT Kibuli, QT ICT (priority 1)."
+    )
+    tagged = make_incident(
+        world,
+        assigned_to=resolver,
+        auto_assigned=True,
+        routing_reason=reason,
+    )
+    plain = make_incident(world)
+
+    response = get_queue(officer_client)
+    by_number = {item["ticket_number"]: item for item in response.data["results"]}
+
+    tagged_item = by_number[number_of(tagged)]
+    assert tagged_item["auto_assigned"] is True
+    assert tagged_item["routing_reason"] == reason
+    assert tagged_item["assigned_to_id"] == resolver.pk
+
+    plain_item = by_number[number_of(plain)]
+    assert plain_item["auto_assigned"] is False
+    assert plain_item["routing_reason"] == ""
