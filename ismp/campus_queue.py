@@ -11,6 +11,7 @@ requests, which must never be able to open a work queue.
 """
 
 from datetime import timedelta
+from django.db.models import Q
 
 from django.core.exceptions import ObjectDoesNotExist
 from django.utils import timezone
@@ -265,7 +266,12 @@ def _apply_assignment(queryset, params):
     if assigned == "ME":
         return queryset.filter(assigned_to=params.get("user"))
     if assigned == "UNASSIGNED":
-        return queryset.filter(assigned_to__isnull=True)
+        # A ticket that auto-assignment only tagged, and nobody has accepted,
+        # is still open for any officer to pick up.
+        return queryset.filter(
+            Q(assigned_to__isnull=True)
+            | Q(auto_assigned=True, accepted_at__isnull=True)
+        )
     return queryset
 
 def _incident_queryset(scope, params, now):

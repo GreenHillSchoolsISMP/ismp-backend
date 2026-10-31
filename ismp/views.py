@@ -834,7 +834,11 @@ def _assignment_fields(ticket, viewer):
     staff with queue access.
     """
 
-    is_assigned = ticket.assigned_to_id is not None
+    # A ticket that auto-assignment only tagged, and nobody has accepted, is
+    # still open to any officer, so the requester sees it as not yet assigned.
+    is_assigned = ticket.assigned_to_id is not None and not (
+        ticket.auto_assigned and ticket.accepted_at is None
+    )
     can_see_name = (
         viewer is not None
         and viewer.is_authenticated

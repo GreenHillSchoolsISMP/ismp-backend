@@ -544,3 +544,134 @@ class AutoAssignmentTests(APITestCase):
         with self.assertRaises(ValidationError) as ctx:
             mismatched.full_clean()
         self.assertIn("subcategory", ctx.exception.message_dict)
+
+    def test_tracking_hides_a_tag_until_it_is_accepted(self):
+        from ismp.views import _assignment_fields
+
+        self.responsibility(self.sub_officer)
+        incident = self.make_incident()
+        auto_assign(KIND_INCIDENT, incident)
+        incident.refresh_from_db()
+
+        before = _assignment_fields(incident, self.requester)
+        self.assertFalse(before["is_assigned"])
+        self.assertIsNone(before["assigned_to_name"])
+
+        self.accept(self.sub_officer, incident.ticket_number)
+        incident.refresh_from_db()
+        after = _assignment_fields(incident, self.requester)
+        self.assertTrue(after["is_assigned"])
+        self.assertEqual(after["assigned_to_name"], "sub.officer")
+
+    def test_tracking_shows_the_officer_who_took_over(self):
+        from ismp.views import _assignment_fields
+
+        self.responsibility(self.sub_officer)
+        incident = self.make_incident()
+        auto_assign(KIND_INCIDENT, incident)
+
+        self.self_assign(self.cat_officer, incident.ticket_number)
+        incident.refresh_from_db()
+
+        fields = _assignment_fields(incident, self.requester)
+        self.assertTrue(fields["is_assigned"])
+        self.assertEqual(fields["assigned_to_name"], "cat.officer")
+
+    def patch_status(self, user, ticket_number, **payload):
+        self.client.force_authenticate(user)
+        url = reverse("ticket-status-update", args=[ticket_number])
+        return self.client.patch(url, payload, format="json")
+
+    def test_updating_status_of_a_tagged_ticket_takes_it_over(self):
+        from ismp.views import _assignment_fields
+
+        self.responsibility(self.sub_officer)
+        incident = self.make_incident()
+        auto_assign(KIND_INCIDENT, incident)
+
+        response = self.patch_status(
+            self.cat_officer, incident.ticket_number, status="IN_PROGRESS"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        incident.refresh_from_db()
+        self.assertEqual(incident.assigned_to, self.cat_officer)
+        self.assertFalse(incident.auto_assigned)
+        self.assertIsNotNone(incident.accepted_at)
+        self.assertEqual(incident.status, "IN_PROGRESS")
+
+        entry = TicketAuditEntry.objects.get(
+            incident=incident, action=TicketAuditEntry.ACTION_SELF_ASSIGNED
+        )
+        self.assertEqual(entry.old_value, "sub.officer")
+        self.assertEqual(entry.new_value, "cat.officer")
+        self.assertTrue(
+            Notification.objects.filter(
+                user=self.sub_officer,
+                ticket_number=incident.ticket_number,
+                title__contains="picked up",
+            ).exists()
+        )
+
+        # The requester sees the person who is really working on it.
+        seen = _assignment_fields(incident, self.requester)
+        self.assertTrue(seen["is_assigned"])
+        self.assertEqual(seen["assigned_to_name"], "cat.officer")
+
+    def test_tagged_resolver_updating_status_accepts_the_ticket(self):
+        self.responsibility(self.sub_officer)
+        incident = self.make_incident()
+        auto_assign(KIND_INCIDENT, incident)
+
+        response = self.patch_status(
+            self.sub_officer, incident.ticket_number, status="IN_PROGRESS"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        incident.refresh_from_db()
+        self.assertEqual(incident.assigned_to, self.sub_officer)
+        self.assertFalse(incident.auto_assigned)
+        self.assertIsNotNone(incident.accepted_at)
+        self.assertFalse(
+            Notification.objects.filter(
+                user=self.sub_officer,
+                ticket_number=incident.ticket_number,
+                title__contains="picked up",
+            ).exists()
+        )
+
+    def test_status_update_takes_over_a_tagged_service_request(self):
+        self.responsibility(self.sub_officer)
+        ticket = self.make_service()
+        auto_assign(KIND_SERVICE, ticket)
+
+        response = self.patch_status(
+            self.cat_officer, ticket.ticketNumber, status="IN_PROGRESS"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.assigned_to, self.cat_officer)
+        self.assertFalse(ticket.auto_assigned)
+
+    def test_status_update_leaves_a_claimed_ticket_with_its_assignee(self):
+        incident = self.make_incident()
+        self.self_assign(self.sub_officer, incident.ticket_number)
+
+        response = self.patch_status(
+            self.cat_officer,
+            incident.ticket_number,
+            status="RESOLVED",
+            resolution_summary="Replaced the bulb.",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        incident.refresh_from_db()
+        self.assertEqual(incident.assigned_to, self.sub_officer)
+        self.assertFalse(
+            TicketAuditEntry.objects.filter(
+                incident=incident,
+                actor=self.cat_officer,
+                action=TicketAuditEntry.ACTION_SELF_ASSIGNED,
+            ).exists()
+        )

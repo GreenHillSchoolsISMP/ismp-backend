@@ -21,11 +21,19 @@ from rest_framework.views import APIView
 from ismp.accounts import create_status_notification, get_default_user
 from ismp.audit import (
     MAX_HOLD_REASON_LENGTH,
-    validate_status_transition_reason,
+    record_audit,
     record_status_change,
+    validate_status_transition_reason,
 )
 from ismp.campus_queue import ROLE_OFFICER, get_queue_scope
-from ismp.models import Incident, ServiceRequest, SLATarget, UserProfile
+from ismp.models import (
+    Incident,
+    Notification,
+    ServiceRequest,
+    SLATarget,
+    TicketAuditEntry,
+    UserProfile,
+)
 
 # Widen this set if supervisors or administrators should update tickets too.
 STATUS_UPDATE_ROLES = {ROLE_OFFICER}
@@ -255,6 +263,20 @@ class TicketStatusUpdateView(APIView):
         elif old_status == RESOLVED:
             updates["resolved_at"] = None
 
+        # An officer who moves a ticket that auto-assignment only tagged takes
+        # it over, so the requester sees the person really working on it. If
+        # the tagged resolver does it, the tag is simply accepted.
+        takes_over = ticket.auto_assigned and ticket.accepted_at is None
+        previous_assignee = ticket.assigned_to if takes_over else None
+        guard = {}
+        if takes_over:
+            updates.update(
+                assigned_to=request.user,
+                accepted_at=transitioned_at,
+                auto_assigned=False,
+            )
+            guard = {"auto_assigned": True, "accepted_at__isnull": True}
+
         # The status change and its notification succeed or fail together.
         with transaction.atomic():
             if kind == KIND_INCIDENT and old_status == RESOLVED:
@@ -274,6 +296,7 @@ class TicketStatusUpdateView(APIView):
                     category_id=ticket.category_id,
                     priority=ticket.priority,
                     deleted_at__isnull=True,
+                    **guard,
                 ).update(
                     **updates,
                     sla_due_at=sla_due_at,
@@ -296,7 +319,50 @@ class TicketStatusUpdateView(APIView):
                     pk=ticket.pk,
                     status=old_status,
                     deleted_at__isnull=True,
+                    **guard,
                 ).update(**updates)
+
+            if takes_over:
+                record_audit(
+                    kind,
+                    ticket,
+                    request.user,
+                    TicketAuditEntry.ACTION_SELF_ASSIGNED,
+                    field="assigned_to",
+                    old_value=(
+                        previous_assignee.get_username()
+                        if previous_assignee
+                        else ""
+                    ),
+                    new_value=request.user.get_username(),
+                )
+                if (
+                    previous_assignee is not None
+                    and previous_assignee.pk != request.user.pk
+                ):
+                    number = (
+                        ticket.ticket_number
+                        if kind == KIND_INCIDENT
+                        else ticket.ticketNumber
+                    )
+                    officer_name = (
+                        getattr(
+                            getattr(request.user, "profile", None),
+                            "full_name",
+                            "",
+                        )
+                        or request.user.get_username()
+                    )
+                    Notification.objects.create(
+                        user=previous_assignee,
+                        kind="ticket",
+                        title=f"Ticket {number} was picked up",
+                        message=(
+                            "This ticket was tagged to you automatically. "
+                            f"{officer_name} has picked it up."
+                        ),
+                        ticket_number=number,
+                    )
                 if not updated:
                     return Response(
                         {

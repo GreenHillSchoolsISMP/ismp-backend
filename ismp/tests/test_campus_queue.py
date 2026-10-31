@@ -933,3 +933,23 @@ def test_queue_shows_whether_a_ticket_was_auto_assigned(world, officer_client):
     plain_item = by_number[number_of(plain)]
     assert plain_item["auto_assigned"] is False
     assert plain_item["routing_reason"] == ""
+
+def test_unassigned_filter_includes_tickets_that_are_only_tagged(
+    world, officer_client
+):
+    resolver = make_user("Campus Action Officer", world.campus_a, world.ict)
+    plain = make_incident(world)
+    tagged = make_incident(world, assigned_to=resolver, auto_assigned=True)
+    accepted = make_incident(
+        world,
+        assigned_to=resolver,
+        auto_assigned=True,
+        accepted_at=timezone.now(),
+    )
+    claimed = make_incident(
+        world, assigned_to=resolver, accepted_at=timezone.now()
+    )
+
+    result = numbers(get_queue(officer_client, assigned="unassigned"))
+
+    assert set(result) == {number_of(plain), number_of(tagged)}
