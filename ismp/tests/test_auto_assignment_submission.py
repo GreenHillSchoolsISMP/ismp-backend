@@ -180,7 +180,7 @@ def test_routed_service_request_is_tagged_on_the_destination_campus():
 
 @pytest.mark.django_db
 def test_service_request_without_an_officer_stays_in_the_queue():
-    service, campus, department = create_catalogue_service()
+    service, campus, _department = create_catalogue_service()
 
     response = post_service(service, campus)
 
