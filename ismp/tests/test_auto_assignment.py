@@ -443,3 +443,104 @@ class AutoAssignmentTests(APITestCase):
         self.assertIsNone(result)
         incident.refresh_from_db()
         self.assertIsNone(incident.assigned_to)
+
+        # --- reassign and responsibility validation -----------------------------
+
+    def test_supervisor_reassign_clears_the_tagged_state(self):
+        supervisor = make_user(
+            "supervisor", "Department Supervisor", self.campus, self.department
+        )
+        self.responsibility(self.sub_officer)
+        incident = self.make_incident()
+        auto_assign(KIND_INCIDENT, incident)
+
+        self.client.force_authenticate(supervisor)
+        url = reverse("ticket-reassign", args=[incident.ticket_number])
+        response = self.client.post(
+            url,
+            {
+                "technician_id": self.cat_officer.pk,
+                "reason": "The tagged resolver is on leave.",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        incident.refresh_from_db()
+        self.assertEqual(incident.assigned_to, self.cat_officer)
+        self.assertFalse(incident.auto_assigned)
+        self.assertIsNone(incident.accepted_at)
+
+        # A supervisor's decision is final: nobody can take it over.
+        taken = self.self_assign(self.dept_officer, incident.ticket_number)
+        self.assertEqual(taken.status_code, 409)
+
+    def test_responsibility_must_match_officers_campus_and_department(self):
+        from django.core.exceptions import ValidationError
+
+        wrong_campus = ResolverResponsibility(
+            resolver=self.dept_officer,
+            department=self.department,
+            campus=self.other_campus,
+        )
+        with self.assertRaises(ValidationError) as ctx:
+            wrong_campus.full_clean()
+        self.assertIn("resolver", ctx.exception.message_dict)
+
+        wrong_department = ResolverResponsibility(
+            resolver=self.dept_officer,
+            department=self.other_department,
+            campus=self.campus,
+        )
+        with self.assertRaises(ValidationError) as ctx:
+            wrong_department.full_clean()
+        self.assertIn("resolver", ctx.exception.message_dict)
+
+    def test_only_campus_action_officers_can_be_resolvers(self):
+        from django.core.exceptions import ValidationError
+
+        supervisor = make_user(
+            "supervisor", "Department Supervisor", self.campus, self.department
+        )
+        rule = ResolverResponsibility(
+            resolver=supervisor,
+            department=self.department,
+            campus=self.campus,
+        )
+        with self.assertRaises(ValidationError) as ctx:
+            rule.full_clean()
+        self.assertIn("resolver", ctx.exception.message_dict)
+
+    def test_category_subcategory_and_service_must_belong_to_the_department(
+        self,
+    ):
+        from django.core.exceptions import ValidationError
+
+        ict_category = Category.objects.create(
+            department=self.other_department, name="Hardware"
+        )
+        rule = ResolverResponsibility(
+            resolver=self.dept_officer,
+            department=self.department,
+            campus=self.campus,
+            category=ict_category,
+        )
+        with self.assertRaises(ValidationError) as ctx:
+            rule.full_clean()
+        self.assertIn("category", ctx.exception.message_dict)
+
+        mismatched = ResolverResponsibility(
+            resolver=self.dept_officer,
+            department=self.department,
+            campus=self.campus,
+            category=self.category,
+            subcategory=Subcategory.objects.create(
+                category=ict_category,
+                name="Laptops",
+                priority="P3",
+                sla="24 hours",
+            ),
+        )
+        with self.assertRaises(ValidationError) as ctx:
+            mismatched.full_clean()
+        self.assertIn("subcategory", ctx.exception.message_dict)
