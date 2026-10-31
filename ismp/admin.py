@@ -9,6 +9,7 @@ from ismp.audit import (
     record_status_change,
     record_status_history_started,
 )
+from ismp.models import ResolverAvailability
 from ismp.models import (
     AppInfo,
     Category,
@@ -427,4 +428,23 @@ class GeneralFaqAdmin(admin.ModelAdmin):
 @admin.register(PopularDepartment)
 class PopularDepartmentAdmin(admin.ModelAdmin):
     list_display = ("department", "position")
+
+@admin.register(ResolverAvailability)
+class ResolverAvailabilityAdmin(admin.ModelAdmin):
+    list_display = ("user", "is_available", "ticket_cap", "updated_at")
+    list_filter = ("is_available",)
+    search_fields = ("user__username", "user__profile__full_name")
+    list_select_related = ("user",)
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        # Only Campus Action Officers can be given availability settings.
+        if db_field.name == "user":
+            from django.contrib.auth import get_user_model
+            from ismp.campus_queue import ROLE_OFFICER
+
+            kwargs["queryset"] = get_user_model().objects.filter(
+                profile__role=ROLE_OFFICER,
+                is_active=True,
+            )
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
