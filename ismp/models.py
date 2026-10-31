@@ -329,6 +329,8 @@ class Incident(models.Model):
         null=True,
         blank=True,
     )
+    auto_assigned = models.BooleanField(default=False)
+    routing_reason = models.TextField(blank=True, default="")
     accepted_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
@@ -548,6 +550,8 @@ class ServiceRequest(models.Model):
         null=True,
         blank=True,
     )
+    auto_assigned = models.BooleanField(default=False)
+    routing_reason = models.TextField(blank=True, default="")
     accepted_at = models.DateTimeField(null=True, blank=True)
 
     def save(self, *args, **kwargs):
@@ -874,6 +878,7 @@ class TicketAuditEntry(models.Model):
     ACTION_STATUS_CHANGED = "STATUS_CHANGED"
     ACTION_STATUS_HISTORY_STARTED = "STATUS_HISTORY_STARTED"
     ACTION_SLA_ESCALATION_ACKNOWLEDGED = "SLA_ESCALATION_ACKNOWLEDGED"
+    ACTION_AUTO_ASSIGNED = "AUTO_ASSIGNED"
 
     incident = models.ForeignKey(
         Incident,

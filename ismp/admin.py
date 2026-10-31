@@ -3,7 +3,6 @@ from django import forms
 from django.core.exceptions import ValidationError
 from django.utils.html import format_html
 from django.urls import reverse
-
 from ismp.audit import (
     PENDING_PARTS,
     validate_status_transition_reason,
@@ -428,3 +427,4 @@ class GeneralFaqAdmin(admin.ModelAdmin):
 @admin.register(PopularDepartment)
 class PopularDepartmentAdmin(admin.ModelAdmin):
     list_display = ("department", "position")
+

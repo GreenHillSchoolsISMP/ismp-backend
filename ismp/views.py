@@ -25,7 +25,8 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-
+from ismp.auto_assignment import auto_assign
+from ismp.ticket_status import KIND_INCIDENT, KIND_SERVICE
 from ismp.accounts import (
     create_ticket_notification,
     current_user,
@@ -764,6 +765,7 @@ class IncidentSubmissionView(APIView):
                 generate_tracking_code() if needs_tracking_code else None
             ),
         )
+        auto_assign(KIND_INCIDENT, incident)
 
         # Create a notification for the incident reporter.
         notification_owner = (
@@ -832,7 +834,11 @@ def _assignment_fields(ticket, viewer):
     staff with queue access.
     """
 
-    is_assigned = ticket.assigned_to_id is not None
+    # A ticket that auto-assignment only tagged, and nobody has accepted, is
+    # still open to any officer, so the requester sees it as not yet assigned.
+    is_assigned = ticket.assigned_to_id is not None and not (
+        ticket.auto_assigned and ticket.accepted_at is None
+    )
     can_see_name = (
         viewer is not None
         and viewer.is_authenticated
@@ -1298,7 +1304,7 @@ def create_service(request):
             },
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
-
+    auto_assign(KIND_SERVICE, ticket)
     create_ticket_notification(
         user=user,
         ticket_number=ticket.ticketNumber,
