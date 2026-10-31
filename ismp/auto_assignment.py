@@ -1,19 +1,21 @@
-"""Auto-assignment of new tickets to the responsible resolver.
+"""Auto-assignment of new tickets to an officer in the ticket's campus.
 
 Runs right after a ticket is saved, once DH-02 routing has settled its
-campus. Tickets are handled per campus and per department, so only
-responsibilities for the ticket's own campus and department are considered.
+campus. Tickets are handled per campus and per department, so the eligible
+officers are the active Campus Action Officers whose profile has the
+ticket's campus and department (set by the authentication team).
 
-Auto-assignment tags a resolver; it does not lock the ticket. The ticket
-stays unaccepted with ``auto_assigned`` set, so any officer in the same
-campus and department can still take it over by self-assigning. When no
-resolver is responsible, the ticket stays in the DH-02 default queue.
+The officer with the fewest active tickets is tagged; ties go to the
+earliest account. Auto-assignment tags an officer, it does not lock the
+ticket: the ticket stays unaccepted with ``auto_assigned`` set, so any
+officer in the same campus and department can still take it over. When no
+officer is eligible, the ticket stays in the DH-02 default queue.
 """
 
 import logging
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count
 from django.utils import timezone
 
 from ismp.audit import record_audit
@@ -21,24 +23,18 @@ from ismp.campus_queue import ROLE_OFFICER
 from ismp.models import (
     Incident,
     Notification,
-    ResolverResponsibility,
     ServiceRequest,
     TicketAuditEntry,
     UserProfile,
 )
+from ismp.ticket_assignment import ACTIVE_WORKLOAD_STATUSES
 from ismp.ticket_status import KIND_INCIDENT, KIND_SERVICE, UPDATED_FIELD
 
 logger = logging.getLogger(__name__)
 
 NO_RESOLVER_REASON = (
-    "No responsible resolver is set for this campus and department. "
+    "No active Campus Action Officer is set for this campus and department. "
     "The ticket stays in the department queue."
-)
-
-_DEPARTMENT_WIDE = Q(
-    category__isnull=True,
-    subcategory__isnull=True,
-    service__isnull=True,
 )
 
 
@@ -58,79 +54,81 @@ def _number(kind, ticket):
     )
 
 
-def _levels(kind, ticket):
-    """Match levels from most to least specific, as (label, filter)."""
-    if kind == KIND_INCIDENT:
-        levels = [
-            (
-                "subcategory",
-                Q(subcategory_id=ticket.subcategory_id, service__isnull=True),
-            ),
-            (
-                "category",
-                Q(
-                    category_id=ticket.category_id,
-                    subcategory__isnull=True,
-                    service__isnull=True,
-                ),
-            ),
-        ]
-    else:
-        levels = []
-        if ticket.service_id:
-            levels.append(
-                (
-                    "service",
-                    Q(
-                        service_id=ticket.service_id,
-                        category__isnull=True,
-                        subcategory__isnull=True,
-                    ),
-                )
-            )
-    levels.append(("department", _DEPARTMENT_WIDE))
-    return levels
+def _eligible_profiles(ticket):
+    return UserProfile.objects.filter(
+        role=ROLE_OFFICER,
+        campus_id=ticket.campus_id,
+        department_id=ticket.department_id,
+        user__is_active=True,
+    ).select_related("user")
 
 
-def find_responsibility(kind, ticket):
-    """Return (level, responsibility) for the best match, or None."""
+def _workloads(user_ids):
+    """Active ticket count per officer, incidents and service requests."""
+    incident_counts = dict(
+        Incident.objects.filter(
+            assigned_to_id__in=user_ids,
+            status__in=ACTIVE_WORKLOAD_STATUSES[KIND_INCIDENT],
+            deleted_at__isnull=True,
+        )
+        .values("assigned_to_id")
+        .annotate(total=Count("pk"))
+        .values_list("assigned_to_id", "total")
+    )
+    service_counts = dict(
+        ServiceRequest.objects.filter(
+            assigned_to_id__in=user_ids,
+            ticket_type="SERVICE",
+            status__in=ACTIVE_WORKLOAD_STATUSES[KIND_SERVICE],
+            deleted_at__isnull=True,
+        )
+        .values("assigned_to_id")
+        .annotate(total=Count("pk"))
+        .values_list("assigned_to_id", "total")
+    )
+    return {
+        user_id: incident_counts.get(user_id, 0)
+        + service_counts.get(user_id, 0)
+        for user_id in user_ids
+    }
+
+
+def pick_officer(ticket):
+    """Return (officer, active_tickets, pool_size), or None if nobody fits."""
     if not ticket.campus_id or not ticket.department_id:
         return None
 
-    # The profile checks guard against an officer who moved campus or
-    # department after the responsibility was created.
-    candidates = ResolverResponsibility.objects.filter(
-        is_active=True,
-        campus_id=ticket.campus_id,
-        department_id=ticket.department_id,
-        resolver__is_active=True,
-        resolver__profile__role=ROLE_OFFICER,
-        resolver__profile__campus_id=ticket.campus_id,
-        resolver__profile__department_id=ticket.department_id,
-    ).select_related("resolver", "campus", "department")
+    profiles = list(_eligible_profiles(ticket))
+    if not profiles:
+        return None
 
-    for level, condition in _levels(kind, ticket):
-        match = candidates.filter(condition).order_by("priority", "id").first()
-        if match is not None:
-            return level, match
-    return None
+    loads = _workloads([profile.user_id for profile in profiles])
+    chosen = min(
+        profiles, key=lambda profile: (loads[profile.user_id], profile.user_id)
+    )
+    return chosen.user, loads[chosen.user_id], len(profiles)
 
 
-def _reason(level, responsibility):
+def _reason(ticket, load, pool_size):
+    place = f"{ticket.campus.name}, {ticket.department.name}"
+    if pool_size == 1:
+        return f"Auto-assigned to the only active officer at {place}."
     return (
-        f"Auto-assigned using the {level} responsibility for "
-        f"{responsibility.campus.name}, {responsibility.department.name} "
-        f"(priority {responsibility.priority})."
+        "Auto-assigned to the officer with the fewest active tickets "
+        f"({load}) among {pool_size} officers at {place}."
     )
 
 
-def _notify(kind, ticket, resolver):
+def _notify(kind, ticket, officer):
     number = _number(kind, ticket)
     title = _title(kind, ticket)
-    resolver_name = resolver.profile.full_name or resolver.get_username()
+    profile = getattr(officer, "profile", None)
+    officer_name = (
+        profile.full_name if profile is not None else ""
+    ) or officer.get_username()
 
     Notification.objects.create(
-        user=resolver,
+        user=officer,
         kind="ticket",
         title=f"Ticket {number} was assigned to you",
         message=(
@@ -141,22 +139,22 @@ def _notify(kind, ticket, resolver):
     )
 
     # The rest of the campus and department team is told, so someone else
-    # can pick the ticket up if the resolver is not available.
+    # can pick the ticket up if the officer is not available.
     teammates = UserProfile.objects.filter(
         role=ROLE_OFFICER,
         campus_id=ticket.campus_id,
         department_id=ticket.department_id,
         user__is_active=True,
-    ).exclude(user_id=resolver.pk)
+    ).exclude(user_id=officer.pk)
     Notification.objects.bulk_create(
         [
             Notification(
                 user_id=profile.user_id,
                 kind="ticket",
-                title=f"Ticket {number} was tagged to {resolver_name}",
+                title=f"Ticket {number} was tagged to {officer_name}",
                 message=(
                     f'"{title}" was automatically assigned to '
-                    f"{resolver_name}. It is still open if you can pick "
+                    f"{officer_name}. It is still open if you can pick "
                     "it up."
                 ),
                 ticket_number=number,
@@ -174,25 +172,24 @@ def _auto_assign(kind, ticket):
         return None
 
     model = _model_for(kind)
-    found = find_responsibility(kind, ticket)
+    picked = pick_officer(ticket)
 
-    if found is None:
+    if picked is None:
         model.objects.filter(pk=ticket.pk, assigned_to__isnull=True).update(
             routing_reason=NO_RESOLVER_REASON
         )
         ticket.routing_reason = NO_RESOLVER_REASON
         return None
 
-    level, responsibility = found
-    resolver = responsibility.resolver
-    reason = _reason(level, responsibility)
+    officer, load, pool_size = picked
+    reason = _reason(ticket, load, pool_size)
     now = timezone.now()
 
     with transaction.atomic():
         updated = model.objects.filter(
             pk=ticket.pk, assigned_to__isnull=True
         ).update(
-            assigned_to=resolver,
+            assigned_to=officer,
             auto_assigned=True,
             routing_reason=reason,
             accepted_at=None,
@@ -208,18 +205,18 @@ def _auto_assign(kind, ticket):
             None,
             TicketAuditEntry.ACTION_AUTO_ASSIGNED,
             field="assigned_to",
-            new_value=resolver.get_username(),
+            new_value=officer.get_username(),
             reason=reason,
         )
-        _notify(kind, ticket, resolver)
+        _notify(kind, ticket, officer)
 
-    return resolver
+    return officer
 
 
 def auto_assign(kind, ticket):
-    """Tag the responsible resolver on a new ticket.
+    """Tag the least-loaded officer on a new ticket.
 
-    Returns the resolver, or None when the ticket stays in the department
+    Returns the officer, or None when the ticket stays in the department
     queue. Never raises: a failure here must not stop a ticket from being
     created, so it is logged and the ticket is left as it was.
     """

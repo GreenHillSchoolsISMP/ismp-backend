@@ -8,7 +8,6 @@ from ismp.auto_assignment import NO_RESOLVER_REASON
 from ismp.models import (
     Campus,
     Incident,
-    ResolverResponsibility,
     RoutingRule,
     ServiceRequest,
     TicketAuditEntry,
@@ -35,12 +34,6 @@ def make_officer(username, campus, department):
     return user
 
 
-def assign_responsibility(officer, campus, department, **extra):
-    return ResolverResponsibility.objects.create(
-        resolver=officer, campus=campus, department=department, **extra
-    )
-
-
 def post_incident(department, category, subcategory, campus):
     return APIClient().post(
         "/api/v1/incidents/",
@@ -61,10 +54,9 @@ def post_service(service, campus):
 
 
 @pytest.mark.django_db
-def test_submitted_incident_is_tagged_to_the_responsible_officer():
+def test_submitted_incident_is_tagged_to_an_officer_of_its_campus():
     department, category, subcategory, campus = create_incident_setup()
     officer = make_officer("ict.officer", campus, department)
-    assign_responsibility(officer, campus, department)
 
     response = post_incident(department, category, subcategory, campus)
 
@@ -81,6 +73,19 @@ def test_submitted_incident_is_tagged_to_the_responsible_officer():
 
 
 @pytest.mark.django_db
+def test_two_incidents_are_spread_between_two_officers():
+    department, category, subcategory, campus = create_incident_setup()
+    first = make_officer("first.officer", campus, department)
+    second = make_officer("second.officer", campus, department)
+
+    post_incident(department, category, subcategory, campus)
+    post_incident(department, category, subcategory, campus)
+
+    assigned = set(Incident.objects.values_list("assigned_to", flat=True))
+    assert assigned == {first.pk, second.pk}
+
+
+@pytest.mark.django_db
 def test_routed_incident_is_tagged_on_the_destination_campus():
     department, category, subcategory, source = create_incident_setup()
     destination = Campus.objects.create(name="Kibuli", location="Kampala")
@@ -89,12 +94,10 @@ def test_routed_incident_is_tagged_on_the_destination_campus():
         category=category,
         destination_campus=destination,
     )
-    source_officer = make_officer("source.officer", source, department)
+    make_officer("source.officer", source, department)
     destination_officer = make_officer(
         "destination.officer", destination, department
     )
-    assign_responsibility(source_officer, source, department)
-    assign_responsibility(destination_officer, destination, department)
 
     response = post_incident(department, category, subcategory, source)
 
@@ -106,7 +109,7 @@ def test_routed_incident_is_tagged_on_the_destination_campus():
 
 
 @pytest.mark.django_db
-def test_incident_without_a_responsible_officer_stays_in_the_queue():
+def test_incident_without_an_officer_stays_in_the_queue():
     department, category, subcategory, campus = create_incident_setup()
 
     response = post_incident(department, category, subcategory, campus)
@@ -121,8 +124,7 @@ def test_incident_without_a_responsible_officer_stays_in_the_queue():
 @pytest.mark.django_db
 def test_incident_is_still_created_when_auto_assignment_fails():
     department, category, subcategory, campus = create_incident_setup()
-    officer = make_officer("ict.officer", campus, department)
-    assign_responsibility(officer, campus, department)
+    make_officer("ict.officer", campus, department)
 
     with mock.patch(
         "ismp.auto_assignment._auto_assign",
@@ -140,16 +142,14 @@ def test_incident_is_still_created_when_auto_assignment_fails():
 
 
 @pytest.mark.django_db
-def test_submitted_service_request_is_tagged_to_the_responsible_officer():
+def test_submitted_service_request_is_tagged_to_an_officer():
     service, campus, department = create_catalogue_service()
     officer = make_officer("service.officer", campus, department)
-    assign_responsibility(officer, campus, department, service=service)
 
     response = post_service(service, campus)
 
     assert response.status_code in (200, 201)
     ticket = ServiceRequest.objects.get()
-    # The engine needs the ticket's department; this guards that assumption.
     assert ticket.department_id == department.id
     assert ticket.assigned_to == officer
     assert ticket.auto_assigned is True
@@ -165,12 +165,10 @@ def test_routed_service_request_is_tagged_on_the_destination_campus():
         campus=source,
         destination_campus=destination,
     )
-    source_officer = make_officer("source.officer", source, department)
+    make_officer("source.officer", source, department)
     destination_officer = make_officer(
         "destination.officer", destination, department
     )
-    assign_responsibility(source_officer, source, department)
-    assign_responsibility(destination_officer, destination, department)
 
     response = post_service(service, source)
 
@@ -181,7 +179,7 @@ def test_routed_service_request_is_tagged_on_the_destination_campus():
 
 
 @pytest.mark.django_db
-def test_service_request_without_a_responsible_officer_stays_in_the_queue():
+def test_service_request_without_an_officer_stays_in_the_queue():
     service, campus, department = create_catalogue_service()
 
     response = post_service(service, campus)
