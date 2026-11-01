@@ -337,6 +337,13 @@ class Incident(models.Model):
         verbose_name = "Incident"
         verbose_name_plural = "Incidents"
 
+        indexes = [
+    models.Index(fields=["campus", "department", "status"], name="inc_scope_status_idx"),
+    models.Index(fields=["assigned_to", "status"], name="inc_assignee_status_idx"),
+    models.Index(fields=["created_at"], name="inc_created_idx"),
+    models.Index(fields=["sla_due_at"], name="inc_sla_due_idx"),
+]
+
     def __str__(self):
         return self.ticket_number
 
@@ -553,6 +560,13 @@ class ServiceRequest(models.Model):
     auto_assigned = models.BooleanField(default=False)
     routing_reason = models.TextField(blank=True, default="")
     accepted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [
+        models.Index(fields=["campus", "department", "status"], name="req_scope_status_idx"),
+        models.Index(fields=["assigned_to", "status"], name="req_assignee_status_idx"),
+        models.Index(fields=["createdAt"], name="req_created_idx"),
+    ]
 
     def save(self, *args, **kwargs):
         if not self.ticketNumber:

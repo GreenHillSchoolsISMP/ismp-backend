@@ -17,7 +17,7 @@ from ismp.views import (
     download_service_request_attachment,
     incident_details,
 )
-
+from ismp.ticket_search import TicketSearchView
 from . import views
 from ismp.work_notes import TicketWorkNoteView
 from ismp.ticket_status import TicketStatusUpdateView
@@ -305,6 +305,11 @@ urlpatterns = [
         QueueSummaryView.as_view(),
         name="campus-queue-summary",
     ),
+    path(
+       "technician/tickets/search/",
+       TicketSearchView.as_view(),
+       name="ticket-search",
+   ),
     path(
         "technician/tickets/<str:ticket_number>/status/",
         TicketStatusUpdateView.as_view(),
