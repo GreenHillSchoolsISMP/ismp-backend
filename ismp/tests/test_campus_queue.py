@@ -9,6 +9,7 @@ fields, adjust the make_* helpers; nothing below depends on them.
 import itertools
 from datetime import timedelta
 from types import SimpleNamespace
+from ismp.models import SuggestedResolver
 
 import pytest
 from django.contrib.auth import get_user_model
@@ -363,6 +364,9 @@ def test_incident_and_service_results_share_one_shape(world, officer_client):
         "accepted_at",
         "auto_assigned",
         "routing_reason",
+        "picked_up",
+        "suggested_for_me",
+        "suggested_for",
         "created_at",
         "age_days",
     }
@@ -953,3 +957,87 @@ def test_unassigned_filter_includes_tickets_that_are_only_tagged(
     result = numbers(get_queue(officer_client, assigned="unassigned"))
 
     assert set(result) == {number_of(plain), number_of(tagged)}
+
+def test_queue_shows_who_a_waiting_ticket_is_suggested_for(
+    world, officer_client
+):
+    colleague = make_user("Campus Action Officer", world.campus_a, world.ict)
+    waiting = make_incident(world)
+    untouched = make_incident(world)
+    SuggestedResolver.objects.create(incident=waiting, resolver=world.officer)
+    SuggestedResolver.objects.create(incident=waiting, resolver=colleague)
+
+    response = get_queue(officer_client)
+    by_number = {item["ticket_number"]: item for item in response.data["results"]}
+
+    item = by_number[number_of(waiting)]
+    assert item["suggested_for_me"] is True
+    assert [entry["id"] for entry in item["suggested_for"]] == sorted(
+        [world.officer.pk, colleague.pk]
+    )
+    assert all(entry["name"] for entry in item["suggested_for"])
+
+    quiet = by_number[number_of(untouched)]
+    assert quiet["suggested_for_me"] is False
+    assert quiet["suggested_for"] == []
+
+
+def test_a_ticket_suggested_for_a_colleague_is_not_suggested_for_me(
+    world, officer_client
+):
+    colleague = make_user("Campus Action Officer", world.campus_a, world.ict)
+    waiting = make_incident(world)
+    SuggestedResolver.objects.create(incident=waiting, resolver=colleague)
+
+    response = get_queue(officer_client)
+    by_number = {item["ticket_number"]: item for item in response.data["results"]}
+
+    item = by_number[number_of(waiting)]
+    assert item["suggested_for_me"] is False
+    assert [entry["id"] for entry in item["suggested_for"]] == [colleague.pk]
+
+
+def test_suggested_filter_returns_only_tickets_suggested_for_me(
+    world, officer_client
+):
+    colleague = make_user("Campus Action Officer", world.campus_a, world.ict)
+    mine = make_incident(world)
+    mine_service = make_service(world)
+    theirs = make_incident(world)
+    make_incident(world)
+    SuggestedResolver.objects.create(incident=mine, resolver=world.officer)
+    SuggestedResolver.objects.create(
+        service_request=mine_service, resolver=world.officer
+    )
+    SuggestedResolver.objects.create(incident=theirs, resolver=colleague)
+
+    result = numbers(get_queue(officer_client, suggested="me"))
+
+    assert set(result) == {number_of(mine), number_of(mine_service)}
+
+
+def test_suggested_filter_rejects_unknown_values(world, officer_client):
+    response = get_queue(officer_client, suggested="everyone")
+
+    assert response.status_code == 400
+    assert "suggested" in response.data
+
+
+def test_picked_up_means_assigned_and_accepted(world, officer_client):
+    resolver = make_user("Campus Action Officer", world.campus_a, world.ict)
+    picked = make_incident(
+        world, assigned_to=resolver, accepted_at=timezone.now()
+    )
+    tagged = make_incident(world, assigned_to=resolver, auto_assigned=True)
+    waiting = make_incident(world)
+    service = make_service(
+        world, assigned_to=resolver, accepted_at=timezone.now()
+    )
+
+    response = get_queue(officer_client)
+    by_number = {item["ticket_number"]: item for item in response.data["results"]}
+
+    assert by_number[number_of(picked)]["picked_up"] is True
+    assert by_number[number_of(tagged)]["picked_up"] is False
+    assert by_number[number_of(waiting)]["picked_up"] is False
+    assert by_number[number_of(service)]["picked_up"] is True

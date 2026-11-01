@@ -140,6 +140,7 @@ SORT_KEYS = {
 }
 MAX_OLDER_THAN_DAYS = 3650
 ASSIGNED_FILTERS = {"ME", "UNASSIGNED"}
+SUGGESTED_FILTERS = {"ME"}
 
 
 def _parse_choices(params, name, allowed):
@@ -232,6 +233,19 @@ def _parse_assigned(params):
         )
     return value
 
+
+def _parse_suggested(params):
+    raw = (params.get("suggested") or "").strip()
+    if not raw:
+        return None
+
+    value = raw.upper()
+    if value not in SUGGESTED_FILTERS:
+        raise ValidationError(
+            {"suggested": [f"Unsupported value '{raw}'. Allowed: me."]}
+        )
+    return value
+
 def _parse_statuses(params):
     """Combine the raw ``status`` filter with the display ``state`` filter."""
 
@@ -254,6 +268,7 @@ def parse_queue_params(query_params, user=None):
         "older_than_days": _parse_older_than_days(query_params),
         "ordering": _parse_ordering(query_params),
         "assigned": _parse_assigned(query_params),
+        "suggested": _parse_suggested(query_params),
         "user": user,
     }
 
@@ -273,6 +288,20 @@ def _apply_assignment(queryset, params):
             | Q(auto_assigned=True, accepted_at__isnull=True)
         )
     return queryset
+
+
+def _with_suggestions(queryset, params):
+    """Apply the ``suggested`` filter and load each ticket's suggestions.
+
+    The suggestions are fetched together with the tickets, so the number of
+    database queries does not grow with the number of tickets.
+    """
+
+    if params.get("suggested") == "ME":
+        queryset = queryset.filter(
+            suggested_resolvers__resolver=params.get("user")
+        )
+    return queryset.prefetch_related("suggested_resolvers__resolver__profile")
 
 def _incident_queryset(scope, params, now):
     queryset = Incident.objects.select_related(
@@ -335,7 +364,36 @@ def _assignee_name(user):
     full_name = profile.full_name if profile is not None else ""
     return full_name or user.get_username()
 
-def _serialize_incident(incident, now):
+
+def _suggestion_fields(ticket, viewer_id):
+    """Whether the ticket is picked up, and who it is suggested for.
+
+    A ticket is picked up when it has an assignee who has accepted it.
+    ``suggested_for`` lists the officers a waiting ticket is suggested for.
+    """
+
+    suggestions = sorted(
+        ticket.suggested_resolvers.all(),
+        key=lambda suggestion: suggestion.resolver_id,
+    )
+    return {
+        "picked_up": (
+            ticket.assigned_to_id is not None
+            and ticket.accepted_at is not None
+        ),
+        "suggested_for_me": any(
+            suggestion.resolver_id == viewer_id for suggestion in suggestions
+        ),
+        "suggested_for": [
+            {
+                "id": suggestion.resolver_id,
+                "name": _assignee_name(suggestion.resolver),
+            }
+            for suggestion in suggestions
+        ],
+    }
+
+def _serialize_incident(incident, now, viewer_id=None):
     if incident.reporter_name:
         reported_by = incident.reporter_name
         
@@ -369,12 +427,13 @@ def _serialize_incident(incident, now):
         "accepted_at": incident.accepted_at,
         "auto_assigned": incident.auto_assigned,
         "routing_reason": incident.routing_reason,
+        **_suggestion_fields(incident, viewer_id),
         "created_at": incident.created_at,
         "age_days": _age_days(incident.created_at, now),
     }
 
 
-def _serialize_service(ticket, now):
+def _serialize_service(ticket, now, viewer_id=None):
     return {
         "ticket_number": ticket.ticketNumber,
         "kind": "service",
@@ -400,6 +459,7 @@ def _serialize_service(ticket, now):
         "accepted_at": ticket.accepted_at,
         "auto_assigned": ticket.auto_assigned,
         "routing_reason": ticket.routing_reason,
+        **_suggestion_fields(ticket, viewer_id),
         "created_at": ticket.createdAt,
         "age_days": _age_days(ticket.createdAt, now),
     }
@@ -467,6 +527,16 @@ QueueResponseSerializer = inline_serializer(
                 "accepted_at": serializers.DateTimeField(allow_null=True),
                  "auto_assigned": serializers.BooleanField(),
                 "routing_reason": serializers.CharField(allow_blank=True),
+                "picked_up": serializers.BooleanField(),
+                "suggested_for_me": serializers.BooleanField(),
+                "suggested_for": inline_serializer(
+                    name="CampusQueueSuggestedFor",
+                    many=True,
+                    fields={
+                        "id": serializers.IntegerField(),
+                        "name": serializers.CharField(),
+                    },
+                ),
                 "created_at": serializers.DateTimeField(),
                 "age_days": serializers.IntegerField(),
             },
@@ -541,6 +611,15 @@ class CampusQueueView(APIView):
                 ),
             ),
             OpenApiParameter(
+                "suggested",
+                OpenApiTypes.STR,
+                description=(
+                    "me returns only tickets suggested for the signed-in "
+                    "user: tickets waiting for an officer to pick them up. "
+                    "Leave empty for every ticket in scope."
+                ),
+            ),
+            OpenApiParameter(
                 "ordering",
                 OpenApiTypes.STR,
                 description=(
@@ -554,8 +633,8 @@ class CampusQueueView(APIView):
             200: QueueResponseSerializer,
             400: OpenApiResponse(
                 description=(
-                    "Invalid status, priority, older_than_days or ordering "
-                    "value."
+                    "Invalid status, priority, older_than_days, assigned, "
+                    "suggested or ordering value."
                 )
             ),
             403: OpenApiResponse(
@@ -570,12 +649,18 @@ class CampusQueueView(APIView):
         params = parse_queue_params(request.query_params, request.user)
         now = timezone.now()
 
+        incidents = _with_suggestions(
+            _incident_queryset(scope, params, now), params
+        )
+        tickets = _with_suggestions(
+            _service_queryset(scope, params, now), params
+        )
         items = [
-            _serialize_incident(incident, now)
-            for incident in _incident_queryset(scope, params, now)
+            _serialize_incident(incident, now, request.user.pk)
+            for incident in incidents
         ] + [
-            _serialize_service(ticket, now)
-            for ticket in _service_queryset(scope, params, now)
+            _serialize_service(ticket, now, request.user.pk)
+            for ticket in tickets
         ]
         items = sort_items(items, params["ordering"])
 
