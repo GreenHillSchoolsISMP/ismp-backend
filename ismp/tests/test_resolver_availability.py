@@ -399,6 +399,24 @@ class NobodyCanTakeTests(AvailabilityBase):
             )
         self.assertEqual(self.suggested_ids(incident), set())
 
+    def test_status_cannot_be_updated_on_a_waiting_ticket(self):
+        for officer in self.officers:
+            self.set_availability(officer, is_available=False)
+        incident = self.make_incident()
+        auto_assign(KIND_INCIDENT, incident)
+
+        self.client.force_authenticate(self.first_officer)
+        response = self.client.patch(
+            reverse("ticket-status-update", args=[incident.ticket_number]),
+            {"status": "IN_PROGRESS"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 409)
+        incident.refresh_from_db()
+        self.assertIsNone(incident.assigned_to)
+        self.assertEqual(len(self.suggested_ids(incident)), 3)
+
 
 class AvailabilityEndpointTests(AvailabilityBase):
     def test_defaults_are_available_with_no_cap(self):

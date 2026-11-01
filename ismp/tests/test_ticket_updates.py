@@ -394,6 +394,9 @@ def test_status_endpoint_records_explicit_hold_reason(ticket_updates_data):
         campus=data["campus"],
     )
     incident = data["incident"]
+    incident.assigned_to = officer
+    incident.accepted_at = timezone.now()
+    incident.save(update_fields=["assigned_to", "accepted_at"])
     client = APIClient()
     client.force_authenticate(officer)
 

@@ -521,75 +521,6 @@ class AutoAssignmentTests(APITestCase):
         self.assertTrue(fields["is_assigned"])
         self.assertEqual(fields["assigned_to_name"], "second.officer")
 
-    def test_updating_status_of_a_tagged_ticket_takes_it_over(self):
-        from ismp.views import _assignment_fields
-
-        incident = self.make_incident()
-        auto_assign(KIND_INCIDENT, incident)
-
-        response = self.patch_status(
-            self.second_officer, incident.ticket_number, status="IN_PROGRESS"
-        )
-
-        self.assertEqual(response.status_code, 200)
-        incident.refresh_from_db()
-        self.assertEqual(incident.assigned_to, self.second_officer)
-        self.assertFalse(incident.auto_assigned)
-        self.assertIsNotNone(incident.accepted_at)
-        self.assertEqual(incident.status, "IN_PROGRESS")
-
-        entry = TicketAuditEntry.objects.get(
-            incident=incident, action=TicketAuditEntry.ACTION_SELF_ASSIGNED
-        )
-        self.assertEqual(entry.old_value, "first.officer")
-        self.assertEqual(entry.new_value, "second.officer")
-        self.assertTrue(
-            Notification.objects.filter(
-                user=self.first_officer,
-                ticket_number=incident.ticket_number,
-                title__contains="picked up",
-            ).exists()
-        )
-
-        # The requester sees the person who is really working on it.
-        seen = _assignment_fields(incident, self.requester)
-        self.assertTrue(seen["is_assigned"])
-        self.assertEqual(seen["assigned_to_name"], "second.officer")
-
-    def test_tagged_officer_updating_status_accepts_the_ticket(self):
-        incident = self.make_incident()
-        auto_assign(KIND_INCIDENT, incident)
-
-        response = self.patch_status(
-            self.first_officer, incident.ticket_number, status="IN_PROGRESS"
-        )
-
-        self.assertEqual(response.status_code, 200)
-        incident.refresh_from_db()
-        self.assertEqual(incident.assigned_to, self.first_officer)
-        self.assertFalse(incident.auto_assigned)
-        self.assertIsNotNone(incident.accepted_at)
-        self.assertFalse(
-            Notification.objects.filter(
-                user=self.first_officer,
-                ticket_number=incident.ticket_number,
-                title__contains="picked up",
-            ).exists()
-        )
-
-    def test_status_update_takes_over_a_tagged_service_request(self):
-        ticket = self.make_service()
-        auto_assign(KIND_SERVICE, ticket)
-
-        response = self.patch_status(
-            self.second_officer, ticket.ticketNumber, status="IN_PROGRESS"
-        )
-
-        self.assertEqual(response.status_code, 200)
-        ticket.refresh_from_db()
-        self.assertEqual(ticket.assigned_to, self.second_officer)
-        self.assertFalse(ticket.auto_assigned)
-
     def test_status_update_leaves_a_claimed_ticket_with_its_assignee(self):
         incident = self.make_incident()
         self.self_assign(self.first_officer, incident.ticket_number)
@@ -663,3 +594,67 @@ class AutoAssignmentTests(APITestCase):
                 title__contains="picked up",
             ).exists()
         )
+
+    def test_status_cannot_be_updated_before_a_tagged_ticket_is_picked(self):
+        incident = self.make_incident()
+        auto_assign(KIND_INCIDENT, incident)  # tags first_officer
+
+        for user in (self.first_officer, self.second_officer):
+            response = self.patch_status(
+                user, incident.ticket_number, status="IN_PROGRESS"
+            )
+            self.assertEqual(response.status_code, 409)
+            self.assertIn("Pick up or accept", response.data["detail"])
+
+        incident.refresh_from_db()
+        self.assertEqual(incident.assigned_to, self.first_officer)
+        self.assertTrue(incident.auto_assigned)
+        self.assertEqual(incident.status, "OPEN")
+
+    def test_status_can_be_updated_once_the_ticket_is_accepted(self):
+        incident = self.make_incident()
+        auto_assign(KIND_INCIDENT, incident)
+        self.accept(self.first_officer, incident.ticket_number)
+
+        response = self.patch_status(
+            self.first_officer,
+            incident.ticket_number,
+            status="RESOLVED",
+            resolution_summary="Replaced the bulb.",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        incident.refresh_from_db()
+        self.assertEqual(incident.status, "RESOLVED")
+
+    def test_status_cannot_be_updated_before_a_service_request_is_picked(self):
+        ticket = self.make_service()
+        auto_assign(KIND_SERVICE, ticket)
+
+        response = self.patch_status(
+            self.first_officer, ticket.ticketNumber, status="IN_PROGRESS"
+        )
+
+        self.assertEqual(response.status_code, 409)
+        ticket.refresh_from_db()
+        self.assertTrue(ticket.auto_assigned)
+        self.assertEqual(ticket.status, "OPEN")
+
+    def test_a_reassigned_ticket_must_be_accepted_before_its_status_changes(
+        self,
+    ):
+        incident = self.make_incident(assigned_to=self.first_officer)
+
+        refused = self.patch_status(
+            self.first_officer, incident.ticket_number, status="IN_PROGRESS"
+        )
+        self.assertEqual(refused.status_code, 409)
+
+        self.accept(self.first_officer, incident.ticket_number)
+        allowed = self.patch_status(
+            self.first_officer,
+            incident.ticket_number,
+            status="RESOLVED",
+            resolution_summary="Replaced the bulb.",
+        )
+        self.assertEqual(allowed.status_code, 200)

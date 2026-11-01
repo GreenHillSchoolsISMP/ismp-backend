@@ -41,6 +41,7 @@ from ismp.ticket_status import (
     KIND_INCIDENT,
     KIND_SERVICE,
     UPDATED_FIELD,
+    NOT_STARTED_STATUSES,
     find_ticket,
     notify_requester,
 )
@@ -58,7 +59,6 @@ UNASSIGNABLE_STATUSES = {
 # Tickets in these statuses have not been started. Claiming or accepting one
 # moves it to In Progress. Waiting statuses (Pending, Pending Parts) and
 # tickets already In Progress keep the status they have.
-NOT_STARTED_STATUSES = {"OPEN", "SUBMITTED"}
 STARTED_STATUS = "IN_PROGRESS"
 INCIDENT_REASSIGNABLE_STATUSES = {
     "OPEN",
