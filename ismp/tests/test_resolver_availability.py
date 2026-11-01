@@ -202,6 +202,16 @@ class EngineAvailabilityTests(AvailabilityBase):
         incident.refresh_from_db()
         self.assertEqual(incident.assigned_to, self.first_officer)
 
+    def test_the_skipped_note_is_a_separate_sentence(self):
+        self.set_availability(self.first_officer, is_available=False)
+        incident = self.make_incident()
+
+        auto_assign(KIND_INCIDENT, incident)
+
+        self.assertIn(
+            ". 1 other officer skipped (unavailable or at their ticket cap).",
+            incident.routing_reason,
+        )
 
 class NobodyCanTakeTests(AvailabilityBase):
     def test_a_ticket_nobody_can_take_stays_open_and_unassigned(self):

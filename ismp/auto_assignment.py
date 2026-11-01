@@ -165,7 +165,6 @@ def _reason(ticket, load, eligible, skipped):
         )
     return text
 
-
 def _waiting_reason(ticket, pool_size):
     place = f"{ticket.campus.name}, {ticket.department.name}"
     plural = "s" if pool_size != 1 else ""
