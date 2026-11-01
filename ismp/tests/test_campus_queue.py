@@ -1041,3 +1041,32 @@ def test_picked_up_means_assigned_and_accepted(world, officer_client):
     assert by_number[number_of(tagged)]["picked_up"] is False
     assert by_number[number_of(waiting)]["picked_up"] is False
     assert by_number[number_of(service)]["picked_up"] is True
+
+def test_summary_counts_tickets_suggested_for_me(world, officer_client):
+    colleague = make_user("Campus Action Officer", world.campus_a, world.ict)
+    mine = make_incident(world)
+    mine_service = make_service(world)
+    theirs = make_incident(world)
+    make_incident(world)
+    SuggestedResolver.objects.create(incident=mine, resolver=world.officer)
+    SuggestedResolver.objects.create(
+        service_request=mine_service, resolver=world.officer
+    )
+    SuggestedResolver.objects.create(incident=theirs, resolver=colleague)
+
+    response = officer_client.get(reverse("campus-queue-summary"))
+
+    assert response.status_code == 200
+    assert response.data["suggested_for_me"] == 2
+
+
+def test_summary_badge_follows_the_assigned_filter(world, officer_client):
+    waiting = make_incident(world)
+    SuggestedResolver.objects.create(incident=waiting, resolver=world.officer)
+    url = reverse("campus-queue-summary")
+
+    unassigned = officer_client.get(url, {"assigned": "unassigned"})
+    mine = officer_client.get(url, {"assigned": "me"})
+
+    assert unassigned.data["suggested_for_me"] == 1
+    assert mine.data["suggested_for_me"] == 0
