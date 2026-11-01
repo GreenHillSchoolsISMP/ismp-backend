@@ -611,3 +611,55 @@ class AutoAssignmentTests(APITestCase):
                 action=TicketAuditEntry.ACTION_SELF_ASSIGNED,
             ).exists()
         )
+
+    def test_taking_over_a_tagged_ticket_tells_the_rest_of_the_team(self):
+        incident = self.make_incident()
+        auto_assign(KIND_INCIDENT, incident)  # tags first_officer
+
+        self.self_assign(self.second_officer, incident.ticket_number)
+
+        number = incident.ticket_number
+        note = Notification.objects.get(
+            user=self.third_officer,
+            ticket_number=number,
+            title__contains="picked up",
+        )
+        self.assertIn("second.officer", note.title)
+        # The officer it was tagged to gets exactly one notice.
+        self.assertEqual(
+            Notification.objects.filter(
+                user=self.first_officer,
+                ticket_number=number,
+                title__contains="picked up",
+            ).count(),
+            1,
+        )
+        self.assertFalse(
+            Notification.objects.filter(
+                user=self.second_officer,
+                ticket_number=number,
+                title__contains="picked up",
+            ).exists()
+        )
+
+    def test_accepting_a_tagged_ticket_tells_the_rest_of_the_team(self):
+        incident = self.make_incident()
+        auto_assign(KIND_INCIDENT, incident)  # tags first_officer
+
+        self.accept(self.first_officer, incident.ticket_number)
+
+        number = incident.ticket_number
+        for teammate in (self.second_officer, self.third_officer):
+            note = Notification.objects.get(
+                user=teammate,
+                ticket_number=number,
+                title__contains="picked up",
+            )
+            self.assertIn("first.officer", note.title)
+        self.assertFalse(
+            Notification.objects.filter(
+                user=self.first_officer,
+                ticket_number=number,
+                title__contains="picked up",
+            ).exists()
+        )

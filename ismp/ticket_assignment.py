@@ -14,7 +14,7 @@ the same ticket at the same moment the database lets exactly one of them win.
 
 from django.db import transaction
 from django.db.models import Count
-from ismp.suggestions import clear_suggested
+from ismp.suggestions import close_suggestions, close_suggestions_on_reassign
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiResponse, extend_schema
@@ -113,6 +113,10 @@ def _ticket_number(kind, ticket):
         ticket.ticket_number if kind == KIND_INCIDENT else ticket.ticketNumber
     )
 
+def _ticket_title(kind, ticket):
+    if kind == KIND_INCIDENT:
+        return ticket.title
+    return ticket.title or ticket.category
 
 def _model_for(kind):
     return Incident if kind == KIND_INCIDENT else ServiceRequest
@@ -360,7 +364,7 @@ class ReassignTicketView(ReassignTicketBaseView):
                 )
 
             ticket.refresh_from_db()
-            clear_suggested(ticket)
+            
             record_audit(
                 kind,
                 ticket,
@@ -376,6 +380,9 @@ class ReassignTicketView(ReassignTicketBaseView):
                 ticket.title
                 if kind == KIND_INCIDENT
                 else ticket.title or ticket.category
+            )
+            close_suggestions_on_reassign(
+                ticket, new_assignee.user, number, title
             )
             if old_assignee_id:
                 Notification.objects.create(
@@ -431,6 +438,7 @@ class SelfAssignTicketView(TicketAssignmentBaseView):
 
         now = timezone.now()
         previous_assignee = ticket.assigned_to
+        was_tagged = ticket.auto_assigned
         with transaction.atomic():
             # Succeeds while the ticket is unassigned, or while it is only
             # tagged by auto-assignment and nobody has accepted it yet.
@@ -453,7 +461,18 @@ class SelfAssignTicketView(TicketAssignmentBaseView):
             )
             if claimed:
                 ticket.refresh_from_db()
-                clear_suggested(ticket)
+                close_suggestions(
+                    ticket,
+                    request.user,
+                    _ticket_number(kind, ticket),
+                    _ticket_title(kind, ticket),
+                    was_tagged=was_tagged,
+                    skip_user_ids=(
+                        [previous_assignee.pk]
+                        if previous_assignee is not None
+                        else []
+                    ),
+                )
                 record_audit(
                     kind,
                     ticket,
@@ -523,6 +542,7 @@ class AcceptTicketView(TicketAssignmentBaseView):
         kind, ticket = found
 
         now = timezone.now()
+        was_tagged = ticket.auto_assigned
         with transaction.atomic():
             accepted = (
                 _model_for(kind)
@@ -540,6 +560,13 @@ class AcceptTicketView(TicketAssignmentBaseView):
             )
             if accepted:
                 ticket.refresh_from_db()
+                close_suggestions(
+                    ticket,
+                    request.user,
+                    _ticket_number(kind, ticket),
+                    _ticket_title(kind, ticket),
+                    was_tagged=was_tagged,
+                )
                 record_audit(
                     kind,
                     ticket,

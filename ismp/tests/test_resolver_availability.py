@@ -328,6 +328,77 @@ class NobodyCanTakeTests(AvailabilityBase):
 
         self.assertEqual(response.status_code, 409)
 
+    def test_picking_a_suggested_ticket_tells_the_rest_of_the_team(self):
+        for officer in self.officers:
+            self.set_availability(officer, is_available=False)
+        outsider = make_user(
+            "kampala.officer", OFFICER, self.other_campus, self.department
+        )
+        incident = self.make_incident()
+        auto_assign(KIND_INCIDENT, incident)
+
+        self.self_assign(self.second_officer, incident.ticket_number)
+
+        number = incident.ticket_number
+        for teammate in (self.first_officer, self.third_officer):
+            note = Notification.objects.get(
+                user=teammate, ticket_number=number, title__contains="picked up"
+            )
+            self.assertIn("second.officer", note.title)
+        for other in (self.second_officer, outsider, self.requester):
+            self.assertFalse(
+                Notification.objects.filter(
+                    user=other,
+                    ticket_number=number,
+                    title__contains="picked up",
+                ).exists()
+            )
+
+    def test_reassigning_a_waiting_ticket_tells_the_suggested_officers(self):
+        for officer in self.officers:
+            self.set_availability(officer, is_available=False)
+        outsider = make_user(
+            "kampala.officer", OFFICER, self.other_campus, self.department
+        )
+        incident = self.make_incident()
+        auto_assign(KIND_INCIDENT, incident)
+
+        self.client.force_authenticate(self.supervisor)
+        response = self.client.post(
+            reverse("ticket-reassign", args=[incident.ticket_number]),
+            {
+                "technician_id": self.third_officer.pk,
+                "reason": "Covering the queue.",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        number = incident.ticket_number
+        for teammate in (self.first_officer, self.second_officer):
+            note = Notification.objects.get(
+                user=teammate,
+                ticket_number=number,
+                title__contains="was assigned to",
+            )
+            self.assertIn("third.officer", note.title)
+        # The new assignee gets the normal notice, and nobody else is told.
+        assigned = Notification.objects.get(
+            user=self.third_officer,
+            ticket_number=number,
+            title__contains="was assigned to",
+        )
+        self.assertIn("assigned to you", assigned.title)
+        for other in (outsider, self.requester, self.supervisor):
+            self.assertFalse(
+                Notification.objects.filter(
+                    user=other,
+                    ticket_number=number,
+                    title__contains="was assigned to",
+                ).exists()
+            )
+        self.assertEqual(self.suggested_ids(incident), set())
+
 
 class AvailabilityEndpointTests(AvailabilityBase):
     def test_defaults_are_available_with_no_cap(self):
