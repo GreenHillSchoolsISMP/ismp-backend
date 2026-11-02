@@ -27,6 +27,8 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+from ismp.oidc_auth import ISMPBearerRequired
 from ismp.accounts import (
     create_approval_request_notification,
     create_requisition_decision_notification,
@@ -303,7 +305,7 @@ class RequisitionDecisionSerializer(serializers.Serializer):
 
 
 class PendingRequisitionQueueView(APIView):
-    permission_classes = [CanReviewRequisitions]
+    permission_classes = [ISMPBearerRequired, CanReviewRequisitions]
 
     @extend_schema(
         tags=["Requisitions"],
@@ -338,7 +340,7 @@ def configured_approval_limit(requisition):
 
 
 class RequisitionDecisionView(APIView):
-    permission_classes = [CanReviewRequisitions]
+    permission_classes = [ISMPBearerRequired, CanReviewRequisitions]
 
     @extend_schema(
         tags=["Requisitions"],
@@ -456,7 +458,7 @@ class RequisitionDecisionView(APIView):
 
 
 class TicketRequisitionView(APIView):
-    permission_classes = [CanUseRequisitions]
+    permission_classes = [ISMPBearerRequired, CanUseRequisitions]
 
     def _find_ticket(self, request, ticket_number):
         _, scope = get_queue_scope(request.user)

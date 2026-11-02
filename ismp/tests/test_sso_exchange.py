@@ -6,12 +6,12 @@ from rest_framework.test import APITestCase
 GOOD = {
     "code": "abc",
     "code_verifier": "verifier",
-    "redirect_uri": "http://localhost:5174/callback",
+    "redirect_uri": "http://localhost:5173/callback",
 }
 ENV = {
     "INCIDENT_CLIENT_ID": "client-id",
     "INCIDENT_CLIENT_SECRET": "client-secret",
-    "SSO_REDIRECT_URIS": "http://localhost:5174/callback",
+    "SSO_REDIRECT_URIS": "http://localhost:5173/callback",
 }
 
 

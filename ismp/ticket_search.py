@@ -43,6 +43,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp.oidc_auth import ISMPBearerRequired
 from ismp.campus_queue import (
     STATUS_RANK,
     CanViewCampusQueue,
@@ -477,7 +478,7 @@ SEARCH_PARAMETERS = [
 
 
 class TicketSearchView(APIView):
-    permission_classes = [CanViewCampusQueue]
+    permission_classes = [ISMPBearerRequired, CanViewCampusQueue]
 
     @extend_schema(
         tags=["Tickets"],

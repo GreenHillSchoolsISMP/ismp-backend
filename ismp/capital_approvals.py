@@ -18,6 +18,7 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp.oidc_auth import ISMPBearerRequired
 from ismp.campus_queue import ROLE_ADMINISTRATOR
 from ismp.models import PurchaseRequisition
 from ismp.requisitions import display_name
@@ -131,7 +132,7 @@ def parse_filters(query_params):
 
 
 class CapitalRequisitionListView(APIView):
-    permission_classes = [IsAdministrator]
+    permission_classes = [ISMPBearerRequired, IsAdministrator]
 
     @extend_schema(
         tags=["Tickets"],

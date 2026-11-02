@@ -4,6 +4,7 @@ from datetime import timedelta
 from typing import ClassVar
 
 from django.contrib.auth import get_user_model
+from django.conf import settings
 from django.db import DatabaseError, IntegrityError,transaction
 from django.db.models import Count, ProtectedError, Q
 from django.http import FileResponse
@@ -22,7 +23,7 @@ from rest_framework.decorators import (
 from ismp.public_tracking import public_progress, public_title
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
-from rest_framework.permissions import AllowAny, IsAdminUser, IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from ismp.auto_assignment import auto_assign
@@ -54,6 +55,12 @@ from ismp.services import (
     validate_category_subcategory,
 )
 from ismp.throttles import PublicIncidentThrottle,TrackVerifyThrottle
+from ismp.oidc_auth import (
+    ConditionalGreenHillTokenAuthentication,
+    ISMPAdminRequired,
+    ISMPBearerRequired,
+    ISMPStaffWriteRequired,
+)
 from ismp.ticket_state import get_state, get_state_label
 from ismp.tracking import generate_tracking_code,proof_matches
 
@@ -110,7 +117,7 @@ class DepartmentListView(APIView):
     def get_permissions(self):
         if self.request.method == "GET":
             return [AllowAny()]
-        return [IsAdminUser()]
+        return [ISMPAdminRequired()]
 
     @extend_schema(tags=["Departments"], responses=DepartmentSerializer(many=True))
     def get(self, request):
@@ -140,7 +147,7 @@ class DepartmentDetailView(APIView):
     def get_permissions(self):
         if self.request.method == "GET":
             return [AllowAny()]
-        return [IsAdminUser()]
+        return [ISMPAdminRequired()]
 
     @extend_schema(tags=["Departments"], responses=DepartmentSerializer)
     def get(self, request, pk):
@@ -196,12 +203,20 @@ service category views that allow listing, creating, updating, and deleting serv
 class ServiceCategoryListView(APIView):
     """The service catalogue's categories (used to group services)."""
 
-    authentication_classes = [BasicAuthentication, SessionAuthentication]
+    authentication_classes = [
+        ConditionalGreenHillTokenAuthentication,
+        BasicAuthentication,
+        SessionAuthentication,
+    ]
 
     def get_permissions(self):
-        if self.request.method in {"GET", "POST"}:
+        if self.request.method == "GET":
             return [AllowAny()]
-        return [IsAdminUser()]
+        if self.request.method == "POST" and not settings.ISMP_AUTH_ENFORCED:
+            return [AllowAny()]
+        if self.request.method == "POST":
+            return [ISMPAdminRequired()]
+        return [ISMPAdminRequired()]
 
     @extend_schema(
         tags=["Services"], responses=ServiceCategorySerializer(many=True)
@@ -236,8 +251,12 @@ service category detail view that allows retrieving, updating, and deleting a si
 This view is accessible to both admin users and the public, with appropriate permissions enforced for each action.
 '''
 class ServiceCategoryDetailView(APIView):
-    authentication_classes = [BasicAuthentication, SessionAuthentication]
-    permission_classes = [IsAdminUser]
+    authentication_classes = [
+        ConditionalGreenHillTokenAuthentication,
+        BasicAuthentication,
+        SessionAuthentication,
+    ]
+    permission_classes = [ISMPBearerRequired, ISMPAdminRequired]
 
     @extend_schema(
         tags=["Services"],
@@ -294,7 +313,7 @@ class CategoryListView(APIView):
     def get_permissions(self):
         if self.request.method == "GET":
             return [AllowAny()]
-        return [IsAdminUser()]
+        return [ISMPAdminRequired()]
 
     @extend_schema(tags=["Categories"], responses=CategorySerializer(many=True))
     def get(self, request):
@@ -334,7 +353,7 @@ class CategoryListView(APIView):
 Category detail view that allows retrieving, updating, and deleting a single category.
 '''
 class CategoryDetailView(APIView):
-    permission_classes = [IsAdminUser]
+    permission_classes = [ISMPBearerRequired, ISMPAdminRequired]
 
     @extend_schema(
         tags=["Categories"], request=CategorySerializer, responses=CategorySerializer
@@ -379,7 +398,7 @@ class SubcategoryListView(APIView):
     def get_permissions(self):
         if self.request.method == "GET":
             return [AllowAny()]
-        return [IsAdminUser()]
+        return [ISMPAdminRequired()]
 
     @extend_schema(
         tags=["Incident Subcategories"],
@@ -416,7 +435,7 @@ class SubcategoryListView(APIView):
 # Subcategory detail view that allows retrieving, updating, and deleting a single subcategory.
 
 class SubcategoryDetailView(APIView):
-    permission_classes = [IsAdminUser]
+    permission_classes = [ISMPBearerRequired, ISMPAdminRequired]
 
     @extend_schema(
         tags=["Incident Subcategories"],
@@ -479,6 +498,8 @@ class SubcategoryDetailView(APIView):
 
 # Campus list view that allows listing all campuses.
 class CampusListView(APIView):
+    permission_classes = [AllowAny]
+
     @extend_schema(
         tags=["Campuses"],
         responses=CampusSerializer(many=True),
@@ -509,7 +530,7 @@ class IncidentHistoryResponseSerializer(serializers.Serializer):
 class IncidentHistoryView(APIView):
     """Return the authenticated user's incident history."""
 
-    permission_classes = (IsAuthenticated,)
+    permission_classes = (ISMPBearerRequired, IsAuthenticated)
 
     @extend_schema(
         tags=["Incidents"],
@@ -594,7 +615,7 @@ class IncidentHistoryView(APIView):
 class ServiceRequestHistoryView(APIView):
     """Return the authenticated user's service-request history."""
 
-    permission_classes = (IsAuthenticated,)
+    permission_classes = (ISMPBearerRequired, IsAuthenticated)
 
     @extend_schema(
         tags=["Services"],
@@ -771,14 +792,19 @@ class IncidentSubmissionView(APIView):
         notification_owner = (
             request.user
             if request.user.is_authenticated
-            else get_default_user()
+            else (
+                None
+                if settings.ISMP_AUTH_ENFORCED
+                else get_default_user()
+            )
         )
-        create_ticket_notification(
-            user=notification_owner,
-            ticket_number=incident.ticket_number,
-            title=incident.title,
-            category_name=category.name,
-        )
+        if notification_owner is not None:
+            create_ticket_notification(
+                user=notification_owner,
+                ticket_number=incident.ticket_number,
+                title=incident.title,
+                category_name=category.name,
+            )
 
         data = IncidentSerializer(incident).data
         if incident.tracking_code:
@@ -787,7 +813,7 @@ class IncidentSubmissionView(APIView):
 
     def get_permissions(self):
         if self.request.method == "GET":
-            return [IsAdminUser()]
+            return [ISMPAdminRequired()]
         return [AllowAny()]
 
     @extend_schema(
@@ -967,6 +993,7 @@ def _public_ticket_needs_verification(ticket_number, viewer):
     responses={200: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT},
 )
 @api_view(["GET"])
+@permission_classes([AllowAny])
 def track_ticket(request, ticket_number):
     ticket_number = ticket_number.strip()
     prefix = ticket_number.upper()
@@ -1080,7 +1107,7 @@ It includes related information such as department, category, subcategory, and c
     responses=IncidentSerializer,
 )
 @api_view(["GET"])
-@permission_classes([IsAdminUser])
+@permission_classes([ISMPBearerRequired, ISMPAdminRequired])
 def incident_details(request, ticket_number):
     try:
         incident = Incident.objects.select_related(
@@ -1103,7 +1130,7 @@ It retrieves the attachment by its ID and returns it as a file response for down
     responses={200: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT},
 )
 @api_view(["GET"])
-@permission_classes([IsAdminUser])
+@permission_classes([ISMPBearerRequired, ISMPAdminRequired])
 def download_incident_attachment(request, attachment_id):
     attachment = get_object_or_404(IncidentAttachment, pk=attachment_id)
     response = FileResponse(
@@ -1121,7 +1148,7 @@ def download_incident_attachment(request, attachment_id):
     responses={200: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT},
 )
 @api_view(["GET"])
-@permission_classes([IsAdminUser])
+@permission_classes([ISMPBearerRequired, ISMPAdminRequired])
 def download_service_request_attachment(request, attachment_id):
     """Allow administrators to download supporting service-request files."""
     attachment = get_object_or_404(ServiceRequestAttachment, pk=attachment_id)
@@ -1191,6 +1218,7 @@ It supports filtering services by search query, category, and department.
     },
 )
 @api_view(["GET", "POST"])
+@permission_classes([ISMPStaffWriteRequired])
 @parser_classes([JSONParser, FormParser, MultiPartParser])
 def create_service(request):
     """List the service catalogue, and submit a service request.
@@ -1399,7 +1427,7 @@ def service_request_details(request, ticket_number):
     },
 )
 @api_view(["GET"])
-@permission_classes([IsAuthenticated])
+@permission_classes([ISMPBearerRequired, IsAuthenticated])
 def service_request_history_details(request, ticket_number):
     """Retrieve one service request owned by the authenticated user."""
 
@@ -1748,7 +1776,7 @@ class PopularDepartmentListView(APIView):
     def get_permissions(self):
         if self.request.method == "GET":
             return [AllowAny()]
-        return [IsAdminUser()]
+        return [ISMPAdminRequired()]
 
     @extend_schema(
         tags=["Departments"],
@@ -1942,12 +1970,16 @@ def attachment_total(record):
 class ServiceDetailView(APIView):
     """Read a catalogue service (public); edit it (admin only)."""
 
-    authentication_classes = [BasicAuthentication, SessionAuthentication]
+    authentication_classes = [
+        ConditionalGreenHillTokenAuthentication,
+        BasicAuthentication,
+        SessionAuthentication,
+    ]
 
     def get_permissions(self):
         if self.request.method == "GET":
             return [AllowAny()]
-        return [IsAdminUser()]
+        return [ISMPAdminRequired()]
 
     def _get_service(self, pk):
         return get_object_or_404(
@@ -1994,8 +2026,12 @@ class ServiceDetailView(APIView):
 class DepartmentServiceCreateView(APIView):
     """Add a catalogue service under a department (admin only)."""
 
-    authentication_classes = [BasicAuthentication, SessionAuthentication]
-    permission_classes = [IsAdminUser]
+    authentication_classes = [
+        ConditionalGreenHillTokenAuthentication,
+        BasicAuthentication,
+        SessionAuthentication,
+    ]
+    permission_classes = [ISMPBearerRequired, ISMPAdminRequired]
 
     @extend_schema(
         tags=["Services"],
@@ -2019,8 +2055,12 @@ class DepartmentServiceCreateView(APIView):
 class RoutingRuleListView(APIView):
     """List and create routing rules (admin only)."""
 
-    authentication_classes = [BasicAuthentication, SessionAuthentication]
-    permission_classes = [IsAdminUser]
+    authentication_classes = [
+        ConditionalGreenHillTokenAuthentication,
+        BasicAuthentication,
+        SessionAuthentication,
+    ]
+    permission_classes = [ISMPBearerRequired, ISMPAdminRequired]
 
     @extend_schema(
         tags=["Routing Rules"],
@@ -2048,8 +2088,12 @@ class RoutingRuleListView(APIView):
 class RoutingRuleDetailView(APIView):
     """Retrieve, update, or delete a routing rule (admin only)."""
 
-    authentication_classes = [BasicAuthentication, SessionAuthentication]
-    permission_classes = [IsAdminUser]
+    authentication_classes = [
+        ConditionalGreenHillTokenAuthentication,
+        BasicAuthentication,
+        SessionAuthentication,
+    ]
+    permission_classes = [ISMPBearerRequired, ISMPAdminRequired]
 
     def _get_rule(self, pk):
         return get_object_or_404(
@@ -2105,8 +2149,12 @@ class RoutingRuleDetailView(APIView):
 class SLATargetListView(APIView):
     """List and create incident SLA targets (admin only)."""
 
-    authentication_classes = [BasicAuthentication, SessionAuthentication]
-    permission_classes = [IsAdminUser]
+    authentication_classes = [
+        ConditionalGreenHillTokenAuthentication,
+        BasicAuthentication,
+        SessionAuthentication,
+    ]
+    permission_classes = [ISMPBearerRequired, ISMPAdminRequired]
 
     @extend_schema(
         tags=["SLA Targets"],
@@ -2132,8 +2180,12 @@ class SLATargetListView(APIView):
 class SLATargetDetailView(APIView):
     """Retrieve, update, or delete an incident SLA target (admin only)."""
 
-    authentication_classes = [BasicAuthentication, SessionAuthentication]
-    permission_classes = [IsAdminUser]
+    authentication_classes = [
+        ConditionalGreenHillTokenAuthentication,
+        BasicAuthentication,
+        SessionAuthentication,
+    ]
+    permission_classes = [ISMPBearerRequired, ISMPAdminRequired]
 
     def _get_target(self, pk):
         return get_object_or_404(

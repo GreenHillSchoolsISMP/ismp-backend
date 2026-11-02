@@ -28,6 +28,7 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp.oidc_auth import ISMPBearerRequired
 from ismp.models import Incident, Subcategory, ServiceRequest
 from ismp.ticket_state import (
     STATE_ORDER,
@@ -549,7 +550,7 @@ QueueResponseSerializer = inline_serializer(
 
 
 class CampusQueueView(APIView):
-    permission_classes = [CanViewCampusQueue]
+    permission_classes = [ISMPBearerRequired, CanViewCampusQueue]
 
     @extend_schema(
         tags=["Tickets"],

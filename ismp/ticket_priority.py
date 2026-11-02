@@ -11,6 +11,7 @@ from rest_framework import serializers, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp.oidc_auth import ISMPBearerRequired
 from ismp.audit import record_audit
 from ismp.campus_queue import get_queue_scope
 from ismp.models import (
@@ -75,7 +76,7 @@ class TicketPriorityChangeSerializer(serializers.Serializer):
 
 
 class TicketPriorityChangeView(APIView):
-    permission_classes = [CanChangeTicketPriority]
+    permission_classes = [ISMPBearerRequired, CanChangeTicketPriority]
 
     @extend_schema(
         tags=["Tickets"],

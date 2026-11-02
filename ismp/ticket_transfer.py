@@ -32,6 +32,7 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp.oidc_auth import ISMPBearerRequired
 from ismp.audit import record_audit
 from ismp.campus_queue import (
     ROLE_ADMINISTRATOR,
@@ -348,7 +349,7 @@ class TransferTicketSerializer(serializers.Serializer):
 
 
 class TicketTransferView(APIView):
-    permission_classes = [CanTransferTickets]
+    permission_classes = [ISMPBearerRequired, CanTransferTickets]
 
     @extend_schema(
         tags=["Tickets"],

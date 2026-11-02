@@ -22,7 +22,7 @@ AUTH_ISSUER = os.environ.get(
 
 
 def _allowed_redirect_uris():
-    raw = os.environ.get("SSO_REDIRECT_URIS", "http://localhost:5174/callback")
+    raw = os.environ.get("SSO_REDIRECT_URIS", "http://localhost:5173/callback")
     return {item for item in raw.replace(",", " ").split() if item}
 
 
