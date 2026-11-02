@@ -2,6 +2,7 @@
 import re
 import uuid
 from datetime import date
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.conf import settings
 from django.core.validators import MinValueValidator
@@ -1356,7 +1357,177 @@ class SLATarget(models.Model):
             f"{self.target_minutes} minutes"
         )
 
+def validate_time_zone(value):
+    from django.core.exceptions import ValidationError
 
+    try:
+        ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise ValidationError(
+            "Enter a valid time zone name, for example Africa/Kampala."
+        ) from None
+
+
+class SlaConfiguration(models.Model):
+    """School-wide SLA settings. There is only ever one row."""
+
+    time_zone = models.CharField(
+        max_length=64,
+        default="Africa/Kampala",
+        validators=[validate_time_zone],
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "SLA configuration"
+        verbose_name_plural = "SLA configuration"
+
+    def save(self, *args, **kwargs):
+        self.pk = 1
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def load(cls):
+        obj, _ = cls.objects.get_or_create(pk=1)
+        return obj
+
+    def __str__(self):
+        return f"SLA configuration ({self.time_zone})"
+
+
+class SlaDefaultTarget(models.Model):
+    """The default SLA target for a priority, in working minutes.
+
+    Used when a category has no target of its own.
+    """
+
+    priority = models.CharField(
+        max_length=2,
+        choices=Subcategory.PRIORITY_CHOICES,
+        unique=True,
+    )
+    target_minutes = models.PositiveIntegerField(
+        validators=[MinValueValidator(1)]
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["priority"]
+        verbose_name = "SLA default target"
+        verbose_name_plural = "SLA default targets"
+
+    def __str__(self):
+        return f"{self.priority}: {self.target_minutes} working minutes"
+
+
+class SlaWorkingDay(models.Model):
+    """One weekday of the school week (Monday is 0)."""
+
+    WEEKDAY_CHOICES = (
+        (0, "Monday"),
+        (1, "Tuesday"),
+        (2, "Wednesday"),
+        (3, "Thursday"),
+        (4, "Friday"),
+        (5, "Saturday"),
+        (6, "Sunday"),
+    )
+
+    weekday = models.PositiveSmallIntegerField(
+        choices=WEEKDAY_CHOICES, unique=True
+    )
+    is_working_day = models.BooleanField(default=False)
+    start_time = models.TimeField(null=True, blank=True)
+    end_time = models.TimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["weekday"]
+        verbose_name = "SLA working day"
+        verbose_name_plural = "SLA working days"
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+
+        if not self.is_working_day:
+            return
+        if self.start_time is None or self.end_time is None:
+            raise ValidationError(
+                "A working day needs a start time and an end time."
+            )
+        if self.start_time >= self.end_time:
+            raise ValidationError(
+                {"end_time": "The end time must be after the start time."}
+            )
+
+    def __str__(self):
+        return self.get_weekday_display()
+
+
+class SlaBreak(models.Model):
+    """A break inside a working day, such as lunch. It does not count."""
+
+    working_day = models.ForeignKey(
+        SlaWorkingDay,
+        on_delete=models.CASCADE,
+        related_name="breaks",
+    )
+    label = models.CharField(max_length=60, blank=True)
+    start_time = models.TimeField()
+    end_time = models.TimeField()
+
+    class Meta:
+        ordering = ["working_day_id", "start_time"]
+        verbose_name = "SLA break"
+        verbose_name_plural = "SLA breaks"
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+
+        if self.start_time is None or self.end_time is None:
+            return
+        if self.start_time >= self.end_time:
+            raise ValidationError(
+                {"end_time": "The break must end after it starts."}
+            )
+        if not self.working_day_id:
+            return
+        day = self.working_day
+        if (
+            day.start_time
+            and day.end_time
+            and (
+                self.start_time < day.start_time
+                or self.end_time > day.end_time
+            )
+        ):
+            raise ValidationError(
+                "A break must be inside the day's working hours."
+            )
+        clash = SlaBreak.objects.filter(
+            working_day=day,
+            start_time__lt=self.end_time,
+            end_time__gt=self.start_time,
+        ).exclude(pk=self.pk)
+        if clash.exists():
+            raise ValidationError("Breaks on the same day cannot overlap.")
+
+    def __str__(self):
+        return f"{self.label or 'Break'} {self.start_time}-{self.end_time}"
+
+
+class SlaHoliday(models.Model):
+    """A school holiday: the clock does not run on this date."""
+
+    date = models.DateField(unique=True)
+    name = models.CharField(max_length=120)
+
+    class Meta:
+        ordering = ["date"]
+        verbose_name = "SLA holiday"
+        verbose_name_plural = "SLA holidays"
+
+    def __str__(self):
+        return f"{self.date}: {self.name}"
         
 
 
