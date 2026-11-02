@@ -31,16 +31,18 @@ from ismp.models import (
     Notification,
     PopularDepartment,
     RoutingRule,
-    SLATarget,
     Service,
     ServiceCategory,
-    ServiceRequestAttachment,
-    Subcategory,
     ServiceRequest,
+    ServiceRequestAttachment,
+    SLATarget,
+    Subcategory,
     UserProfile,
     UserSession,
 )
 from ismp.serviceformvalidation import collect_service_detail_errors
+from ismp.sla_config import load_calendar
+from ismp.sla_display import sla_display_fields
 
 logger = logging.getLogger(__name__)
 
@@ -304,6 +306,16 @@ class IncidentSerializer(serializers.ModelSerializer):
             #     raise
 
         return files
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        context = self.context
+        if "sla_calendar" not in context:
+            context["sla_calendar"] = load_calendar()
+        data.update(
+            sla_display_fields(instance, timezone.now(), context["sla_calendar"])
+        )
+        return data
 
     def validate(self, attrs):
         # An anonymous report keeps no contact details, even if the

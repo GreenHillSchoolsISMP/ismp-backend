@@ -20,6 +20,7 @@ from ismp.models import (
     TicketAuditEntry,
     UserProfile,
 )
+from ismp.serializers import IncidentSerializer
 from ismp.sla_calendar import add_working_time
 from ismp.sla_config import load_calendar
 
@@ -97,6 +98,45 @@ class TicketStatusUpdateTests(APITestCase):
     def patch(self, ticket_number, **payload):
         url = reverse("ticket-status-update", args=[ticket_number])
         return self.client.patch(url, payload, format="json")
+
+    def test_incident_serializer_includes_the_sla_clock_fields(self):
+        incident = self.make_incident(
+            sla_due_at=timezone.now() + timedelta(days=3),
+            sla_target_minutes=1440,
+        )
+
+        data = IncidentSerializer(incident).data
+
+        self.assertEqual(data["sla_target_minutes"], 1440)
+        self.assertEqual(data["sla_clock"], "running")
+        self.assertFalse(data["sla_paused"])
+        self.assertGreater(data["sla_remaining_minutes"], 0)
+        self.assertIsNotNone(data["sla_percent_elapsed"])
+
+    def test_incident_serializer_shows_a_paused_clock(self):
+        incident = self.make_incident(
+            status="PENDING_PARTS",
+            sla_due_at=timezone.now() - timedelta(days=1),
+            sla_target_minutes=240,
+            sla_paused_at=timezone.now(),
+            sla_remaining_seconds=3600,
+        )
+
+        data = IncidentSerializer(incident).data
+
+        self.assertEqual(data["sla_clock"], "paused")
+        self.assertTrue(data["sla_paused"])
+        self.assertEqual(data["sla_remaining_minutes"], 60)
+        self.assertEqual(data["sla_percent_elapsed"], 75.0)
+
+    def test_incident_serializer_without_a_deadline_has_no_clock(self):
+        incident = self.make_incident()
+
+        data = IncidentSerializer(incident).data
+
+        self.assertIsNone(data["sla_clock"])
+        self.assertIsNone(data["sla_remaining_minutes"])
+        self.assertFalse(data["sla_paused"])
 
     def test_incident_moves_to_in_progress_and_requester_is_notified(self):
         incident = self.make_incident()

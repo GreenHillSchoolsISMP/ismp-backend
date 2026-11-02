@@ -57,6 +57,8 @@ from ismp.campus_queue import (
     sort_items,
 )
 from ismp.models import IncidentSlaEscalation
+from ismp.sla_config import load_calendar
+from ismp.sla_display import NO_SLA_FIELDS, sla_display_fields
 
 # Same set the SLA escalation queue uses: a resolved or closed ticket is no
 # longer running against its SLA. Kept here so this module stands alone; if
@@ -403,21 +405,28 @@ def escalation_tier(incident):
     return "AT_RISK" if incident.esc_at_risk else "NONE"
 
 
-def serialize_incident_row(incident, now, viewer_id=None):
+def serialize_incident_row(incident, now, viewer_id=None, calendar=None):
+    if calendar is None:
+        calendar = load_calendar()
     row = _serialize_incident(incident, now, viewer_id)
     row.update(
         sla_due_at=incident.sla_due_at,
         sla_state=sla_state(incident, now),
         escalation_tier=escalation_tier(incident),
+        **sla_display_fields(incident, now, calendar),
     )
     return row
 
 
 def serialize_service_row(ticket, now, viewer_id=None):
     row = _serialize_service(ticket, now, viewer_id)
-    row.update(sla_due_at=None, sla_state=None, escalation_tier=None)
+    row.update(
+        sla_due_at=None,
+        sla_state=None,
+        escalation_tier=None,
+        **NO_SLA_FIELDS,
+    )
     return row
-
 
 def fetch_rows(
     incidents, services, ordering, now, offset=0, limit=None, viewer_id=None
@@ -431,8 +440,10 @@ def fetch_rows(
         incident_rows = incident_rows[:window]
         service_rows = service_rows[:window]
 
+    calendar = load_calendar()
     items = [
-        serialize_incident_row(i, now, viewer_id) for i in incident_rows
+        serialize_incident_row(i, now, viewer_id, calendar)
+        for i in incident_rows
     ] + [serialize_service_row(s, now, viewer_id) for s in service_rows]
     items = sort_items(items, ordering)
     return items[offset:window]

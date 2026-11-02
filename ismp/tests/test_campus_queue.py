@@ -369,6 +369,12 @@ def test_incident_and_service_results_share_one_shape(world, officer_client):
         "suggested_for",
         "created_at",
         "age_days",
+        "sla_due_at",
+        "sla_target_minutes",
+        "sla_remaining_minutes",
+        "sla_percent_elapsed",
+        "sla_clock",
+        "sla_paused",
     }
     incident_item = by_number[number_of(incident)]
     service_item = by_number[number_of(service)]

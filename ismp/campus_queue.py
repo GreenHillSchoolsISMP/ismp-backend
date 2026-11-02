@@ -11,9 +11,9 @@ requests, which must never be able to open a work queue.
 """
 
 from datetime import timedelta
-from django.db.models import Q
 
 from django.core.exceptions import ObjectDoesNotExist
+from django.db.models import Q
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import (
@@ -28,13 +28,16 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ismp.models import Incident, Subcategory, ServiceRequest
+from ismp.models import Incident, ServiceRequest, Subcategory
+from ismp.sla_config import load_calendar
+from ismp.sla_display import NO_SLA_FIELDS, sla_display_fields
 from ismp.ticket_state import (
     STATE_ORDER,
     get_state,
     get_state_label,
     statuses_for_states,
 )
+
 # --- Roles ------------------------------------------------------------------
 
 ROLE_OFFICER = "Campus Action Officer"
@@ -655,11 +658,21 @@ class CampusQueueView(APIView):
         tickets = _with_suggestions(
             _service_queryset(scope, params, now), params
         )
+
+        calendar = load_calendar()
         items = [
-            _serialize_incident(incident, now, request.user.pk)
+            {
+                **_serialize_incident(incident, now, request.user.pk),
+                "sla_due_at": incident.sla_due_at,
+                **sla_display_fields(incident, now, calendar),
+            }
             for incident in incidents
         ] + [
-            _serialize_service(ticket, now, request.user.pk)
+            {
+                **_serialize_service(ticket, now, request.user.pk),
+                 "sla_due_at": None,
+                **NO_SLA_FIELDS,
+            }
             for ticket in tickets
         ]
         items = sort_items(items, params["ordering"])
