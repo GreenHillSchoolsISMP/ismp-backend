@@ -23,6 +23,9 @@ AUTH_ISSUER = os.environ.get(
 
 CACHE_SECONDS = int(os.environ.get("AUTH_TOKEN_CACHE_SECONDS", "60"))
 
+# The name auth uses for ISMP inside each user's authorized_systems list.
+ISMP_SYSTEM_NAME = os.environ.get("ISMP_SYSTEM_NAME", "Incident ServiceManagement")
+
 
 class GreenHillTokenAuthentication(authentication.BaseAuthentication):
     """Authorization: Bearer <access token issued by the GreenHill auth service>."""
@@ -62,6 +65,14 @@ class GreenHillTokenAuthentication(authentication.BaseAuthentication):
         if not email:
             raise exceptions.AuthenticationFailed(
                 "The token does not carry an email address."
+            )
+
+        # Only people auth has granted access to ISMP may get in. Checked
+        # before get_or_create so refused users never get an ISMP account.
+        systems = claims.get("authorized_systems") or []
+        if ISMP_SYSTEM_NAME not in systems:
+            raise exceptions.PermissionDenied(
+                "Your account does not have access to this system."
             )
 
         User = get_user_model()
