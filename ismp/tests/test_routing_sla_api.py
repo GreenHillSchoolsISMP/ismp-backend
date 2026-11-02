@@ -140,6 +140,172 @@ def test_sla_target_rejects_zero_minutes(admin_client):
 
 
 @pytest.mark.django_db
+def test_admin_can_configure_at_risk_minutes(admin_client):
+    department = Department.objects.create(name="ICT")
+    category = Category.objects.create(
+        name="Hardware",
+        department=department,
+    )
+
+    response = admin_client.post(
+        "/api/v1/sla-targets/",
+        {
+            "category": category.pk,
+            "priority": "P1",
+            "target_minutes": 240,
+            "at_risk_minutes": 90,
+            "is_active": True,
+        },
+        format="json",
+    )
+
+    assert response.status_code == 201
+    assert response.json()["at_risk_minutes"] == 90
+    assert SLATarget.objects.get().at_risk_minutes == 90
+
+    listed = admin_client.get("/api/v1/sla-targets/")
+    assert listed.json()[0]["at_risk_minutes"] == 90
+
+
+@pytest.mark.django_db
+def test_sla_target_allows_an_unset_at_risk_minutes(admin_client):
+    department = Department.objects.create(name="ICT")
+    category = Category.objects.create(
+        name="Hardware",
+        department=department,
+    )
+
+    response = admin_client.post(
+        "/api/v1/sla-targets/",
+        {
+            "category": category.pk,
+            "priority": "P1",
+            "target_minutes": 60,
+            "is_active": True,
+        },
+        format="json",
+    )
+
+    assert response.status_code == 201
+    assert response.json()["at_risk_minutes"] is None
+
+
+@pytest.mark.django_db
+def test_sla_target_rejects_non_positive_at_risk_minutes(admin_client):
+    department = Department.objects.create(name="ICT")
+    category = Category.objects.create(
+        name="Hardware",
+        department=department,
+    )
+
+    response = admin_client.post(
+        "/api/v1/sla-targets/",
+        {
+            "category": category.pk,
+            "priority": "P1",
+            "target_minutes": 60,
+            "at_risk_minutes": 0,
+            "is_active": True,
+        },
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert "at_risk_minutes" in response.json()
+    assert SLATarget.objects.count() == 0
+
+
+@pytest.mark.django_db
+def test_sla_target_rejects_at_risk_minutes_at_or_above_target(admin_client):
+    department = Department.objects.create(name="ICT")
+    category = Category.objects.create(
+        name="Hardware",
+        department=department,
+    )
+
+    for at_risk_minutes in (60, 61):
+        response = admin_client.post(
+            "/api/v1/sla-targets/",
+            {
+                "category": category.pk,
+                "priority": "P1",
+                "target_minutes": 60,
+                "at_risk_minutes": at_risk_minutes,
+                "is_active": True,
+            },
+            format="json",
+        )
+        assert response.status_code == 400
+        assert "at_risk_minutes" in response.json()
+    assert SLATarget.objects.count() == 0
+
+
+@pytest.mark.django_db
+def test_sla_target_partial_update_validates_against_stored_target(
+    admin_client,
+):
+    department = Department.objects.create(name="ICT")
+    category = Category.objects.create(
+        name="Hardware",
+        department=department,
+    )
+    target = SLATarget.objects.create(
+        category=category,
+        priority="P1",
+        target_minutes=60,
+        is_active=True,
+    )
+    detail_url = f"/api/v1/sla-targets/{target.pk}/"
+
+    rejected = admin_client.patch(
+        detail_url,
+        {"at_risk_minutes": 90},
+        format="json",
+    )
+    accepted = admin_client.patch(
+        detail_url,
+        {"at_risk_minutes": 30},
+        format="json",
+    )
+
+    assert rejected.status_code == 400
+    assert "at_risk_minutes" in rejected.json()
+    assert accepted.status_code == 200
+    assert accepted.json()["at_risk_minutes"] == 30
+    target.refresh_from_db()
+    assert target.at_risk_minutes == 30
+
+
+@pytest.mark.django_db
+def test_sla_target_partial_update_rejects_raising_target_below_threshold(
+    admin_client,
+):
+    department = Department.objects.create(name="ICT")
+    category = Category.objects.create(
+        name="Hardware",
+        department=department,
+    )
+    target = SLATarget.objects.create(
+        category=category,
+        priority="P1",
+        target_minutes=60,
+        at_risk_minutes=30,
+        is_active=True,
+    )
+
+    response = admin_client.patch(
+        f"/api/v1/sla-targets/{target.pk}/",
+        {"target_minutes": 20},
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert "target_minutes" in response.json()
+    target.refresh_from_db()
+    assert target.target_minutes == 60
+
+
+@pytest.mark.django_db
 def test_sla_target_api_requires_admin():
     response = APIClient().post(
         "/api/v1/sla-targets/",
