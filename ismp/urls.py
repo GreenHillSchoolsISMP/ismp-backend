@@ -1,30 +1,12 @@
 
 from django.urls import path
 
-from ismp.views import (
-    CampusListView,
-    CategoryDetailView,
-    CategoryListView,
-    DepartmentDetailView,
-    DepartmentListView,
-    IncidentHistoryView,
-    IncidentSubmissionView,
-    ServiceCategoryDetailView,
-    ServiceCategoryListView,
-    SubcategoryDetailView,
-    SubcategoryListView,
-    download_incident_attachment,
-    download_service_request_attachment,
-    incident_details,
-)
 from ismp.availability import ResolverAvailabilityView
-from . import views
-from ismp.work_notes import TicketWorkNoteView
-from ismp.ticket_status import TicketStatusUpdateView
 from ismp.campus_queue import CampusQueueView
-from ismp.queue_summary import QueueSummaryView
+from ismp.capital_approvals import CapitalRequisitionListView
 from ismp.department_report import DepartmentReportView
 from ismp.executive_report import ExecutiveReportView
+from ismp.queue_summary import QueueSummaryView
 from ismp.rca import (
     RcaDetailView,
     RcaListCreateView,
@@ -41,7 +23,6 @@ from ismp.sla_escalations import (
     SlaEscalationAcknowledgeView,
     SlaEscalationQueueView,
 )
-from ismp.capital_approvals import CapitalRequisitionListView
 from ismp.ticket_assignment import (
     AcceptTicketView,
     EligibleTechniciansView,
@@ -50,7 +31,27 @@ from ismp.ticket_assignment import (
 )
 from ismp.ticket_priority import TicketPriorityChangeView
 from ismp.ticket_progress import TicketProgressDetailsView
+from ismp.ticket_status import TicketStatusUpdateView
 from ismp.ticket_updates import TicketUpdatesView
+from ismp.views import (
+    CampusListView,
+    CategoryDetailView,
+    CategoryListView,
+    DepartmentDetailView,
+    DepartmentListView,
+    IncidentHistoryView,
+    IncidentSubmissionView,
+    ServiceCategoryDetailView,
+    ServiceCategoryListView,
+    SubcategoryDetailView,
+    SubcategoryListView,
+    download_incident_attachment,
+    download_service_request_attachment,
+    incident_details,
+)
+from ismp.work_notes import TicketWorkNoteView
+
+from . import views
 
 urlpatterns = [
     path(
