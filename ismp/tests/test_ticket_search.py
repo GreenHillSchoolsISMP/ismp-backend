@@ -229,6 +229,7 @@ class TextSearchTests(SearchTestBase):
         incidents, services = build_querysets(scope, params, timezone.now())
         with conn.cursor() as cursor:
             cursor.execute("SET enable_seqscan = off")
+            cursor.execute("SET enable_indexscan = off") 
             for queryset, index in ((incidents, "inc_search_gin_idx"),
                                     (services, "req_search_gin_idx")):
                 sql, sql_params = queryset.query.sql_with_params()
@@ -236,6 +237,7 @@ class TextSearchTests(SearchTestBase):
                 plan = "\n".join(row[0] for row in cursor.fetchall())
                 self.assertIn(index, plan)
             cursor.execute("RESET enable_seqscan")
+            cursor.execute("RESET enable_indexscan") 
 
 
 class AssignmentFilterTests(SearchTestBase):
