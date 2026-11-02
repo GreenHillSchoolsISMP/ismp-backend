@@ -18,6 +18,7 @@ from ismp.views import (
     incident_details,
 )
 from ismp.ticket_search import TicketSearchView
+from ismp.availability import ResolverAvailabilityView
 from . import views
 from ismp.work_notes import TicketWorkNoteView
 from ismp.ticket_status import TicketStatusUpdateView
@@ -364,6 +365,11 @@ urlpatterns = [
         "technician/sla-escalations/",
         SlaEscalationQueueView.as_view(),
         name="sla-escalation-queue",
+    ),
+     path(
+        "technician/availability/",
+        ResolverAvailabilityView.as_view(),
+        name="resolver-availability",
     ),
     path(
         "technician/sla-escalations/<int:pk>/acknowledge/",

@@ -14,6 +14,7 @@ the same ticket at the same moment the database lets exactly one of them win.
 
 from django.db import transaction
 from django.db.models import Count
+from ismp.suggestions import close_suggestions, close_suggestions_on_reassign
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiResponse, extend_schema
@@ -40,6 +41,7 @@ from ismp.ticket_status import (
     KIND_INCIDENT,
     KIND_SERVICE,
     UPDATED_FIELD,
+    NOT_STARTED_STATUSES,
     find_ticket,
     notify_requester,
 )
@@ -57,7 +59,6 @@ UNASSIGNABLE_STATUSES = {
 # Tickets in these statuses have not been started. Claiming or accepting one
 # moves it to In Progress. Waiting statuses (Pending, Pending Parts) and
 # tickets already In Progress keep the status they have.
-NOT_STARTED_STATUSES = {"OPEN", "SUBMITTED"}
 STARTED_STATUS = "IN_PROGRESS"
 INCIDENT_REASSIGNABLE_STATUSES = {
     "OPEN",
@@ -112,6 +113,10 @@ def _ticket_number(kind, ticket):
         ticket.ticket_number if kind == KIND_INCIDENT else ticket.ticketNumber
     )
 
+def _ticket_title(kind, ticket):
+    if kind == KIND_INCIDENT:
+        return ticket.title
+    return ticket.title or ticket.category
 
 def _model_for(kind):
     return Incident if kind == KIND_INCIDENT else ServiceRequest
@@ -313,8 +318,8 @@ class ReassignTicketView(ReassignTicketBaseView):
             return Response(
                 {
                     "technician_id": [
-                        "Select an active Campus Action Officer in this "
-                        "ticket's campus and department."
+                        ("Select an active Campus Action Officer in this "
+                        "ticket's campus and department.")
                     ]
                 },
                 status=status.HTTP_400_BAD_REQUEST,
@@ -359,6 +364,7 @@ class ReassignTicketView(ReassignTicketBaseView):
                 )
 
             ticket.refresh_from_db()
+            
             record_audit(
                 kind,
                 ticket,
@@ -374,6 +380,9 @@ class ReassignTicketView(ReassignTicketBaseView):
                 ticket.title
                 if kind == KIND_INCIDENT
                 else ticket.title or ticket.category
+            )
+            close_suggestions_on_reassign(
+                ticket, new_assignee.user, number, title
             )
             if old_assignee_id:
                 Notification.objects.create(
@@ -429,6 +438,7 @@ class SelfAssignTicketView(TicketAssignmentBaseView):
 
         now = timezone.now()
         previous_assignee = ticket.assigned_to
+        was_tagged = ticket.auto_assigned
         with transaction.atomic():
             # Succeeds while the ticket is unassigned, or while it is only
             # tagged by auto-assignment and nobody has accepted it yet.
@@ -451,6 +461,18 @@ class SelfAssignTicketView(TicketAssignmentBaseView):
             )
             if claimed:
                 ticket.refresh_from_db()
+                close_suggestions(
+                    ticket,
+                    request.user,
+                    _ticket_number(kind, ticket),
+                    _ticket_title(kind, ticket),
+                    was_tagged=was_tagged,
+                    skip_user_ids=(
+                        [previous_assignee.pk]
+                        if previous_assignee is not None
+                        else []
+                    ),
+                )
                 record_audit(
                     kind,
                     ticket,
@@ -520,6 +542,7 @@ class AcceptTicketView(TicketAssignmentBaseView):
         kind, ticket = found
 
         now = timezone.now()
+        was_tagged = ticket.auto_assigned
         with transaction.atomic():
             accepted = (
                 _model_for(kind)
@@ -537,6 +560,13 @@ class AcceptTicketView(TicketAssignmentBaseView):
             )
             if accepted:
                 ticket.refresh_from_db()
+                close_suggestions(
+                    ticket,
+                    request.user,
+                    _ticket_number(kind, ticket),
+                    _ticket_title(kind, ticket),
+                    was_tagged=was_tagged,
+                )
                 record_audit(
                     kind,
                     ticket,

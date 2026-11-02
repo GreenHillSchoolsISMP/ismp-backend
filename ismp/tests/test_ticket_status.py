@@ -69,6 +69,8 @@ class TicketStatusUpdateTests(APITestCase):
             priority="P3",
             sla="24 hours",
             ticket_number="INC-20261024-0001",
+            assigned_to=self.officer,
+            accepted_at=timezone.now(),
         )
         fields.update(overrides)
         return Incident.objects.create(**fields)
@@ -84,6 +86,8 @@ class TicketStatusUpdateTests(APITestCase):
             title="Fit a socket",
             description="Please fit a socket.",
             reportedBy="requester",
+            assigned_to=self.officer,
+            accepted_at=timezone.now(),
         )
         fields.update(overrides)
         return ServiceRequest.objects.create(**fields)
@@ -419,3 +423,51 @@ class TicketStatusUpdateTests(APITestCase):
         )
         self.assertEqual(response.data["status"], "PENDING_PARTS")
         self.assertIn("parts", response.data["progress_message"])
+
+    def test_status_cannot_be_changed_on_a_ticket_nobody_has_picked_up(self):
+        incident = self.make_incident(assigned_to=None, accepted_at=None)
+
+        response = self.patch(incident.ticket_number, status="IN_PROGRESS")
+
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("Pick up or accept", response.data["detail"])
+        incident.refresh_from_db()
+        self.assertEqual(incident.status, "OPEN")
+        self.assertFalse(
+            TicketAuditEntry.objects.filter(incident=incident).exists()
+        )
+
+    def test_status_cannot_be_changed_on_an_assigned_but_unaccepted_ticket(
+        self,
+    ):
+        incident = self.make_incident(accepted_at=None)
+
+        response = self.patch(incident.ticket_number, status="IN_PROGRESS")
+
+        self.assertEqual(response.status_code, 409)
+        incident.refresh_from_db()
+        self.assertEqual(incident.status, "OPEN")
+
+    def test_status_cannot_be_changed_on_an_unpicked_service_request(self):
+        ticket = self.make_service(assigned_to=None, accepted_at=None)
+
+        response = self.patch(ticket.ticketNumber, status="IN_PROGRESS")
+
+        self.assertEqual(response.status_code, 409)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.status, "OPEN")
+
+    def test_a_started_ticket_without_an_assignee_can_still_be_updated(self):
+        incident = self.make_incident(
+            assigned_to=None, accepted_at=None, status="IN_PROGRESS"
+        )
+
+        response = self.patch(
+            incident.ticket_number,
+            status="PENDING_PARTS",
+            hold_reason="Waiting for a part.",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        incident.refresh_from_db()
+        self.assertEqual(incident.status, "PENDING_PARTS")

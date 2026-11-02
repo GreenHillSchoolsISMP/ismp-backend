@@ -893,6 +893,7 @@ class TicketAuditEntry(models.Model):
     ACTION_STATUS_HISTORY_STARTED = "STATUS_HISTORY_STARTED"
     ACTION_SLA_ESCALATION_ACKNOWLEDGED = "SLA_ESCALATION_ACKNOWLEDGED"
     ACTION_AUTO_ASSIGNED = "AUTO_ASSIGNED"
+    ACTION_RETURNED_TO_QUEUE = "RETURNED_TO_QUEUE"
 
     incident = models.ForeignKey(
         Incident,
@@ -1027,6 +1028,103 @@ class UserProfile(models.Model):
         return self.user.email
 
 
+class ResolverAvailability(models.Model):
+    """Whether a resolver can be given new tickets automatically.
+
+    One row per officer, created the first time it is needed. An officer
+    with no row counts as available with no cap. The cap is the most active
+    tickets automatic assignment will give them; it never blocks a manual
+    pick. The officer changes ``is_available``; an administrator sets the
+    cap in the Django admin.
+    """
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="availability",
+    )
+    is_available = models.BooleanField(default=True)
+    ticket_cap = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1)],
+        help_text=(
+            "Most active tickets automatic assignment will give this "
+            "officer. Leave empty for no limit."
+        ),
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Resolver availability"
+        verbose_name_plural = "Resolver availability"
+
+    def __str__(self):
+        state = "available" if self.is_available else "unavailable"
+        return f"{self.user.get_username()} ({state})"
+
+
+class SuggestedResolver(models.Model):
+    """An officer a ticket is suggested for while it waits unassigned.
+
+    Created when no officer can take a ticket automatically. Cleared when
+    the ticket is picked or reassigned. Exactly one of ``incident`` and
+    ``service_request`` is set.
+    """
+
+    incident = models.ForeignKey(
+        Incident,
+        on_delete=models.CASCADE,
+        related_name="suggested_resolvers",
+        null=True,
+        blank=True,
+    )
+    service_request = models.ForeignKey(
+        ServiceRequest,
+        on_delete=models.CASCADE,
+        related_name="suggested_resolvers",
+        null=True,
+        blank=True,
+    )
+    resolver = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="suggested_tickets",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Suggested resolver"
+        verbose_name_plural = "Suggested resolvers"
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        incident__isnull=False,
+                        service_request__isnull=True,
+                    )
+                    | models.Q(
+                        incident__isnull=True,
+                        service_request__isnull=False,
+                    )
+                ),
+                name="suggested_resolver_has_exactly_one_ticket",
+            ),
+            models.UniqueConstraint(
+                fields=["incident", "resolver"],
+                condition=models.Q(incident__isnull=False),
+                name="unique_suggested_resolver_per_incident",
+            ),
+            models.UniqueConstraint(
+                fields=["service_request", "resolver"],
+                condition=models.Q(service_request__isnull=False),
+                name="unique_suggested_resolver_per_service_request",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Suggested #{self.pk}: {self.resolver_id}"
+    
 class UserSession(models.Model):
     """A device/browser the user is signed in on, shown in Settings."""
 
