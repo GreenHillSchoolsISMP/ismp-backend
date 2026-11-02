@@ -10,13 +10,13 @@ SLA_NOT_MEASURED = "not_measured"
 TERMINAL_STATUSES = ("RESOLVED", "CLOSED")
 
 
-def classify_sla(sla_due_at, resolved_at, status, now=None):
+def classify_sla(sla_due_at, resolved_at, status, now=None, paused_at=None):
     """Return the SLA outcome of one incident.
 
-    Same rules as the executive report:
     - no due date: not measured
     - resolved: met if resolved on or before the due date, else breached
     - closed without a resolved time: not measured
+    - paused: pending, never breached while the clock is paused
     - still open: breached once the due date has passed, else pending
     """
     if sla_due_at is None:
@@ -25,9 +25,10 @@ def classify_sla(sla_due_at, resolved_at, status, now=None):
         return SLA_MET if resolved_at <= sla_due_at else SLA_BREACHED
     if status in TERMINAL_STATUSES:
         return SLA_NOT_MEASURED
+    if paused_at is not None:
+        return SLA_PENDING
     now = now or timezone.now()
     return SLA_BREACHED if now > sla_due_at else SLA_PENDING
-
 
 GROUP_FIELDS = {
     "priority": "priority",
@@ -78,7 +79,7 @@ def sla_compliance(group_by=None, start=None, end=None, now=None):
         incidents = incidents.filter(created_at__lt=end)
 
     group_field = GROUP_FIELDS.get(group_by)
-    fields = ["sla_due_at", "resolved_at", "status"]
+    fields = ["sla_due_at", "resolved_at", "status", "sla_paused_at"]
     if group_field:
         fields.insert(0, group_field)
 
@@ -87,11 +88,13 @@ def sla_compliance(group_by=None, start=None, end=None, now=None):
     groups = {}
     for row in incidents.values_list(*fields):
         if group_field:
-            key, due, resolved, state = row
+            key, due, resolved, state, paused = row
         else:
             key = None
-            due, resolved, state = row
-        outcome = classify_sla(due, resolved, state, now=now)
+            due, resolved, state, paused = row
+        outcome = classify_sla(
+            due, resolved, state, now=now, paused_at=paused
+        )
         total[outcome] += 1
         if group_field:
             groups.setdefault(key, empty_counts())[outcome] += 1

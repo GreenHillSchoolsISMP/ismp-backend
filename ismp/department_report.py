@@ -184,6 +184,7 @@ def _incident_sla_totals(queryset):
                 sla_due_at__isnull=False,
                 resolved_at__isnull=True,
                 status__in=active_statuses,
+                sla_paused_at__isnull=True,
                 sla_due_at__lt=now,
             ),
         ),
@@ -193,7 +194,14 @@ def _incident_sla_totals(queryset):
                 sla_due_at__isnull=False,
                 resolved_at__isnull=True,
                 status__in=active_statuses,
+                sla_paused_at__isnull=True,
                 sla_due_at__gte=now,
+            )
+            | Q(
+                sla_due_at__isnull=False,
+                resolved_at__isnull=True,
+                status__in=active_statuses,
+                sla_paused_at__isnull=False,
             ),
         ),
         not_measured=Count(
