@@ -1,6 +1,7 @@
 import logging
 from datetime import timedelta
 
+from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.db.models import F
@@ -8,22 +9,66 @@ from django.utils import timezone
 
 from ismp.accounts import create_sla_escalation_notification
 from ismp.campus_queue import ROLE_SUPERVISOR
-from ismp.models import Incident, IncidentSlaEscalation, UserProfile
+from ismp.models import (
+    Incident,
+    IncidentSlaEscalation,
+    SuggestedResolver,
+    UserProfile,
+)
+from ismp.sla_thresholds import (
+    at_risk_window,
+    at_risk_windows,
+    remaining_time,
+)
 
 logger = logging.getLogger(__name__)
 
-AT_RISK_WINDOW = timedelta(minutes=60)
 TERMINAL_STATUSES = {"RESOLVED", "CLOSED"}
+
+
+def escalation_recipients(incident):
+    """Users who must be told about an SLA escalation for ``incident``.
+
+    The union of the Department Supervisors of the incident's campus and
+    department, its assigned resolver, and the officers it is suggested
+    for. Inactive accounts are dropped and a user reached through more than
+    one of those routes is returned once.
+    """
+
+    user_ids = set(
+        UserProfile.objects.filter(
+            role=ROLE_SUPERVISOR,
+            campus_id=incident.campus_id,
+            department_id=incident.department_id,
+        ).values_list("user_id", flat=True)
+    )
+    if incident.assigned_to_id:
+        user_ids.add(incident.assigned_to_id)
+    user_ids.update(
+        SuggestedResolver.objects.filter(incident=incident).values_list(
+            "resolver_id", flat=True
+        )
+    )
+    if not user_ids:
+        return []
+
+    return list(
+        get_user_model()
+        .objects.filter(pk__in=user_ids, is_active=True)
+        .order_by("pk")
+    )
 
 
 class Command(BaseCommand):
     help = (
         "Create at-risk and breached SLA events for Incidents and notify "
-        "their Department Supervisors."
+        "their supervisors, assigned resolver and suggested resolvers."
     )
 
     def handle(self, *args, **options):
         now = timezone.now()
+        windows = at_risk_windows()
+
         active_statuses = {
             value
             for value, _ in Incident.STATUS_CHOICES
@@ -62,10 +107,12 @@ class Command(BaseCommand):
                     if incident is None:
                         continue
 
-                    remaining = incident.sla_due_at - now
+                    remaining = remaining_time(incident, now)
+                    if remaining is None:
+                        continue
                     if remaining <= timedelta(0):
                         event_type = IncidentSlaEscalation.EVENT_BREACHED
-                    elif remaining <= AT_RISK_WINDOW:
+                    elif remaining <= at_risk_window(incident, windows):
                         event_type = IncidentSlaEscalation.EVENT_AT_RISK
                     else:
                         continue
@@ -123,18 +170,11 @@ class Command(BaseCommand):
                     if event is None:
                         continue
 
-                    supervisors = list(
-                        UserProfile.objects.filter(
-                            role=ROLE_SUPERVISOR,
-                            campus_id=event.incident.campus_id,
-                            department_id=event.incident.department_id,
-                            user__is_active=True,
-                        ).select_related("user")
-                    )
-                    if not supervisors:
+                    recipients = escalation_recipients(event.incident)
+                    if not recipients:
                         errors += 1
                         logger.warning(
-                            "No active Department Supervisor for incident %s "
+                            "No active escalation recipient for incident %s "
                             "(campus=%s, department=%s); escalation %s remains "
                             "pending notification.",
                             event.incident.ticket_number,
@@ -144,10 +184,10 @@ class Command(BaseCommand):
                         )
                         continue
 
-                    for profile in supervisors:
+                    for recipient in recipients:
                         event_notifications_attempted += 1
                         _, created = create_sla_escalation_notification(
-                            profile.user,
+                            recipient,
                             event,
                         )
                         if created:
@@ -163,12 +203,12 @@ class Command(BaseCommand):
                 notifications_attempted += event_notifications_attempted
                 errors += 1
                 logger.exception(
-                    "Could not notify supervisors for SLA escalation %s",
+                    "Could not notify recipients for SLA escalation %s",
                     event_id,
                 )
                 self.stderr.write(
                     self.style.ERROR(
-                        f"Could not notify supervisors for escalation "
+                        f"Could not notify recipients for escalation "
                         f"{event_id}; a later check will retry."
                     )
                 )
