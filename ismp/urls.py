@@ -29,8 +29,10 @@ from ismp.ticket_assignment import (
     ReassignTicketView,
     SelfAssignTicketView,
 )
+from ismp.ticket_export import TicketExportView
 from ismp.ticket_priority import TicketPriorityChangeView
 from ismp.ticket_progress import TicketProgressDetailsView
+from ismp.ticket_search import TicketSearchView
 from ismp.ticket_status import TicketStatusUpdateView
 from ismp.ticket_updates import TicketUpdatesView
 from ismp.views import (
@@ -306,6 +308,15 @@ urlpatterns = [
         QueueSummaryView.as_view(),
         name="campus-queue-summary",
     ),
+    path(
+       "technician/tickets/search/",
+       TicketSearchView.as_view(),
+       name="ticket-search",
+   ),
+    path(
+        "technician/tickets/export/", 
+        TicketExportView.as_view(), 
+        name="ticket-export"),
     path(
         "technician/tickets/<str:ticket_number>/status/",
         TicketStatusUpdateView.as_view(),
