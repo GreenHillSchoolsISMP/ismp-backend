@@ -272,7 +272,7 @@ def create_status_notification(
 
 
 def create_sla_escalation_notification(user, escalation):
-    """Create one in-app alert per supervisor and SLA escalation event."""
+    """Create one in-app alert per recipient and SLA escalation event."""
 
     incident = escalation.incident
     event_label = escalation.get_event_type_display()
