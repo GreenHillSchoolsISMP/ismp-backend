@@ -19,6 +19,13 @@ from ismp.requisitions import (
     RequisitionDecisionView,
     TicketRequisitionView,
 )
+from ismp.sla_config_api import (
+    SlaConfigView,
+    SlaDefaultTargetsView,
+    SlaHolidayDetailView,
+    SlaHolidayListView,
+    SlaWorkingHoursView,
+)
 from ismp.sla_escalations import (
     SlaEscalationAcknowledgeView,
     SlaEscalationQueueView,
@@ -298,6 +305,30 @@ urlpatterns = [
         "sla-targets/<int:pk>/",
         views.SLATargetDetailView.as_view(),
         name="sla-target-detail",
+    ),
+    path(
+        "sla-config/", 
+        SlaConfigView.as_view(), 
+        name="sla-config"),
+    path(
+        "sla-config/default-targets/",
+        SlaDefaultTargetsView.as_view(),
+        name="sla-config-default-targets",
+    ),
+    path(
+        "sla-config/working-hours/",
+        SlaWorkingHoursView.as_view(),
+        name="sla-config-working-hours",
+    ),
+    path(
+        "sla-config/holidays/",
+        SlaHolidayListView.as_view(),
+        name="sla-config-holidays",
+    ),
+    path(
+        "sla-config/holidays/<int:pk>/",
+        SlaHolidayDetailView.as_view(),
+        name="sla-config-holiday-detail",
     ),
     path(
         "technician/queue/",
