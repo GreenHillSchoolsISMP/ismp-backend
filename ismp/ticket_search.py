@@ -8,7 +8,8 @@ see in their queue. The export (``ismp.ticket_export``) builds on the same
 ``build_querysets`` function, so a downloaded list always matches the screen.
 
 Filters added on top of the queue's ``status``, ``state``, ``priority``,
-``older_than_days``, ``assigned=me|unassigned`` and ``ordering``:
+``older_than_days``, ``assigned=me|unassigned``, ``suggested=me`` and
+``ordering``:
 
 * ``q``                 free-text search
 * ``kind``              incident | service
@@ -50,6 +51,7 @@ from ismp.campus_queue import (
     _serialize_incident,
     _serialize_service,
     _service_queryset,
+    _with_suggestions,
     get_queue_scope,
     parse_queue_params,
     sort_items,
@@ -146,7 +148,8 @@ def parse_search_params(query_params, user):
     """Validate the query string; unknown parameters are ignored.
 
     Starts from the queue's own parsed parameters so ``status``, ``state``,
-    ``priority``, ``older_than_days`` and ``ordering`` behave identically.
+    ``priority``, ``older_than_days``, ``suggested`` and ``ordering`` behave
+    identically.
     """
 
     # The queue parser only knows me/unassigned; "assigned" is handled here.
@@ -325,6 +328,11 @@ def build_querysets(scope, params, now):
             services, SERVICE_SEARCH_FIELDS, "ticketNumber", params["q"]
         )
 
+    # The queue's "suggested for me" filter, plus one batched load of each
+    # ticket's suggestions, so a row never costs a query of its own.
+    incidents = _with_suggestions(incidents, params)
+    services = _with_suggestions(services, params)
+
     return incidents, services
 
 
@@ -390,8 +398,8 @@ def escalation_tier(incident):
     return "AT_RISK" if incident.esc_at_risk else "NONE"
 
 
-def serialize_incident_row(incident, now):
-    row = _serialize_incident(incident, now)
+def serialize_incident_row(incident, now, viewer_id=None):
+    row = _serialize_incident(incident, now, viewer_id)
     row.update(
         sla_due_at=incident.sla_due_at,
         sla_state=sla_state(incident, now),
@@ -400,13 +408,15 @@ def serialize_incident_row(incident, now):
     return row
 
 
-def serialize_service_row(ticket, now):
-    row = _serialize_service(ticket, now)
+def serialize_service_row(ticket, now, viewer_id=None):
+    row = _serialize_service(ticket, now, viewer_id)
     row.update(sla_due_at=None, sla_state=None, escalation_tier=None)
     return row
 
 
-def fetch_rows(incidents, services, ordering, now, offset=0, limit=None):
+def fetch_rows(
+    incidents, services, ordering, now, offset=0, limit=None, viewer_id=None
+):
     """Merged, sorted rows for ``[offset, offset + limit)`` (all if no limit)."""
 
     window = None if limit is None else offset + limit
@@ -416,9 +426,9 @@ def fetch_rows(incidents, services, ordering, now, offset=0, limit=None):
         incident_rows = incident_rows[:window]
         service_rows = service_rows[:window]
 
-    items = [serialize_incident_row(i, now) for i in incident_rows] + [
-        serialize_service_row(s, now) for s in service_rows
-    ]
+    items = [
+        serialize_incident_row(i, now, viewer_id) for i in incident_rows
+    ] + [serialize_service_row(s, now, viewer_id) for s in service_rows]
     items = sort_items(items, ordering)
     return items[offset:window]
 
@@ -445,6 +455,9 @@ SEARCH_PARAMETERS = [
     OpenApiParameter("state", OpenApiTypes.STR, description="Comma-separated display states."),
     OpenApiParameter("priority", OpenApiTypes.STR, description="Comma-separated P1-P4. Incidents only."),
     OpenApiParameter("assigned", OpenApiTypes.STR, description="me, assigned or unassigned."),
+    OpenApiParameter("suggested", OpenApiTypes.STR, description=(
+        "me returns only tickets suggested for you: tickets waiting for an "
+        "officer to pick them up.")),
     OpenApiParameter("assignee", OpenApiTypes.INT, description="User id of the assigned officer."),
     OpenApiParameter("sla_state", OpenApiTypes.STR, description=(
         "Comma-separated: ON_TRACK, AT_RISK, BREACHED, NO_SLA. Incidents "
@@ -493,6 +506,7 @@ class TicketSearchView(APIView):
             now,
             offset=(page - 1) * page_size,
             limit=page_size,
+            viewer_id=request.user.pk,
         )
 
         return Response(
