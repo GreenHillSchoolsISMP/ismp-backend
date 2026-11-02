@@ -9,6 +9,7 @@ Only the access token is returned to the browser.
 import os
 
 import requests
+from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -25,6 +26,7 @@ def _allowed_redirect_uris():
     return {item for item in raw.replace(",", " ").split() if item}
 
 
+@extend_schema(exclude=True)
 class SsoTokenExchangeView(APIView):
     """POST {code, code_verifier, redirect_uri} -> {access_token, expires_in}."""
 
