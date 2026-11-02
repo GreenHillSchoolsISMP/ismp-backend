@@ -34,6 +34,7 @@ from ismp.ticket_priority import TicketPriorityChangeView
 from ismp.ticket_progress import TicketProgressDetailsView
 from ismp.ticket_search import TicketSearchView
 from ismp.ticket_status import TicketStatusUpdateView
+from ismp.ticket_transfer import TicketTransferView
 from ismp.ticket_updates import TicketUpdatesView
 from ismp.views import (
     CampusListView,
@@ -346,6 +347,11 @@ urlpatterns = [
         "technician/tickets/<str:ticket_number>/priority/",
         TicketPriorityChangeView.as_view(),
         name="ticket-priority-update",
+    ),
+    path(
+        "technician/tickets/<str:ticket_number>/transfer/",
+        TicketTransferView.as_view(),
+        name="ticket-transfer",
     ),
     path(
         "technician/tickets/<str:ticket_number>/notes/",
