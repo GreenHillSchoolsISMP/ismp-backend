@@ -1,5 +1,6 @@
 
 from django.urls import path
+from ismp.sso_exchange import SsoTokenExchangeView
 
 from ismp.availability import ResolverAvailabilityView
 from ismp.campus_queue import CampusQueueView
@@ -400,4 +401,5 @@ urlpatterns = [
         DepartmentReportView.as_view(),
         name="department-report",
     ),
+    path("auth/token/", SsoTokenExchangeView.as_view(), name="sso-token-exchange"),    
 ]
