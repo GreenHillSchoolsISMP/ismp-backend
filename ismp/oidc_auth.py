@@ -1,7 +1,5 @@
 """Authenticate ISMP API requests with a GreenHill SSO access token.
 
-Put this file at ismp-backend/ismp/oidc_auth.py.
-
 The auth service issues opaque OAuth access tokens, so ISMP cannot verify
 them offline. Instead it asks the auth service's userinfo endpoint who the
 token belongs to, and caches the answer briefly so each API call does not
@@ -23,8 +21,10 @@ AUTH_ISSUER = os.environ.get(
 
 CACHE_SECONDS = int(os.environ.get("AUTH_TOKEN_CACHE_SECONDS", "60"))
 
-# The exact name auth uses for ISMP inside each user's authorized_systems list.
-ISMP_SYSTEM_NAME = os.environ.get("ISMP_SYSTEM_NAME", "Incident Service Management")
+# Anyone with an email at this domain may use ISMP. ISMP decides roles itself.
+ALLOWED_EMAIL_DOMAIN = os.environ.get(
+    "ALLOWED_EMAIL_DOMAIN", "greenhillacademy.ac.ug"
+).lower()
 
 
 class GreenHillTokenAuthentication(authentication.BaseAuthentication):
@@ -67,12 +67,12 @@ class GreenHillTokenAuthentication(authentication.BaseAuthentication):
                 "The token does not carry an email address."
             )
 
-        # Only people auth has granted access to ISMP may get in. Checked
-        # before get_or_create so refused users never get an ISMP account.
-        systems = claims.get("authorized_systems") or []
-        if ISMP_SYSTEM_NAME not in systems:
+        # Only GreenHill email addresses may use ISMP. The "@" is part of the
+        # check so look-alikes such as x@evilgreenhillacademy.ac.ug are refused.
+        # Checked before get_or_create so refused people get no ISMP account.
+        if not email.endswith("@" + ALLOWED_EMAIL_DOMAIN):
             raise exceptions.PermissionDenied(
-                "Your account does not have access to this system."
+                "Only GreenHill email addresses may use this system."
             )
 
         User = get_user_model()
