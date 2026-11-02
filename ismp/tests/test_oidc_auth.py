@@ -31,7 +31,7 @@ class SystemAccessTests(TestCase):
     def test_user_with_ismp_access_is_let_in(self, mock_get):
         mock_get.return_value = _fake_userinfo({
             "email": "allowed@greenhillacademy.ac.ug",
-            "authorized_systems": ["Incident ServiceManagement"],
+            "authorized_systems": ["Incident Service Management"],
         })
         user, _token = self.auth.authenticate(self._request())
         self.assertEqual(user.email, "allowed@greenhillacademy.ac.ug")
