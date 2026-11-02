@@ -308,6 +308,10 @@ class Incident(models.Model):
     sla = models.CharField(max_length=100)
     sla_due_at = models.DateTimeField(null=True, blank=True)
     sla_escalation_episode = models.PositiveIntegerField(default=1)
+    sla_target_minutes = models.PositiveIntegerField(null=True, blank=True)
+    sla_clock_started_at = models.DateTimeField(null=True, blank=True)
+    sla_paused_at = models.DateTimeField(null=True, blank=True)
+    sla_remaining_seconds = models.PositiveIntegerField(null=True, blank=True)
     ticket_number = models.CharField(max_length=30, unique=True)
 
     status = models.CharField(
