@@ -1338,6 +1338,9 @@ class SLATarget(models.Model):
         choices=PRIORITY_CHOICES,
     )
     target_minutes = models.PositiveIntegerField()
+    # Warning window before the deadline. Null means "use the platform
+    # default", so existing rows keep the historical 60-minute behaviour.
+    at_risk_minutes = models.PositiveIntegerField(null=True, blank=True)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
