@@ -123,16 +123,26 @@ python manage.py check_sla_escalations
 ```
 
 The check creates one `AT_RISK` event when an active Incident's deadline is
-within 60 minutes and one `BREACHED` event when its deadline has passed.
-Repeated checks are safe; an alert is created once per supervisor and event.
-If a supervisor notification cannot be created, the event remains pending
-notification and a later check retries it.
+within its at-risk window and one `BREACHED` event when its deadline has passed.
+The at-risk window defaults to 60 minutes and is configurable per category and
+priority through `at_risk_minutes` on the Incident's active `SLATarget`
+(`POST`/`PATCH /api/v1/sla-targets/`). An empty `at_risk_minutes` keeps the
+60-minute default, and it must be greater than zero and lower than the target's
+`target_minutes`. Repeated checks are safe; an alert is created once per
+recipient and event.
+
+Recipients are the active Department Supervisors of the Incident's campus and
+department, its assigned resolver, and its suggested resolvers. Inactive
+accounts are skipped and a user reached through more than one of those routes is
+notified once. If no recipient can be notified, the event remains pending
+notification and a later check retries it; acknowledging an event stops further
+reminders for it.
 
 Run this command periodically from the deployment platform's scheduler,
 using the same application image and database environment as the web process.
-A five-minute interval is recommended so the 60-minute at-risk window is
-checked regularly. The current Docker Compose and CI configurations do not
-configure a recurring scheduler; production deployment must provide one.
+A five-minute interval is recommended so the at-risk window is checked
+regularly. The current Docker Compose and CI configurations do not configure a
+recurring scheduler; production deployment must provide one.
 
 If the platform has no scheduler, run the evaluator as a long-lived process
 instead. It runs `check_sla_escalations` every five minutes by default and keeps
