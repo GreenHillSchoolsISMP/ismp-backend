@@ -23,8 +23,8 @@ AUTH_ISSUER = os.environ.get(
 
 CACHE_SECONDS = int(os.environ.get("AUTH_TOKEN_CACHE_SECONDS", "60"))
 
-# The name auth uses for ISMP inside each user's authorized_systems list.
-ISMP_SYSTEM_NAME = os.environ.get("ISMP_SYSTEM_NAME", "Incident ServiceManagement")
+# The exact name auth uses for ISMP inside each user's authorized_systems list.
+ISMP_SYSTEM_NAME = os.environ.get("ISMP_SYSTEM_NAME", "Incident Service Management")
 
 
 class GreenHillTokenAuthentication(authentication.BaseAuthentication):
