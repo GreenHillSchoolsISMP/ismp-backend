@@ -22,6 +22,7 @@ from rest_framework import serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp.oidc_auth import ISMPBearerRequired
 from ismp.campus_queue import (
     CanViewCampusQueue,
     _apply_assignment,
@@ -90,7 +91,7 @@ QueueSummarySerializer = inline_serializer(
 
 
 class QueueSummaryView(APIView):
-    permission_classes = [CanViewCampusQueue]
+    permission_classes = [ISMPBearerRequired, CanViewCampusQueue]
 
     @extend_schema(
         tags=["Tickets"],

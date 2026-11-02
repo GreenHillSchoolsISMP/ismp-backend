@@ -11,6 +11,9 @@ SECRET_KEY = os.environ.get(
 )
 
 DEBUG = os.environ.get("DJANGO_DEBUG", "True").lower() == "true"
+ISMP_AUTH_ENFORCED = os.environ.get(
+    "ISMP_AUTH_ENFORCED", "false"
+).strip().lower() in {"1", "true", "yes", "on"}
 
 if not SECRET_KEY:
     raise ValueError("DJANGO_SECRET_KEY must be set in production.")
@@ -193,6 +196,7 @@ CORS_ALLOWED_ORIGINS = [
         "http://localhost:5173,http://127.0.0.1:5173,"
         "http://localhost:5174,http://127.0.0.1:5174,"
         "http://localhost:8080,"
+        "https://ismp-frontend-1.onrender.com,"
         "https://ismp-frontend.onrender.com",
     ).split(",")
     if origin.strip()
@@ -215,9 +219,13 @@ REST_FRAMEWORK = {
     "DEFAULT_RENDERER_CLASSES": [
         "rest_framework.renderers.JSONRenderer",
     ],
-        "DEFAULT_AUTHENTICATION_CLASSES": [
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "ismp.oidc_auth.ConditionalGreenHillTokenAuthentication",
         "rest_framework.authentication.SessionAuthentication",
         "ismp.oidc_auth.GreenHillTokenAuthentication",
+    ],
+    "DEFAULT_PERMISSION_CLASSES": [
+        "ismp.oidc_auth.ISMPBearerRequired",
     ],
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "NUM_PROXIES": int(os.environ.get("THROTTLE_NUM_PROXIES", "1")),

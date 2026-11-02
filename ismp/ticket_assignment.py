@@ -22,6 +22,7 @@ from rest_framework import serializers, status
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from ismp.oidc_auth import ISMPBearerRequired
 from django.db.models import Count, Q
 
 from ismp.audit import record_audit, record_status_change
@@ -163,7 +164,7 @@ def _start_work(kind, ticket, actor, now):
     return True
 
 class TicketAssignmentBaseView(APIView):
-    permission_classes = [CanAssignTickets]
+    permission_classes = [ISMPBearerRequired, CanAssignTickets]
 
     def _find(self, request, ticket_number):
         _, scope = get_queue_scope(request.user)
@@ -194,7 +195,7 @@ class ReassignTicketSerializer(serializers.Serializer):
 
 
 class ReassignTicketBaseView(TicketAssignmentBaseView):
-    permission_classes = [CanReassignTickets]
+    permission_classes = [ISMPBearerRequired, CanReassignTickets]
 
     def _find(self, request, ticket_number):
         _, scope = get_queue_scope(request.user)

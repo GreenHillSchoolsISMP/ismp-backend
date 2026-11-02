@@ -23,6 +23,7 @@ from rest_framework.permissions import SAFE_METHODS, BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp.oidc_auth import ISMPBearerRequired
 from ismp.campus_queue import ROLE_OFFICER, get_queue_scope
 from ismp.models import WorkNote
 from ismp.ticket_status import KIND_INCIDENT, find_ticket
@@ -75,7 +76,7 @@ class WorkNoteSerializer(serializers.ModelSerializer):
 
 
 class TicketWorkNoteView(APIView):
-    permission_classes = [CanUseWorkNotes]
+    permission_classes = [ISMPBearerRequired, CanUseWorkNotes]
 
     def _find_ticket(self, request, ticket_number):
         _, scope = get_queue_scope(request.user)

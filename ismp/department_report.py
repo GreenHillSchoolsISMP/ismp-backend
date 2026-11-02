@@ -14,6 +14,7 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp.oidc_auth import ISMPBearerRequired
 from ismp.campus_queue import ROLE_SUPERVISOR, get_queue_scope
 from ismp.executive_report import parse_period, period_filter
 from ismp.models import Incident, ServiceRequest
@@ -225,7 +226,7 @@ def _item_statistics(queryset, status_choices, category_field, sla=None):
 
 
 class DepartmentReportView(APIView):
-    permission_classes = [CanViewDepartmentReport]
+    permission_classes = [ISMPBearerRequired, CanViewDepartmentReport]
 
     @extend_schema(
         tags=["Department Reports"],

@@ -11,8 +11,13 @@ import os
 
 import requests
 from django.contrib.auth import get_user_model
+from django.conf import settings
 from django.core.cache import cache
+from django.db import IntegrityError, transaction
 from rest_framework import authentication, exceptions
+from rest_framework.permissions import BasePermission, IsAdminUser
+
+from ismp.models import UserProfile
 
 AUTH_ISSUER = os.environ.get(
     "AUTH_ISSUER",
@@ -21,10 +26,157 @@ AUTH_ISSUER = os.environ.get(
 
 CACHE_SECONDS = int(os.environ.get("AUTH_TOKEN_CACHE_SECONDS", "60"))
 
-# Anyone with an email at this domain may use ISMP. ISMP decides roles itself.
+# The domain check is an additional account restriction; system grants decide access.
 ALLOWED_EMAIL_DOMAIN = os.environ.get(
     "ALLOWED_EMAIL_DOMAIN", "greenhillacademy.ac.ug"
 ).lower()
+ISMP_SYSTEM_NAME = "Incident Service Management"
+
+
+class ISMPBearerRequired(BasePermission):
+    message = "Sign in with GreenHill Auth to access ISMP."
+
+    def has_permission(self, request, view):
+        if not settings.ISMP_AUTH_ENFORCED:
+            return True
+        return bool(
+            request.user
+            and request.user.is_authenticated
+            and request.auth
+        )
+
+
+class ISMPStaffWriteRequired(ISMPBearerRequired):
+    def has_permission(self, request, view):
+        if request.method in {"GET", "HEAD", "OPTIONS"}:
+            return True
+        return super().has_permission(request, view)
+
+
+class ISMPAdminRequired(IsAdminUser):
+    def has_permission(self, request, view):
+        if not settings.ISMP_AUTH_ENFORCED:
+            return super().has_permission(request, view)
+        if not ISMPBearerRequired().has_permission(request, view):
+            return False
+        user = request.user
+        if user.is_superuser or user.is_staff:
+            return True
+        try:
+            return user.profile.role == "Administrator"
+        except UserProfile.DoesNotExist:
+            return False
+
+
+class ConditionalGreenHillTokenAuthentication(authentication.BaseAuthentication):
+    def authenticate(self, request):
+        if not settings.ISMP_AUTH_ENFORCED:
+            return None
+        return GreenHillTokenAuthentication().authenticate(request)
+
+
+def _linked_ismp_user(claims, email):
+    authorized_systems = claims.get("authorized_systems")
+    if (
+        not isinstance(authorized_systems, list)
+        or ISMP_SYSTEM_NAME not in authorized_systems
+    ):
+        raise exceptions.PermissionDenied("You don't have access to ISMP.")
+
+    raw_subject = claims.get("sub")
+    subject = raw_subject.strip() if isinstance(raw_subject, str) else ""
+    if not subject or len(subject) > 255:
+        raise exceptions.AuthenticationFailed(
+            "The sign-in token does not carry an account identifier."
+        )
+
+    try:
+        with transaction.atomic():
+            return _link_auth_subject(claims, email, subject)
+    except IntegrityError:
+        profile = (
+            UserProfile.objects.select_related("user")
+            .filter(auth_subject=subject)
+            .first()
+        )
+        if profile is None or profile.user.email.lower() != email:
+            raise exceptions.PermissionDenied(
+                "The Auth account cannot be linked to one ISMP profile."
+            )
+        if not profile.user.is_active:
+            raise exceptions.AuthenticationFailed("Account is inactive.")
+        return profile.user
+
+
+def _link_auth_subject(claims, email, subject):
+    User = get_user_model()
+    matches = list(
+        User.objects.select_for_update().filter(email__iexact=email)[:2]
+    )
+    if len(matches) > 1:
+        raise exceptions.PermissionDenied(
+            "The Auth account cannot be linked to one ISMP profile."
+        )
+
+    profile = (
+        UserProfile.objects.select_for_update()
+        .select_related("user")
+        .filter(auth_subject=subject)
+        .first()
+    )
+    if profile is not None:
+        user = profile.user
+        if matches and matches[0].pk != user.pk:
+            raise exceptions.PermissionDenied(
+                "The Auth account cannot be linked to one ISMP profile."
+            )
+        if user.email != email:
+            user.email = email
+            user.save(update_fields=["email"])
+    else:
+        user = matches[0] if matches else None
+        if user is None:
+            user, created = User.objects.get_or_create(
+                username=email,
+                defaults={"email": email},
+            )
+            user = User.objects.select_for_update().get(pk=user.pk)
+            if not created and user.email.lower() != email:
+                raise exceptions.PermissionDenied(
+                    "The Auth account cannot be linked to one ISMP profile."
+                )
+
+        profile = (
+            UserProfile.objects.select_for_update()
+            .filter(user=user)
+            .first()
+        )
+        if profile is None:
+            profile = UserProfile(user=user)
+        if profile.auth_subject and profile.auth_subject != subject:
+            raise exceptions.PermissionDenied(
+                "The ISMP profile is already linked to another Auth account."
+            )
+        profile.auth_subject = subject
+        if not profile.full_name:
+            name = claims.get("name")
+            if not isinstance(name, str) or not name.strip():
+                parts = (
+                    claims.get("given_name", ""),
+                    claims.get("family_name", ""),
+                )
+                name = " ".join(
+                    part for part in parts if isinstance(part, str)
+                )
+            profile.full_name = name.strip()[:150]
+        if profile.pk is None:
+            profile.save()
+        else:
+            profile.save(update_fields=["auth_subject", "full_name"])
+
+    if not user.is_active:
+        raise exceptions.AuthenticationFailed("Account is inactive.")
+    return user
 
 
 class GreenHillTokenAuthentication(authentication.BaseAuthentication):
@@ -61,7 +213,8 @@ class GreenHillTokenAuthentication(authentication.BaseAuthentication):
             claims = response.json()
             cache.set(cache_key, claims, CACHE_SECONDS)
 
-        email = (claims.get("email") or "").strip().lower()
+        raw_email = claims.get("email")
+        email = raw_email.strip().lower() if isinstance(raw_email, str) else ""
         if not email:
             raise exceptions.AuthenticationFailed(
                 "The token does not carry an email address."
@@ -75,13 +228,16 @@ class GreenHillTokenAuthentication(authentication.BaseAuthentication):
                 "Only GreenHill email addresses may use this system."
             )
 
-        User = get_user_model()
-        user, _created = User.objects.get_or_create(
-            username=email,
-            defaults={"email": email},
-        )
-        if not user.is_active:
-            raise exceptions.AuthenticationFailed("Account is inactive.")
+        if settings.ISMP_AUTH_ENFORCED:
+            user = _linked_ismp_user(claims, email)
+        else:
+            User = get_user_model()
+            user, _created = User.objects.get_or_create(
+                username=email,
+                defaults={"email": email},
+            )
+            if not user.is_active:
+                raise exceptions.AuthenticationFailed("Account is inactive.")
 
         return (user, token)
 
