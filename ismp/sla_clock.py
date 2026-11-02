@@ -92,3 +92,42 @@ def change_priority_clock(incident, new_priority, now, calendar=None):
         "sla_clock_started_at": now,
         "sla_remaining_seconds": target * 60,
     }
+
+def transition_clock(incident, old_status, new_status, now, calendar=None):
+    """Clock changes for an incident moving from one status to another.
+
+    * leaving Resolved for an active status is a reopen: a fresh clock
+    * entering Resolved or Closed stops the clock; if it was paused, the
+      deadline is rebuilt from the time left, so compliance compares the
+      resolution with the right deadline
+    * entering Pending or Pending Parts pauses; leaving them resumes
+    """
+    if old_status == "RESOLVED" and new_status not in STOPPING_STATUSES:
+        clock = start_clock(
+            incident.category_id, incident.priority, now, calendar
+        )
+        if new_status in PAUSING_STATUSES and clock["sla_due_at"] is not None:
+            clock["sla_paused_at"] = now
+            clock["sla_remaining_seconds"] = clock["sla_target_minutes"] * 60
+        return clock
+
+    if new_status in STOPPING_STATUSES:
+        if old_status in STOPPING_STATUSES or incident.sla_paused_at is None:
+            return {}
+        changes = {"sla_paused_at": None, "sla_remaining_seconds": None}
+        if incident.sla_remaining_seconds:
+            calendar = calendar or load_calendar()
+            changes["sla_due_at"] = add_working_time(
+                now,
+                timedelta(seconds=incident.sla_remaining_seconds),
+                calendar,
+            )
+        return changes
+
+    if new_status in PAUSING_STATUSES and old_status not in PAUSING_STATUSES:
+        return pause_clock(incident, now, calendar)
+
+    if old_status in PAUSING_STATUSES and new_status not in PAUSING_STATUSES:
+        return resume_clock(incident, now, calendar)
+
+    return {}

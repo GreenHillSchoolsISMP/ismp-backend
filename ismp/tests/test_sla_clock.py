@@ -10,6 +10,7 @@ from ismp.sla_clock import (
     pause_clock,
     resume_clock,
     start_clock,
+    transition_clock,
 )
 
 KAMPALA = ZoneInfo("Africa/Kampala")
@@ -163,3 +164,116 @@ class ChangePriorityTests(TestCase):
         changed = change_priority_clock(ticket, "P9", at(2026, 11, 3, 9))
 
         self.assertIsNone(changed["sla_due_at"])
+
+class TransitionClockTests(TestCase):
+    def setUp(self):
+        category = Category.objects.create(name="Plumbing")
+        clock = start_clock(category.pk, "P1", at(2026, 11, 2, 8))
+        self.ticket = incident(clock, category.pk)  # due Monday 12:30
+        self.ticket.priority = "P1"
+
+    def paused_at(self, moment):
+        self.ticket.__dict__.update(pause_clock(self.ticket, moment))
+
+    def test_entering_pending_pauses_the_clock(self):
+        changes = transition_clock(
+            self.ticket, "IN_PROGRESS", "PENDING", at(2026, 11, 2, 9)
+        )
+
+        self.assertEqual(changes["sla_remaining_seconds"], 3 * 3600)
+        self.assertEqual(changes["sla_paused_at"], at(2026, 11, 2, 9))
+
+    def test_moving_between_the_two_pending_statuses_changes_nothing(self):
+        self.paused_at(at(2026, 11, 2, 9))
+
+        self.assertEqual(
+            transition_clock(
+                self.ticket, "PENDING", "PENDING_PARTS", at(2026, 11, 2, 10)
+            ),
+            {},
+        )
+
+    def test_leaving_pending_resumes_the_clock(self):
+        self.paused_at(at(2026, 11, 2, 9))
+
+        changes = transition_clock(
+            self.ticket, "PENDING", "IN_PROGRESS", at(2026, 11, 3, 8)
+        )
+
+        self.assertEqual(changes["sla_due_at"], at(2026, 11, 3, 11, 30))
+        self.assertIsNone(changes["sla_paused_at"])
+
+    def test_ordinary_moves_change_nothing(self):
+        self.assertEqual(
+            transition_clock(
+                self.ticket, "OPEN", "IN_PROGRESS", at(2026, 11, 2, 9)
+            ),
+            {},
+        )
+
+    def test_resolving_a_running_ticket_leaves_the_deadline_alone(self):
+        self.assertEqual(
+            transition_clock(
+                self.ticket, "IN_PROGRESS", "RESOLVED", at(2026, 11, 2, 11)
+            ),
+            {},
+        )
+
+    def test_resolving_a_paused_ticket_with_time_left_is_on_time(self):
+        self.paused_at(at(2026, 11, 2, 9))
+        resolved_at = at(2026, 11, 3, 8)
+
+        changes = transition_clock(
+            self.ticket, "PENDING", "RESOLVED", resolved_at
+        )
+
+        self.assertIsNone(changes["sla_paused_at"])
+        self.assertEqual(changes["sla_due_at"], at(2026, 11, 3, 11, 30))
+        self.assertLessEqual(resolved_at, changes["sla_due_at"])
+
+    def test_resolving_a_paused_overdue_ticket_keeps_it_breached(self):
+        self.paused_at(at(2026, 11, 2, 15))
+
+        changes = transition_clock(
+            self.ticket, "PENDING", "RESOLVED", at(2026, 11, 3, 9)
+        )
+
+        self.assertNotIn("sla_due_at", changes)
+        self.assertIsNone(changes["sla_paused_at"])
+
+    def test_reopening_starts_a_fresh_clock(self):
+        changes = transition_clock(
+            self.ticket, "RESOLVED", "IN_PROGRESS", at(2026, 11, 3, 9)
+        )
+
+        self.assertEqual(changes["sla_due_at"], at(2026, 11, 3, 14, 30))
+        self.assertEqual(changes["sla_clock_started_at"], at(2026, 11, 3, 9))
+        self.assertIsNone(changes["sla_paused_at"])
+
+    def test_reopening_straight_into_pending_starts_paused(self):
+        changes = transition_clock(
+            self.ticket, "RESOLVED", "PENDING", at(2026, 11, 3, 9)
+        )
+
+        self.assertEqual(changes["sla_paused_at"], at(2026, 11, 3, 9))
+        self.assertEqual(changes["sla_remaining_seconds"], 240 * 60)
+
+    def test_resolved_to_closed_changes_nothing(self):
+        self.assertEqual(
+            transition_clock(
+                self.ticket, "RESOLVED", "CLOSED", at(2026, 11, 3, 9)
+            ),
+            {},
+        )
+
+    def test_a_ticket_without_a_deadline_is_left_alone(self):
+        bare = incident({}, None)
+        bare.priority = "P1"
+
+        self.assertEqual(
+            transition_clock(bare, "OPEN", "PENDING", at(2026, 11, 2, 9)), {}
+        )
+        self.assertEqual(
+            transition_clock(bare, "PENDING", "RESOLVED", at(2026, 11, 2, 9)),
+            {},
+        )

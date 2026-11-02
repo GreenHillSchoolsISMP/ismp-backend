@@ -15,11 +15,14 @@ from ismp.models import (
     Service,
     ServiceCategory,
     ServiceRequest,
+    SlaDefaultTarget,
     SLATarget,
     Subcategory,
     TicketAuditEntry,
     UserProfile,
 )
+from ismp.sla_calendar import add_working_time
+from ismp.sla_config import load_calendar
 from ismp.ticket_status import KIND_INCIDENT
 
 User = get_user_model()
@@ -150,14 +153,17 @@ class TicketPriorityChangeTests(APITestCase):
         self.assertTrue(
             IncidentSlaEscalation.objects.filter(pk=previous_event.pk).exists()
         )
+        calendar = load_calendar()
+        budget = timedelta(minutes=target.target_minutes)
         self.assertGreaterEqual(
             incident.sla_due_at,
-            before_change + timedelta(minutes=target.target_minutes),
+            add_working_time(before_change, budget, calendar),
         )
         self.assertLessEqual(
             incident.sla_due_at,
-            after_change + timedelta(minutes=target.target_minutes),
+            add_working_time(after_change, budget, calendar),
         )
+        self.assertEqual(incident.sla_target_minutes, 90)
         self.assertEqual(response.data["field"], "priority")
         self.assertEqual(response.data["priority"], "P1")
         self.assertEqual(response.data["sla_due_at"], incident.sla_due_at)
@@ -173,7 +179,7 @@ class TicketPriorityChangeTests(APITestCase):
         self.assertEqual(entry.reason, "Urgent work needs attention")
         self.assertIsNotNone(entry.created_at)
 
-    def test_incident_without_new_priority_target_clears_old_deadline(self):
+    def test_incident_without_category_target_uses_the_default(self):
         incident = self.make_incident(
             sla_due_at=timezone.now() + timedelta(days=1)
         )
@@ -183,7 +189,22 @@ class TicketPriorityChangeTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         incident.refresh_from_db()
         self.assertEqual(incident.priority, "P2")
+        # No P2 target for this category, so the default (480 minutes) applies.
+        self.assertEqual(incident.sla_target_minutes, 480)
+        self.assertIsNotNone(incident.sla_due_at)
+
+    def test_incident_with_no_target_and_no_default_clears_old_deadline(self):
+        SlaDefaultTarget.objects.filter(priority="P2").delete()
+        incident = self.make_incident(
+            sla_due_at=timezone.now() + timedelta(days=1)
+        )
+
+        response = self.change_value(incident, "P2")
+
+        self.assertEqual(response.status_code, 200)
+        incident.refresh_from_db()
         self.assertIsNone(incident.sla_due_at)
+        self.assertIsNone(incident.sla_target_minutes)
 
     def test_service_request_changes_urgency_without_changing_fulfilment_target(
         self,

@@ -10,7 +10,7 @@ from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import serializers, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
-
+from ismp.sla_clock import change_priority_clock
 from ismp.audit import record_audit
 from ismp.campus_queue import get_queue_scope
 from ismp.models import (
@@ -135,15 +135,8 @@ class TicketPriorityChangeView(APIView):
         }
         with transaction.atomic():
             if kind == KIND_INCIDENT:
-                target = SLATarget.objects.filter(
-                    category_id=ticket.category_id,
-                    priority=new_value,
-                    is_active=True,
-                ).first()
-                update_values["sla_due_at"] = (
-                    now + timedelta(minutes=target.target_minutes)
-                    if target is not None
-                    else None
+                update_values.update(
+                    change_priority_clock(ticket, new_value, now)
                 )
                 update_values["sla_escalation_episode"] = (
                     F("sla_escalation_episode") + 1

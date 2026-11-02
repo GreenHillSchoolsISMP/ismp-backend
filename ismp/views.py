@@ -47,6 +47,7 @@ from ismp.idempotency import (
     request_fingerprint,
 )
 from ismp.malware_scanning import MalwareScannerUnavailable
+from ismp.sla_clock import start_clock
 from ismp.services import (
     determine_priority_and_sla,
     generate_ticket_number,
@@ -719,18 +720,9 @@ class IncidentSubmissionView(APIView):
 
         priority, sla = determine_priority_and_sla(subcategory)
 
-        # Find the active SLA target for this incident's category and priority.
-        sla_target = SLATarget.objects.filter(
-            category=category,
-            priority=priority,
-            is_active=True,
-        ).first()
-
-        sla_due_at = (
-            timezone.now() + timedelta(minutes=sla_target.target_minutes)
-            if sla_target is not None
-            else None
-        )
+        # Start the SLA clock in working time: the category's own target,
+        # otherwise the default for the priority.
+        sla_clock = start_clock(category.pk, priority, timezone.now())
 
         # Route the incident to the destination campus when a rule matches.
         # The responsible department remains the one selected above.
@@ -757,7 +749,7 @@ class IncidentSubmissionView(APIView):
             campus=destination_campus or source_campus,
             priority=priority,
             sla=sla,
-            sla_due_at=sla_due_at,
+            **sla_clock,
             ticket_number=generate_ticket_number(),
             source="public" if is_public else "portal",
             consent_at=timezone.now() if consent_given else None,

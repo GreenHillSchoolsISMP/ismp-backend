@@ -34,6 +34,7 @@ class Command(BaseCommand):
                 deleted_at__isnull=True,
                 sla_due_at__isnull=False,
                 status__in=active_statuses,
+                sla_paused_at__isnull=True,
             )
             .order_by("pk")
             .values_list("pk", flat=True)
@@ -56,6 +57,7 @@ class Command(BaseCommand):
                             deleted_at__isnull=True,
                             sla_due_at__isnull=False,
                             status__in=active_statuses,
+                            sla_paused_at__isnull=True,
                         )
                         .first()
                     )

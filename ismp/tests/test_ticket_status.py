@@ -2,10 +2,10 @@ from datetime import timedelta
 
 from django.contrib.auth import get_user_model
 from django.urls import reverse
-from rest_framework.test import APITestCase
 from django.utils import timezone
-from ismp.accounts import DEMO_USERNAME
+from rest_framework.test import APITestCase
 
+from ismp.accounts import DEMO_USERNAME
 from ismp.models import (
     Campus,
     Category,
@@ -13,13 +13,15 @@ from ismp.models import (
     Incident,
     IncidentSlaEscalation,
     Notification,
-    SLATarget,
     ServiceRequest,
+    SlaDefaultTarget,
+    SLATarget,
     Subcategory,
     TicketAuditEntry,
     UserProfile,
-    TicketAuditEntry
 )
+from ismp.sla_calendar import add_working_time
+from ismp.sla_config import load_calendar
 
 User = get_user_model()
 
@@ -269,17 +271,20 @@ class TicketStatusUpdateTests(APITestCase):
         self.assertEqual(incident.status, "IN_PROGRESS")
         self.assertIsNone(incident.resolved_at)
         self.assertEqual(incident.sla_escalation_episode, 2)
+        calendar = load_calendar()
+        budget = timedelta(minutes=target.target_minutes)
         self.assertGreaterEqual(
             incident.sla_due_at,
-            before_reopening + timedelta(minutes=target.target_minutes),
+            add_working_time(before_reopening, budget, calendar),
         )
         self.assertLessEqual(
             incident.sla_due_at,
-            after_reopening + timedelta(minutes=target.target_minutes),
+            add_working_time(after_reopening, budget, calendar),
         )
+        self.assertEqual(incident.sla_target_minutes, 90)
         self.assertEqual(
-            incident.sla_due_at - incident.updated_at,
-            timedelta(minutes=target.target_minutes),
+            incident.sla_due_at,
+            add_working_time(incident.updated_at, budget, calendar),
         )
         previous_event.refresh_from_db()
         self.assertEqual(previous_event.episode, 1)
@@ -292,7 +297,7 @@ class TicketStatusUpdateTests(APITestCase):
             IncidentSlaEscalation.objects.filter(pk=previous_event.pk).exists()
         )
 
-    def test_reopening_incident_without_active_sla_target_clears_old_deadline(
+    def test_reopening_incident_with_inactive_target_uses_the_default(
         self,
     ):
         SLATarget.objects.create(
@@ -314,8 +319,57 @@ class TicketStatusUpdateTests(APITestCase):
 
         self.assertEqual(response.status_code, 200)
         incident.refresh_from_db()
-        self.assertIsNone(incident.sla_due_at)
+        # The inactive target is ignored; the P3 default (1440) applies.
+        self.assertEqual(incident.sla_target_minutes, 1440)
+        self.assertIsNotNone(incident.sla_due_at)
         self.assertEqual(incident.sla_escalation_episode, 2)
+
+    def test_reopening_with_no_target_and_no_default_clears_the_deadline(self):
+        SlaDefaultTarget.objects.filter(priority="P3").delete()
+        incident = self.make_incident(
+            status="RESOLVED",
+            resolved_at=timezone.now(),
+            sla_due_at=timezone.now() + timedelta(days=3),
+        )
+
+        response = self.patch(incident.ticket_number, status="IN_PROGRESS")
+
+        self.assertEqual(response.status_code, 200)
+        incident.refresh_from_db()
+        self.assertIsNone(incident.sla_due_at)
+
+    def test_moving_to_pending_parts_pauses_the_sla_clock(self):
+        incident = self.make_incident(
+            status="IN_PROGRESS",
+            sla_due_at=timezone.now() + timedelta(days=3),
+        )
+
+        response = self.patch(
+            incident.ticket_number,
+            status="PENDING_PARTS",
+            hold_reason="Waiting for parts",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        incident.refresh_from_db()
+        self.assertIsNotNone(incident.sla_paused_at)
+        self.assertIsNotNone(incident.sla_remaining_seconds)
+
+    def test_leaving_pending_resumes_the_sla_clock(self):
+        incident = self.make_incident(
+            status="PENDING_PARTS",
+            sla_due_at=timezone.now() - timedelta(days=1),
+            sla_paused_at=timezone.now(),
+            sla_remaining_seconds=3600,
+        )
+
+        response = self.patch(incident.ticket_number, status="IN_PROGRESS")
+
+        self.assertEqual(response.status_code, 200)
+        incident.refresh_from_db()
+        self.assertIsNone(incident.sla_paused_at)
+        self.assertIsNone(incident.sla_remaining_seconds)
+        self.assertGreater(incident.sla_due_at, timezone.now())
 
     def test_other_statuses_are_rejected(self):
         incident = self.make_incident()

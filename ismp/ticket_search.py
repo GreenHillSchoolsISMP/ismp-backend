@@ -214,14 +214,17 @@ def _sla_state_q(states, now):
     active = Q(status__in=ACTIVE_INCIDENT_STATUSES)
     due = Q(sla_due_at__isnull=False)
     on_time = Q(sla_due_at__gte=now)
+    running = Q(sla_paused_at__isnull=True)
+    paused = Q(sla_paused_at__isnull=False)
     clauses = {
-        "BREACHED": active & due & Q(sla_due_at__lt=now),
-        "AT_RISK": active & on_time & Q(esc_at_risk=True),
-        "ON_TRACK": active & on_time & Q(esc_at_risk=False),
+        "BREACHED": active & running & due & Q(sla_due_at__lt=now),
+        "AT_RISK": active & running & on_time & Q(esc_at_risk=True),
+        "ON_TRACK": active
+        & ((running & on_time & Q(esc_at_risk=False)) | paused),
         "NO_SLA": active & Q(sla_due_at__isnull=True),
+
     }
     return _any(clauses[state] for state in states)
-
 
 def _escalation_tier_q(tiers):
     active = Q(status__in=ACTIVE_INCIDENT_STATUSES)
@@ -385,6 +388,8 @@ def sla_state(incident, now):
         return None
     if incident.sla_due_at is None:
         return "NO_SLA"
+    if incident.sla_paused_at is not None:
+        return "ON_TRACK"
     if incident.sla_due_at < now:
         return "BREACHED"
     return "AT_RISK" if incident.esc_at_risk else "ON_TRACK"
