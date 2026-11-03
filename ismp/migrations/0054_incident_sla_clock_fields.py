@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('ismp', '0051_seed_sla_configuration'),
+        ('ismp', '0053_seed_sla_configuration'),
     ]
 
     operations = [

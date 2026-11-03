@@ -9,7 +9,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('ismp', '0049_ticket_search_gin_indexes'),
+        ('ismp', '0051_userprofile_auth_subject'),
     ]
 
     operations = [

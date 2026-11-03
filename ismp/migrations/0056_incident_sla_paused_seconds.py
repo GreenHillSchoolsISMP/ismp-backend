@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('ismp', '0053_default_targets_in_working_days'),
+        ('ismp', '0055_default_targets_in_working_days'),
     ]
 
     operations = [

@@ -46,7 +46,7 @@ def seed(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('ismp', '0050_slaconfiguration_sladefaulttarget_slaholiday_and_more'),
+        ('ismp', '0052_slaconfiguration_sladefaulttarget_slaholiday_and_more'),
     ]
 
     operations = [

@@ -25,7 +25,7 @@ def to_hours(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('ismp', '0052_incident_sla_clock_fields'),
+        ('ismp', '0054_incident_sla_clock_fields'),
     ]
 
     operations = [
