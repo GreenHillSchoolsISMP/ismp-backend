@@ -63,7 +63,7 @@ class SeededConfigurationTests(TestCase):
             SlaDefaultTarget.objects.values_list("priority", "target_minutes")
         )
         self.assertEqual(
-            targets, {"P1": 240, "P2": 480, "P3": 1440, "P4": 4320}
+            targets, {"P1": 240, "P2": 480, "P3": 450, "P4": 1350}
         )
 
     def test_time_zone_is_kampala(self):

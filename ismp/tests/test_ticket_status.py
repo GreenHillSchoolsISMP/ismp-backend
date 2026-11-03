@@ -360,7 +360,7 @@ class TicketStatusUpdateTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         incident.refresh_from_db()
         # The inactive target is ignored; the P3 default (1440) applies.
-        self.assertEqual(incident.sla_target_minutes, 1440)
+        self.assertEqual(incident.sla_target_minutes, 450)
         self.assertIsNotNone(incident.sla_due_at)
         self.assertEqual(incident.sla_escalation_episode, 2)
 

@@ -27,9 +27,33 @@ def incident(clock, category_id=None):
         "sla_due_at": None,
         "sla_paused_at": None,
         "sla_remaining_seconds": None,
+        "sla_paused_seconds": 0,
     }
     values.update(clock)
     return SimpleNamespace(**values)
+
+class MultiplePauseCycleTests(TestCase):
+    def test_two_pause_cycles_keep_the_right_deadline_and_total(self):
+        category = Category.objects.create(name="Plumbing")
+        ticket = incident(
+            start_clock(category.pk, "P1", at(2026, 11, 2, 8)), category.pk
+        )  # due Monday 12:30
+
+        ticket.__dict__.update(pause_clock(ticket, at(2026, 11, 2, 9)))
+        self.assertEqual(ticket.sla_remaining_seconds, 3 * 3600)
+        ticket.__dict__.update(resume_clock(ticket, at(2026, 11, 3, 8)))
+        self.assertEqual(ticket.sla_due_at, at(2026, 11, 3, 11, 30))
+        self.assertEqual(ticket.sla_paused_seconds, 23 * 3600)
+
+        ticket.__dict__.update(pause_clock(ticket, at(2026, 11, 3, 11)))
+        self.assertEqual(ticket.sla_remaining_seconds, 30 * 60)
+        ticket.__dict__.update(resume_clock(ticket, at(2026, 11, 4, 9)))
+        self.assertEqual(ticket.sla_due_at, at(2026, 11, 4, 9, 30))
+        self.assertEqual(ticket.sla_paused_seconds, (23 + 22) * 3600)
+
+    def test_a_fresh_clock_resets_the_paused_total(self):
+        clock = start_clock(None, "P9", at(2026, 11, 2, 8))
+        self.assertEqual(clock["sla_paused_seconds"], 0)
 
 
 # 2 Nov 2026 is a Monday. The seeded week is 08:00-10:00, 10:30-13:00 and
@@ -45,8 +69,8 @@ class StartClockTests(TestCase):
     def test_a_default_target_is_used_when_the_category_has_none(self):
         clock = start_clock(self.plumbing.pk, "P3", at(2026, 11, 2, 8))
 
-        self.assertEqual(clock["sla_target_minutes"], 1440)
-        self.assertEqual(clock["sla_due_at"], at(2026, 11, 5, 9, 30))
+        self.assertEqual(clock["sla_target_minutes"], 450)
+        self.assertEqual(clock["sla_due_at"], at(2026, 11, 2, 17))
         self.assertEqual(clock["sla_clock_started_at"], at(2026, 11, 2, 8))
         self.assertIsNone(clock["sla_paused_at"])
 

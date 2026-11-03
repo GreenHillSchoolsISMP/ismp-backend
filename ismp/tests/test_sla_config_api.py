@@ -87,8 +87,8 @@ class ConfigReadTests(AdminApiTestCase):
             [
                 {"priority": "P1", "label": "Critical", "target_minutes": 240},
                 {"priority": "P2", "label": "High", "target_minutes": 480},
-                {"priority": "P3", "label": "Medium", "target_minutes": 1440},
-                {"priority": "P4", "label": "Low", "target_minutes": 4320},
+                {"priority": "P3", "label": "Medium", "target_minutes": 450},
+                {"priority": "P4", "label": "Low", "target_minutes": 1350},
             ],
         )
         self.assertEqual(len(data["working_hours"]), 7)
@@ -148,7 +148,7 @@ class DefaultTargetTests(AdminApiTestCase):
     url = "sla-config-default-targets"
 
     def payload(self, **minutes):
-        values = {"P1": 240, "P2": 480, "P3": 1440, "P4": 4320}
+        values = {"P1": 240, "P2": 480, "P3": 450, "P4": 1350}
         values.update(minutes)
         return [
             {"priority": p, "target_minutes": m} for p, m in values.items()
