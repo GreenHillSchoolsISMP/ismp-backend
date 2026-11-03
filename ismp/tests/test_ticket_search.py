@@ -1,6 +1,4 @@
 """Tests for ticket search and filters (Sprint 4, steps 1 and 2)."""
-
-import io
 import itertools
 from datetime import timedelta
 from unittest import skipUnless
@@ -22,7 +20,6 @@ from ismp.models import (
     Subcategory,
     UserProfile,
 )
-
 
 
 def search():
@@ -221,8 +218,9 @@ class TextSearchTests(SearchTestBase):
     @skipUnless(connection.vendor == "postgresql", "full-text search is PostgreSQL only")
     def test_postgres_search_can_use_the_gin_index(self):
         from django.db import connection as conn
-        from ismp.ticket_search import build_querysets, parse_search_params
+
         from ismp.campus_queue import get_queue_scope
+        from ismp.ticket_search import build_querysets, parse_search_params
 
         _, scope = get_queue_scope(self.admin)
         params = parse_search_params({"q": "printer"}, self.admin)
@@ -483,3 +481,59 @@ class PagingAndOrderingTests(SearchTestBase):
         self.assertEqual(body["page_size"], 25)
         self.assertEqual(len(body["results"]), 25)
         self.assertEqual(body["total_pages"], 2)
+
+class SlaClockFieldsTests(SearchTestBase):
+    def setUp(self):
+        now = timezone.now()
+        self.running = self.incident(
+            sla_due_at=now + timedelta(days=2), sla_target_minutes=1440
+        )
+        self.paused_late = self.incident(
+            status="PENDING_PARTS",
+            sla_due_at=now - timedelta(days=1),
+            sla_target_minutes=240,
+            sla_paused_at=now,
+            sla_remaining_seconds=3600,
+        )
+        self.no_sla = self.incident(sla_due_at=None)
+        self.client = self.login(self.supervisor)
+
+    def rows(self, query=""):
+        response = self.client.get(search() + query)
+        return {r["ticket_number"]: r for r in response.data["results"]}
+
+    def test_rows_carry_the_clock_fields(self):
+        rows = self.rows()
+
+        running = rows[self.running.ticket_number]
+        self.assertEqual(running["sla_clock"], "running")
+        self.assertEqual(running["sla_target_minutes"], 1440)
+        self.assertGreater(running["sla_remaining_minutes"], 0)
+        self.assertFalse(running["sla_paused"])
+
+        paused = rows[self.paused_late.ticket_number]
+        self.assertEqual(paused["sla_clock"], "paused")
+        self.assertTrue(paused["sla_paused"])
+        self.assertEqual(paused["sla_remaining_minutes"], 60)
+        self.assertEqual(paused["sla_percent_elapsed"], 75.0)
+
+        bare = rows[self.no_sla.ticket_number]
+        self.assertIsNone(bare["sla_clock"])
+        self.assertIsNone(bare["sla_remaining_minutes"])
+
+    def test_a_paused_overdue_ticket_is_not_breached(self):
+        breached = self.client.get(search() + "?sla_state=breached")
+        on_track = self.client.get(search() + "?sla_state=on_track")
+
+        self.assertNotIn(
+            self.paused_late.ticket_number,
+            [r["ticket_number"] for r in breached.data["results"]],
+        )
+        self.assertIn(
+            self.paused_late.ticket_number,
+            [r["ticket_number"] for r in on_track.data["results"]],
+        )
+        self.assertEqual(
+            self.rows()[self.paused_late.ticket_number]["sla_state"],
+            "ON_TRACK",
+        )
