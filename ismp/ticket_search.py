@@ -43,7 +43,6 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ismp.oidc_auth import ISMPBearerRequired
 from ismp.campus_queue import (
     STATUS_RANK,
     CanViewCampusQueue,
@@ -58,8 +57,9 @@ from ismp.campus_queue import (
     sort_items,
 )
 from ismp.models import IncidentSlaEscalation
+from ismp.oidc_auth import ISMPBearerRequired
 from ismp.sla_config import load_calendar
-from ismp.sla_display import NO_SLA_FIELDS, sla_display_fields
+from ismp.sla_display import sla_display_fields
 
 # Same set the SLA escalation queue uses: a resolved or closed ticket is no
 # longer running against its SLA. Kept here so this module stands alone; if

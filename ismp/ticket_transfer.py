@@ -20,8 +20,6 @@ audit entries, the suggested-resolver cleanup and the team notifications all
 run in one transaction and succeed or fail together.
 """
 
-from datetime import timedelta
-
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
@@ -47,7 +45,6 @@ from ismp.models import (
     Notification,
     Service,
     ServiceRequest,
-    SLATarget,
     Subcategory,
     TicketAuditEntry,
     UserProfile,
@@ -263,8 +260,10 @@ class TransferTicketSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     {
                         "category_id": [
+                            (
                             "The selected category does not belong to the "
                             "destination department."
+                )
                         ]
                     }
                 )
@@ -286,8 +285,10 @@ class TransferTicketSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     {
                         "subcategory_id": [
+                            (
                             "The selected subcategory does not belong to the "
                             "selected category."
+                )
                         ]
                     }
                 )
@@ -296,8 +297,10 @@ class TransferTicketSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {
                     "category_id": [
+                        (
                         "Choose a destination category belonging to the new "
                         "department."
+            )
                     ]
                 }
             )
@@ -330,8 +333,10 @@ class TransferTicketSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     {
                         "service_id": [
+                            (
                             "The selected service does not belong to the "
                             "destination department."
+                )
                         ]
                     }
                 )
@@ -340,8 +345,10 @@ class TransferTicketSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {
                     "service_id": [
+                        (
                         "Choose a destination service belonging to the new "
                         "department."
+            )
                     ]
                 }
             )

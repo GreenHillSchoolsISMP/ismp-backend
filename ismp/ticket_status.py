@@ -9,7 +9,7 @@ A ticket that has not started must be picked up or accepted by an officer
 before its status can be changed.
 """
 
-from datetime import timedelta
+
 
 from django.conf import settings
 from django.db import transaction
@@ -29,7 +29,7 @@ from ismp.audit import (
     validate_status_transition_reason,
 )
 from ismp.campus_queue import ROLE_OFFICER, get_queue_scope
-from ismp.models import Incident, ServiceRequest, SLATarget, UserProfile
+from ismp.models import Incident, ServiceRequest, UserProfile
 from ismp.oidc_auth import ISMPBearerRequired
 from ismp.sla_clock import transition_clock
 from ismp.sla_service import transition_service_clock
@@ -99,8 +99,10 @@ class TicketStatusUpdateSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {
                     "hold_reason": [
+                        (
                         "A hold reason can only be provided when putting "
                         "the ticket on hold."
+            )
                     ]
                 }
             )
