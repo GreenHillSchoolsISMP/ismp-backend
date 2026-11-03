@@ -1,7 +1,4 @@
 """Priority and urgency changes for Department Supervisors (DS-03)."""
-
-from datetime import timedelta
-
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone

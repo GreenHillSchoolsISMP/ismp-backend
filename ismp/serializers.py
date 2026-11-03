@@ -684,8 +684,10 @@ class TicketSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     {
                         "department": [
+                            (
                             "The responsible department is determined by "
                             "the selected service."
+                )
                         ]
                     }
                 )

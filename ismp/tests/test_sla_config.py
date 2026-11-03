@@ -6,11 +6,11 @@ from django.test import SimpleTestCase, TestCase
 
 from ismp.models import (
     Category,
-    SLATarget,
     SlaBreak,
     SlaConfiguration,
     SlaDefaultTarget,
     SlaHoliday,
+    SLATarget,
     SlaWorkingDay,
 )
 from ismp.sla_calendar import add_working_time

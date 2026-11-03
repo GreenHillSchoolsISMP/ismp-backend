@@ -1,12 +1,17 @@
 
 import pytest
 from django.contrib.auth.models import User
+from django.utils import timezone
 from rest_framework.test import APIClient
 
-from ismp.models import Campus, Category, Subcategory, Incident
-from django.utils import timezone
-
-from ismp.models import  Department,  ServiceRequest
+from ismp.models import (
+    Campus,
+    Category,
+    Department,
+    Incident,
+    ServiceRequest,
+    Subcategory,
+)
 
 
 @pytest.fixture

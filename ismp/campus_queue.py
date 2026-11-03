@@ -11,9 +11,9 @@ requests, which must never be able to open a work queue.
 """
 
 from datetime import timedelta
-from django.db.models import Prefetch, Q
 
 from django.core.exceptions import ObjectDoesNotExist
+from django.db.models import Prefetch, Q
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import (
@@ -28,15 +28,15 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ismp.oidc_auth import ISMPBearerRequired
-from ismp.sla_config import load_calendar
-from ismp.sla_display import NO_SLA_FIELDS, sla_display_fields
 from ismp.models import (
     Incident,
     IncidentSlaEscalation,
     ServiceRequest,
     Subcategory,
 )
+from ismp.oidc_auth import ISMPBearerRequired
+from ismp.sla_config import load_calendar
+from ismp.sla_display import sla_display_fields
 from ismp.ticket_state import (
     STATE_ORDER,
     get_state,

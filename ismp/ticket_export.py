@@ -27,8 +27,8 @@ from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework.exceptions import ValidationError
 from rest_framework.views import APIView
 
-from ismp.oidc_auth import ISMPBearerRequired
 from ismp.campus_queue import CanViewCampusQueue, get_queue_scope
+from ismp.oidc_auth import ISMPBearerRequired
 from ismp.ticket_search import (
     SEARCH_PARAMETERS,
     build_querysets,
