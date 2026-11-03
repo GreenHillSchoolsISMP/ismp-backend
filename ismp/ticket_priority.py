@@ -145,6 +145,7 @@ class TicketPriorityChangeView(APIView):
                     if target is not None
                     else None
                 )
+                update_values["sla_breach_at"] = None
                 update_values["sla_escalation_episode"] = (
                     F("sla_escalation_episode") + 1
                 )
