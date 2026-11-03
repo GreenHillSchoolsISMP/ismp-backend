@@ -11,6 +11,7 @@ queue, suggested for the officers of that campus and department.
 """
 
 from django.db import transaction
+from django.db.models import F
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiResponse, extend_schema
@@ -91,6 +92,18 @@ def return_unaccepted_tickets(user):
         for ticket in tickets:
             # Matches only while the ticket is still unaccepted and not
             # started, so a concurrent accept always wins.
+            update_fields = {
+                "assigned_to": None,
+                "auto_assigned": False,
+                "routing_reason": RETURNED_ROUTING_REASON,
+                UPDATED_FIELD[kind]: now,
+            }
+            if kind == KIND_INCIDENT:
+                update_fields.update(
+                    unpicked_since=now,
+                    unpicked_episode=F("unpicked_episode") + 1,
+                    sla_escalation_episode=F("sla_escalation_episode") + 1,
+                )
             updated = (
                 model_for(kind)
                 .objects.filter(
@@ -100,12 +113,7 @@ def return_unaccepted_tickets(user):
                     status__in=NOT_STARTED_STATUSES,
                     deleted_at__isnull=True,
                 )
-                .update(
-                    assigned_to=None,
-                    auto_assigned=False,
-                    routing_reason=RETURNED_ROUTING_REASON,
-                    **{UPDATED_FIELD[kind]: now},
-                )
+                .update(**update_fields)
             )
             if not updated:
                 continue
