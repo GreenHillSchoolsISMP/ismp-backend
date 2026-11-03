@@ -11,7 +11,7 @@ requests, which must never be able to open a work queue.
 """
 
 from datetime import timedelta
-from django.db.models import Q
+from django.db.models import Prefetch, Q
 
 from django.core.exceptions import ObjectDoesNotExist
 from django.utils import timezone
@@ -28,7 +28,12 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ismp.models import Incident, Subcategory, ServiceRequest
+from ismp.models import (
+    Incident,
+    IncidentSlaEscalation,
+    ServiceRequest,
+    Subcategory,
+)
 from ismp.ticket_state import (
     STATE_ORDER,
     get_state,
@@ -306,6 +311,13 @@ def _with_suggestions(queryset, params):
 def _incident_queryset(scope, params, now):
     queryset = Incident.objects.select_related(
         "department", "category", "subcategory", "campus", "requester", "assigned_to__profile"
+    ).prefetch_related(
+        Prefetch(
+            "sla_escalations",
+            queryset=IncidentSlaEscalation.objects.order_by(
+                "created_at", "id"
+            ),
+        )
     ).filter(deleted_at__isnull=True, **scope)
     queryset = _apply_assignment(queryset, params)
 
@@ -402,6 +414,21 @@ def _serialize_incident(incident, now, viewer_id=None):
     else:
         reported_by = ""
 
+    escalations = list(incident.sla_escalations.all())
+    current_episode_escalations = [
+        event
+        for event in escalations
+        if event.episode == incident.sla_escalation_episode
+    ]
+    current_tier = max(
+        (
+            event.tier
+            for event in current_episode_escalations
+            if event.event_type != IncidentSlaEscalation.EVENT_AT_RISK
+        ),
+        default=None,
+    )
+
     return {
         "ticket_number": incident.ticket_number,
         "kind": "incident",
@@ -430,6 +457,18 @@ def _serialize_incident(incident, now, viewer_id=None):
         **_suggestion_fields(incident, viewer_id),
         "created_at": incident.created_at,
         "age_days": _age_days(incident.created_at, now),
+        "current_escalation_tier": current_tier,
+        "escalation_history": [
+            {
+                "id": event.pk,
+                "event_type": event.event_type,
+                "reason": event.get_event_type_display(),
+                "tier": event.tier,
+                "episode": event.episode,
+                "created_at": event.created_at,
+            }
+            for event in escalations
+        ],
     }
 
 
@@ -462,6 +501,8 @@ def _serialize_service(ticket, now, viewer_id=None):
         **_suggestion_fields(ticket, viewer_id),
         "created_at": ticket.createdAt,
         "age_days": _age_days(ticket.createdAt, now),
+        "current_escalation_tier": None,
+        "escalation_history": [],
     }
 
 
@@ -539,6 +580,23 @@ QueueResponseSerializer = inline_serializer(
                 ),
                 "created_at": serializers.DateTimeField(),
                 "age_days": serializers.IntegerField(),
+                "current_escalation_tier": serializers.IntegerField(
+                    allow_null=True
+                ),
+                "escalation_history": inline_serializer(
+                    name="CampusQueueEscalationHistory",
+                    many=True,
+                    fields={
+                        "id": serializers.IntegerField(),
+                        "event_type": serializers.ChoiceField(
+                            choices=IncidentSlaEscalation.EVENT_CHOICES
+                        ),
+                        "reason": serializers.CharField(),
+                        "tier": serializers.IntegerField(),
+                        "episode": serializers.IntegerField(),
+                        "created_at": serializers.DateTimeField(),
+                    },
+                ),
             },
         ),
     },
