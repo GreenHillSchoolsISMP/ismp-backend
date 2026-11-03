@@ -56,6 +56,10 @@ COLUMNS = [
     ("Created", ("created_at", "createdAt")),
     ("Required by", ("required_by",)),
     ("SLA due", ("sla_due_at",)),
+    ("SLA target (min)", ("sla_target_minutes",)),
+    ("SLA remaining (min)", ("sla_remaining_minutes",)),
+    ("SLA % elapsed", ("sla_percent_elapsed",)),
+    ("SLA clock", ("sla_clock",)),
     ("SLA state", ("sla_state",)),
     ("Escalation tier", ("escalation_tier",)),
 ]
@@ -63,14 +67,20 @@ COLUMNS = [
 _FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
 
 
+def _is_number(text):
+    return text.replace(".", "", 1).lstrip("-").isdigit()
+    
+
+
 def _safe_text(text):
     """Stop spreadsheet programs from running a cell as a formula.
 
     Titles and descriptions come from requesters, so a title such as
-    ``=HYPERLINK(...)`` must be exported as text.
+    ``=HYPERLINK(...)`` must be exported as text. A plain number, such as
+    -60 minutes remaining, is not a formula and is left alone.
     """
 
-    if text.startswith(_FORMULA_STARTS):
+    if text.startswith(_FORMULA_STARTS) and not _is_number(text):
         return "'" + text
     return text
 
