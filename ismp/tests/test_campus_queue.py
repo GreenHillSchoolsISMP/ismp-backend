@@ -22,6 +22,7 @@ from ismp.models import (
     Category,
     Department,
     Incident,
+    IncidentSlaEscalation,
     Service,
     ServiceRequest,
     Subcategory,
@@ -375,6 +376,8 @@ def test_incident_and_service_results_share_one_shape(world, officer_client):
         "sla_percent_elapsed",
         "sla_clock",
         "sla_paused",
+        "current_escalation_tier",
+        "escalation_history",
     }
     incident_item = by_number[number_of(incident)]
     service_item = by_number[number_of(service)]
@@ -768,6 +771,39 @@ def test_queue_items_include_display_state(world, officer_client):
     assert service_item["status"] == "RESOLVED"
     assert service_item["state"] == "RESOLVED"
     assert service_item["state_label"] == "Resolved"
+
+
+def test_queue_exposes_authoritative_incident_escalation_history(
+    world, officer_client
+):
+    incident = make_incident(world)
+    IncidentSlaEscalation.objects.create(
+        incident=incident,
+        episode=1,
+        event_type=IncidentSlaEscalation.EVENT_BREACHED,
+        tier=1,
+    )
+    IncidentSlaEscalation.objects.create(
+        incident=incident,
+        episode=1,
+        event_type=IncidentSlaEscalation.EVENT_TIER2_OVERDUE,
+        tier=2,
+    )
+
+    response = get_queue(officer_client)
+    item = next(
+        row
+        for row in response.data["results"]
+        if row["ticket_number"] == number_of(incident)
+    )
+
+    assert item["current_escalation_tier"] == 2
+    assert [row["event_type"] for row in item["escalation_history"]] == [
+        "BREACHED",
+        "TIER2_OVERDUE",
+    ]
+    assert item["escalation_history"][1]["reason"] == "Tier 2 overdue"
+
 
 def test_state_filter_groups_waiting_statuses_under_in_progress(
     world, officer_client

@@ -422,6 +422,34 @@ class TicketStatusUpdateTests(APITestCase):
             IncidentSlaEscalation.objects.filter(pk=previous_event.pk).exists()
         )
 
+    def test_resolving_ends_unpicked_period_and_reopening_starts_a_new_one(self):
+        old_timer = timezone.now() - timedelta(minutes=10)
+        incident = self.make_incident(
+            status="IN_PROGRESS",
+            assigned_to=None,
+            accepted_at=None,
+            unpicked_since=old_timer,
+        )
+
+        resolved = self.patch(
+            incident.ticket_number,
+            status="RESOLVED",
+            resolution_summary="Work completed.",
+        )
+        self.assertEqual(resolved.status_code, 200)
+        incident.refresh_from_db()
+        self.assertIsNone(incident.unpicked_since)
+        self.assertEqual(incident.unpicked_episode, 2)
+
+        reopened = self.patch(
+            incident.ticket_number,
+            status="IN_PROGRESS",
+        )
+        self.assertEqual(reopened.status_code, 200)
+        incident.refresh_from_db()
+        self.assertGreater(incident.unpicked_since, old_timer)
+        self.assertEqual(incident.unpicked_episode, 3)
+
     def test_reopening_incident_with_inactive_target_uses_the_default(
         self,
     ):

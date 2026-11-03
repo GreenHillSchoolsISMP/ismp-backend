@@ -13,7 +13,7 @@ the same ticket at the same moment the database lets exactly one of them win.
 """
 
 from django.db import transaction
-from django.db.models import Count
+from django.db.models import Count, F
 from ismp.suggestions import close_suggestions, close_suggestions_on_reassign
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
@@ -356,6 +356,17 @@ class ReassignTicketView(ReassignTicketBaseView):
                     assigned_to_id=new_assignee.user_id,
                     accepted_at=None,
                     auto_assigned=False,
+                    **(
+                        {
+                            "unpicked_since": now,
+                            "unpicked_episode": F("unpicked_episode") + 1,
+                            "sla_escalation_episode": (
+                                F("sla_escalation_episode") + 1
+                            ),
+                        }
+                        if kind == KIND_INCIDENT
+                        else {}
+                    ),
                     **{UPDATED_FIELD[kind]: now},
                 )
             )
@@ -457,6 +468,14 @@ class SelfAssignTicketView(TicketAssignmentBaseView):
                     assigned_to=request.user,
                     accepted_at=now,
                     auto_assigned=False,
+                    **(
+                        {
+                            "unpicked_since": None,
+                            "unpicked_episode": F("unpicked_episode") + 1,
+                        }
+                        if kind == KIND_INCIDENT
+                        else {}
+                    ),
                     **{UPDATED_FIELD[kind]: now},
                 )
             )
@@ -556,6 +575,14 @@ class AcceptTicketView(TicketAssignmentBaseView):
                 .update(
                     accepted_at=now,
                     auto_assigned=False,
+                    **(
+                        {
+                            "unpicked_since": None,
+                            "unpicked_episode": F("unpicked_episode") + 1,
+                        }
+                        if kind == KIND_INCIDENT
+                        else {}
+                    ),
                     **{UPDATED_FIELD[kind]: now},
                 )
             )

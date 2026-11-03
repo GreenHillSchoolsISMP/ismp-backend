@@ -115,34 +115,72 @@ daemon. Run the full backend test suite with the commands above.
 
 ## Incident SLA escalations
 
-The backend tracks SLA escalation events for Incidents with a configured
-`sla_due_at`. Run the check manually with:
+The existing `check_sla_escalations` evaluator handles DS-04 At-Risk and
+Breached events and the later escalation tiers. Run it manually with:
 
 ```bash
 python manage.py check_sla_escalations
 ```
 
-The check creates one `AT_RISK` event when an active Incident's deadline is
-within its at-risk window and one `BREACHED` event when its deadline has passed.
-The at-risk window defaults to 60 minutes and is configurable per category and
-priority through `at_risk_minutes` on the Incident's active `SLATarget`
-(`POST`/`PATCH /api/v1/sla-targets/`). An empty `at_risk_minutes` keeps the
-60-minute default, and it must be greater than zero and lower than the target's
-`target_minutes`. Repeated checks are safe; an alert is created once per
-recipient and event.
+The existing DS-04 events remain unchanged: `AT_RISK` is created when an
+active Incident's deadline enters its at-risk window and `BREACHED` when the
+deadline passes. The at-risk window is configurable per category and priority
+through `at_risk_minutes` on the active `SLATarget` (`POST`/`PATCH
+/api/v1/sla-targets/`). Null keeps the historical 60-minute default. It must
+be positive and less than `target_minutes`.
 
-Recipients are the active Department Supervisors of the Incident's campus and
-department, its assigned resolver, and its suggested resolvers. Inactive
-accounts are skipped and a user reached through more than one of those routes is
-notified once. If no recipient can be notified, the event remains pending
-notification and a later check retries it; acknowledging an event stops further
-reminders for it.
+The same `SLATarget` API accepts three additional nullable, positive,
+minute-based waits:
+
+| Field | Meaning |
+| --- | --- |
+| `tier2_wait_minutes` | Wait after the recorded DS-04 `BREACHED` event before a Tier 2 overdue escalation. |
+| `tier3_wait_minutes` | Wait after the recorded Tier 2 overdue event before Tier 3. It can only be set when `tier2_wait_minutes` is set. |
+| `unpicked_wait_minutes` | Wait from the current `unpicked_since` timestamp before an unpicked Tier 2 escalation. |
+
+Null disables that escalation path; no default wait is substituted. Tier 2
+and Tier 3 waits are sequential: Tier 3 time starts at the actual Tier 2 event
+`created_at`, not at the original SLA breach or due time. Changing a configured
+wait affects future evaluator decisions but does not rewrite recorded events.
+
+An unpicked Incident has either no assigned technician or an assigned
+technician whose `accepted_at` is null. Its timer starts on incident creation,
+resets when auto/manual assignment or transfer starts a new unpicked period,
+and is cleared on acceptance or self-assignment. `updated_at` is not used as a
+timer. Reassignment advances the SLA episode so pending notifications and
+future overdue events from the previous chain are stopped; it does not change
+`sla_due_at`. Transfer continues to recalculate the SLA deadline only when its
+existing category/subcategory behavior does so. Resolution and closure stop
+both escalation flows. Reopening advances the existing SLA episode and keeps
+earlier event records as history.
+
+Role mapping and recipients:
+
+* Tier 2 overdue and unpicked events notify active `Department Supervisor`
+  profile users for the Incident's campus and department (Campus Leads).
+* Tier 3 overdue events notify active users with the existing `Administrator`
+  profile role. Django `is_staff` and `is_superuser` do not determine these
+  recipients.
+* Existing DS-04 events continue notifying scoped active Department
+  Supervisors, the assigned resolver, and suggested resolvers.
+* Recipients are deduplicated. In-app notifications are unique per event and
+  recipient. If there are no eligible recipients or delivery fails, the event
+  remains pending for a later evaluator run. Events from resolved, closed,
+  reassigned, or superseded unpicked episodes are not delivered later.
+
+Historical unpicked assignment timestamps cannot be reconstructed for existing
+Incidents because the former schema did not record assignment time. The
+migration leaves `unpicked_since` null for existing rows; those rows do not
+start an unpicked countdown until an assignment/transfer transition records a
+known timer. New incidents and subsequent state transitions maintain it.
 
 Run this command periodically from the deployment platform's scheduler,
 using the same application image and database environment as the web process.
-A five-minute interval is recommended so the at-risk window is checked
-regularly. The current Docker Compose and CI configurations do not configure a
-recurring scheduler; production deployment must provide one.
+A five-minute interval is recommended; escalation occurs on the first run at
+or after the configured wait expires, so actual delivery can lag by up to one
+scheduler interval plus job runtime. The current Docker Compose and CI
+configurations do not configure a recurring scheduler; production deployment
+must provide one.
 
 If the platform has no scheduler, run the evaluator as a long-lived process
 instead. It runs `check_sla_escalations` every five minutes by default and keeps
@@ -161,6 +199,46 @@ Department Supervisors can list active escalation events with
 `POST /api/v1/technician/sla-escalations/<id>/acknowledge/`. Reassign tickets
 through the existing `POST /api/v1/technician/tickets/<ticket_number>/reassign/`
 endpoint.
+
+### Frontend escalation integration contract
+
+Use the authenticated, role/campus/department-scoped
+`GET /api/v1/technician/queue/` response as the source of ticket escalation
+status and history. Incident queue records now include:
+
+```json
+{
+  "current_escalation_tier": 2,
+  "escalation_history": [
+    {
+      "id": 123,
+      "event_type": "BREACHED",
+      "reason": "Breached",
+      "tier": 1,
+      "episode": 1,
+      "created_at": "2026-11-03T08:00:00Z"
+    },
+    {
+      "id": 124,
+      "event_type": "TIER2_OVERDUE",
+      "reason": "Tier 2 overdue",
+      "tier": 2,
+      "episode": 1,
+      "created_at": "2026-11-03T08:30:00Z"
+    }
+  ]
+}
+```
+
+`current_escalation_tier` is the highest recorded tier in the current
+`sla_escalation_episode`, or null when the current episode has no escalation.
+`escalation_history` is chronological and includes earlier episodes, with
+`event_type`, display `reason`, tier, episode, timestamp, and event id. Service
+queue items return null and an empty array for these Incident-only fields.
+`GET /api/v1/technician/sla-escalations/` also returns `reason`, `tier`, and
+`notifications_sent_at` for active queue events. The frontend should render
+these backend values directly rather than recalculating escalation status or
+storing an authoritative tier/history in local storage.
 
 ## Ticket progress timeline
 

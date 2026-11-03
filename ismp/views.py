@@ -773,6 +773,7 @@ class IncidentSubmissionView(APIView):
             priority=priority,
             sla=sla,
             **sla_clock,
+            unpicked_since=timezone.now(),
             ticket_number=generate_ticket_number(),
             source="public" if is_public else "portal",
             consent_at=timezone.now() if consent_given else None,

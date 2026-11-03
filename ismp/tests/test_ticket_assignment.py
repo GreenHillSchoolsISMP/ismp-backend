@@ -197,13 +197,21 @@ class TicketAssignmentTests(APITestCase):
     # --- Accept ------------------------------------------------------------
 
     def test_officer_can_accept_a_ticket_assigned_to_them(self):
-        incident = self.make_incident(assigned_to=self.officer)
+        incident = self.make_incident(
+            assigned_to=self.officer,
+            unpicked_since=timezone.now() - timedelta(minutes=5),
+        )
+        previous_unpicked_episode = incident.unpicked_episode
         response = self.accept(incident.ticket_number)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["status"], "IN_PROGRESS")
         incident.refresh_from_db()
         self.assertEqual(incident.assigned_to, self.officer)
         self.assertIsNotNone(incident.accepted_at)
+        self.assertIsNone(incident.unpicked_since)
+        self.assertEqual(
+            incident.unpicked_episode, previous_unpicked_episode + 1
+        )
         self.assertEqual(incident.status, "IN_PROGRESS")
 
         entry = TicketAuditEntry.objects.get(
@@ -474,7 +482,9 @@ class TicketReassignmentTests(APITestCase):
         self.assertEqual(incident.status, "IN_PROGRESS")
         self.assertIsNone(incident.accepted_at)
         self.assertEqual(incident.sla_due_at, sla_due_at)
-        self.assertEqual(incident.sla_escalation_episode, 4)
+        self.assertEqual(incident.sla_escalation_episode, 5)
+        self.assertIsNotNone(incident.unpicked_since)
+        self.assertEqual(incident.unpicked_episode, 2)
 
         entry = TicketAuditEntry.objects.get(
             incident=incident,

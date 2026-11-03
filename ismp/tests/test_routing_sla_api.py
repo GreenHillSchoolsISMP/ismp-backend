@@ -306,6 +306,111 @@ def test_sla_target_partial_update_rejects_raising_target_below_threshold(
 
 
 @pytest.mark.django_db
+def test_sla_target_exposes_and_validates_tier_waits(admin_client):
+    department = Department.objects.create(name="ICT")
+    category = Category.objects.create(name="Hardware", department=department)
+    response = admin_client.post(
+        "/api/v1/sla-targets/",
+        {
+            "category": category.pk,
+            "priority": "P1",
+            "target_minutes": 120,
+            "tier2_wait_minutes": 15,
+            "tier3_wait_minutes": 30,
+            "unpicked_wait_minutes": 10,
+        },
+        format="json",
+    )
+
+    assert response.status_code == 201
+    assert response.json()["tier2_wait_minutes"] == 15
+    assert response.json()["tier3_wait_minutes"] == 30
+    assert response.json()["unpicked_wait_minutes"] == 10
+    assert SLATarget.objects.get().tier3_wait_minutes == 30
+
+
+@pytest.mark.django_db
+def test_sla_target_tier_waits_must_be_positive(admin_client):
+    department = Department.objects.create(name="ICT")
+    category = Category.objects.create(name="Hardware", department=department)
+    for field in (
+        "tier2_wait_minutes",
+        "tier3_wait_minutes",
+        "unpicked_wait_minutes",
+    ):
+        response = admin_client.post(
+            "/api/v1/sla-targets/",
+            {
+                "category": category.pk,
+                "priority": "P1",
+                "target_minutes": 120,
+                "tier2_wait_minutes": 15,
+                "tier3_wait_minutes": 30,
+                "unpicked_wait_minutes": 10,
+                field: 0,
+            },
+            format="json",
+        )
+        assert response.status_code == 400
+        assert field in response.json()
+    assert SLATarget.objects.count() == 0
+
+
+@pytest.mark.django_db
+def test_sla_target_requires_tier2_before_tier3_and_validates_partial_updates(
+    admin_client,
+):
+    department = Department.objects.create(name="ICT")
+    category = Category.objects.create(name="Hardware", department=department)
+    target = SLATarget.objects.create(
+        category=category,
+        priority="P1",
+        target_minutes=120,
+    )
+    detail_url = f"/api/v1/sla-targets/{target.pk}/"
+
+    rejected = admin_client.patch(
+        detail_url,
+        {"tier3_wait_minutes": 20},
+        format="json",
+    )
+    assert rejected.status_code == 400
+    assert "tier2_wait_minutes" in rejected.json()
+
+    accepted = admin_client.patch(
+        detail_url,
+        {
+            "tier2_wait_minutes": 10,
+            "tier3_wait_minutes": 20,
+        },
+        format="json",
+    )
+    assert accepted.status_code == 200
+
+    rejected = admin_client.patch(
+        detail_url,
+        {"tier2_wait_minutes": None},
+        format="json",
+    )
+    assert rejected.status_code == 400
+    target.refresh_from_db()
+    assert target.tier2_wait_minutes == 10
+    assert target.tier3_wait_minutes == 20
+
+    cleared = admin_client.patch(
+        detail_url,
+        {
+            "tier2_wait_minutes": None,
+            "tier3_wait_minutes": None,
+        },
+        format="json",
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["tier2_wait_minutes"] is None
+    assert cleared.json()["tier3_wait_minutes"] is None
+
+
+@pytest.mark.django_db
 def test_sla_target_api_requires_admin():
     response = APIClient().post(
         "/api/v1/sla-targets/",
@@ -337,5 +442,4 @@ def test_service_routing_rule_rejects_incident_category(admin_client):
 
     assert response.status_code == 400
     assert RoutingRule.objects.count() == 0
-
 

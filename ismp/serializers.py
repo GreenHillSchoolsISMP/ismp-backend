@@ -1087,6 +1087,9 @@ class SLATargetSerializer(serializers.ModelSerializer):
             "priority",
             "target_minutes",
             "at_risk_minutes",
+            "tier2_wait_minutes",
+            "tier3_wait_minutes",
+            "unpicked_wait_minutes",
             "is_active",
             "created_at",
             "updated_at",
@@ -1108,6 +1111,23 @@ class SLATargetSerializer(serializers.ModelSerializer):
                 "At-risk minutes must be greater than zero."
             )
         return value
+
+    def _validate_positive_wait(self, value, field_name):
+        if value is not None and value <= 0:
+            raise serializers.ValidationError(
+                f"{field_name.replace('_', ' ').capitalize()} "
+                "must be greater than zero."
+            )
+        return value
+
+    def validate_tier2_wait_minutes(self, value):
+        return self._validate_positive_wait(value, "tier2_wait_minutes")
+
+    def validate_tier3_wait_minutes(self, value):
+        return self._validate_positive_wait(value, "tier3_wait_minutes")
+
+    def validate_unpicked_wait_minutes(self, value):
+        return self._validate_positive_wait(value, "unpicked_wait_minutes")
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -1134,6 +1154,23 @@ class SLATargetSerializer(serializers.ModelSerializer):
                     field: (
                         "At-risk minutes must be less than the target "
                         f"minutes ({target_minutes})."
+                    )
+                }
+            )
+        tier2_wait_minutes = attrs.get(
+            "tier2_wait_minutes",
+            getattr(self.instance, "tier2_wait_minutes", None),
+        )
+        tier3_wait_minutes = attrs.get(
+            "tier3_wait_minutes",
+            getattr(self.instance, "tier3_wait_minutes", None),
+        )
+        if tier3_wait_minutes is not None and tier2_wait_minutes is None:
+            raise serializers.ValidationError(
+                {
+                    "tier2_wait_minutes": (
+                        "Configure Tier 2 before enabling Tier 3; Tier 3 "
+                        "waits from the recorded Tier 2 escalation."
                     )
                 }
             )

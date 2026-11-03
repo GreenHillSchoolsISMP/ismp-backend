@@ -141,6 +141,7 @@ class TicketPriorityChangeView(APIView):
                 update_values.update(
                     change_priority_clock(ticket, new_value, now)
                 )
+                update_values["sla_breach_at"] = None
                 update_values["sla_escalation_episode"] = (
                     F("sla_escalation_episode") + 1
                 )
