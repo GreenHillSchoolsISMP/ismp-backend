@@ -10,7 +10,7 @@ from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import serializers, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from ismp.sla_clock import change_priority_clock
+
 from ismp.audit import record_audit
 from ismp.campus_queue import get_queue_scope
 from ismp.models import (
@@ -20,6 +20,8 @@ from ismp.models import (
     Subcategory,
     TicketAuditEntry,
 )
+from ismp.oidc_auth import ISMPBearerRequired
+from ismp.sla_clock import change_priority_clock
 from ismp.ticket_assignment import CanReassignTickets
 from ismp.ticket_status import (
     KIND_INCIDENT,
@@ -75,7 +77,7 @@ class TicketPriorityChangeSerializer(serializers.Serializer):
 
 
 class TicketPriorityChangeView(APIView):
-    permission_classes = [CanChangeTicketPriority]
+    permission_classes = [ISMPBearerRequired, CanChangeTicketPriority]
 
     @extend_schema(
         tags=["Tickets"],

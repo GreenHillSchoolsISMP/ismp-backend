@@ -12,6 +12,7 @@ before its status can be changed.
 from datetime import timedelta
 
 from django.db import transaction
+from django.conf import settings
 from django.db.models import F
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
@@ -21,6 +22,7 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp.oidc_auth import ISMPBearerRequired
 from ismp.accounts import create_status_notification, get_default_user
 from ismp.audit import (
     MAX_HOLD_REASON_LENGTH,
@@ -161,8 +163,10 @@ def find_ticket(ticket_number, scope):
 def notify_requester(kind, ticket, new_status, summary):
     """Send the requester an in-app notification about the new status."""
 
-    # Anonymous submissions belong to the shared demo account, matching how
-    # the submission notification is addressed.
+    if ticket.requester is None and settings.ISMP_AUTH_ENFORCED:
+        return
+
+    # In legacy mode, anonymous submissions use the shared demo account.
     owner = ticket.requester or get_default_user()
 
     wants_updates = (
@@ -187,7 +191,7 @@ def notify_requester(kind, ticket, new_status, summary):
     )
 
 class TicketStatusUpdateView(APIView):
-    permission_classes = [CanUpdateTicketStatus]
+    permission_classes = [ISMPBearerRequired, CanUpdateTicketStatus]
 
     @extend_schema(
         tags=["Tickets"],

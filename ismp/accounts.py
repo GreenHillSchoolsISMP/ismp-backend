@@ -8,8 +8,10 @@ need therefore has a real backend row to read back.
 """
 
 from django.contrib.auth import get_user_model
+from django.conf import settings
 from django.db.models import Q
 from django.utils import timezone
+from rest_framework.exceptions import NotAuthenticated
 
 from ismp.campus_queue import PROFILE_SCOPE_FIELDS, QUEUE_ROLES
 from ismp.models import (
@@ -125,11 +127,13 @@ def ensure_app_info():
 
 
 def current_user(request):
-    """The authenticated user, or the shared demo account."""
+    """The authenticated user, or the demo account when auth is not enforced."""
 
     user = getattr(request, "user", None)
     if user is not None and user.is_authenticated:
         return user
+    if settings.ISMP_AUTH_ENFORCED:
+        raise NotAuthenticated("Sign in with GreenHill Auth to access ISMP.")
     return get_default_user()
 
 
@@ -174,7 +178,20 @@ def get_default_user():
 
 
 def ensure_profile(user):
-    """Make sure a user has a profile, sessions and starter notifications."""
+    """Ensure a profile exists, seeding demo content only in legacy mode."""
+
+    if settings.ISMP_AUTH_ENFORCED:
+        profile, _created = UserProfile.objects.get_or_create(
+            user=user,
+            defaults={
+                "full_name": (
+                    f"{user.first_name} {user.last_name}".strip()
+                    or user.get_username()
+                ),
+                "role": "Staff",
+            },
+        )
+        return profile
 
     campus = Campus.objects.filter(name__icontains="Kibuli").first()
     if campus is None:
@@ -272,7 +289,7 @@ def create_status_notification(
 
 
 def create_sla_escalation_notification(user, escalation):
-    """Create one in-app alert per supervisor and SLA escalation event."""
+    """Create one in-app alert per recipient and SLA escalation event."""
 
     incident = escalation.incident
     event_label = escalation.get_event_type_display()

@@ -9,6 +9,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp.oidc_auth import ISMPBearerRequired
 from ismp.models import (
     Incident,
     ServiceRequest,
@@ -196,7 +197,7 @@ def _updates_payload(kind, ticket):
 
 
 class TicketUpdatesView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ISMPBearerRequired, IsAuthenticated]
 
     @extend_schema(
         tags=["Tickets"],

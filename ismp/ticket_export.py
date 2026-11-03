@@ -27,6 +27,7 @@ from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework.exceptions import ValidationError
 from rest_framework.views import APIView
 
+from ismp.oidc_auth import ISMPBearerRequired
 from ismp.campus_queue import CanViewCampusQueue, get_queue_scope
 from ismp.ticket_search import (
     SEARCH_PARAMETERS,
@@ -183,7 +184,7 @@ def _parse_export_format(query_params):
 
 
 class TicketExportView(APIView):
-    permission_classes = [CanViewCampusQueue]
+    permission_classes = [ISMPBearerRequired, CanViewCampusQueue]
 
     @extend_schema(
         tags=["Tickets"],

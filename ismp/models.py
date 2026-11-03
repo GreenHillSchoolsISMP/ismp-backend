@@ -900,6 +900,7 @@ class TicketAuditEntry(models.Model):
     ACTION_SLA_ESCALATION_ACKNOWLEDGED = "SLA_ESCALATION_ACKNOWLEDGED"
     ACTION_AUTO_ASSIGNED = "AUTO_ASSIGNED"
     ACTION_RETURNED_TO_QUEUE = "RETURNED_TO_QUEUE"
+    ACTION_TRANSFERRED = "TRANSFERRED"
 
     incident = models.ForeignKey(
         Incident,
@@ -975,6 +976,12 @@ class UserProfile(models.Model):
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         related_name="profile",
+    )
+    auth_subject = models.CharField(
+        max_length=255,
+        unique=True,
+        null=True,
+        blank=True,
     )
     full_name = models.CharField(max_length=150, blank=True)
     phone = models.CharField(max_length=30, blank=True)
@@ -1343,6 +1350,9 @@ class SLATarget(models.Model):
         choices=PRIORITY_CHOICES,
     )
     target_minutes = models.PositiveIntegerField()
+    # Warning window before the deadline. Null means "use the platform
+    # default", so existing rows keep the historical 60-minute behaviour.
+    at_risk_minutes = models.PositiveIntegerField(null=True, blank=True)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

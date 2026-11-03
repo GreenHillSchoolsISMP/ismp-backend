@@ -18,6 +18,7 @@ from rest_framework import serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp.oidc_auth import ISMPBearerRequired
 from ismp.audit import record_audit
 from ismp.auto_assignment import (
     active_ticket_counts,
@@ -136,7 +137,7 @@ def return_unaccepted_tickets(user):
 
 
 class ResolverAvailabilityView(APIView):
-    permission_classes = [CanSetAvailability]
+    permission_classes = [ISMPBearerRequired, CanSetAvailability]
 
     @extend_schema(
         tags=["Tickets"],

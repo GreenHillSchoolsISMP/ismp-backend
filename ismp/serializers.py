@@ -1060,6 +1060,7 @@ class SLATargetSerializer(serializers.ModelSerializer):
             "category_name",
             "priority",
             "target_minutes",
+            "at_risk_minutes",
             "is_active",
             "created_at",
             "updated_at",
@@ -1072,6 +1073,46 @@ class SLATargetSerializer(serializers.ModelSerializer):
                 "Target minutes must be greater than zero."
             )
         return value
+
+    def validate_at_risk_minutes(self, value):
+        if value is None:
+            return value
+        if value <= 0:
+            raise serializers.ValidationError(
+                "At-risk minutes must be greater than zero."
+            )
+        return value
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        target_minutes = attrs.get(
+            "target_minutes",
+            getattr(self.instance, "target_minutes", None),
+        )
+        at_risk_minutes = attrs.get(
+            "at_risk_minutes",
+            getattr(self.instance, "at_risk_minutes", None),
+        )
+        if (
+            at_risk_minutes is not None
+            and target_minutes is not None
+            and at_risk_minutes >= target_minutes
+        ):
+            field = (
+                "at_risk_minutes"
+                if "at_risk_minutes" in attrs
+                else "target_minutes"
+            )
+            raise serializers.ValidationError(
+                {
+                    field: (
+                        "At-risk minutes must be less than the target "
+                        f"minutes ({target_minutes})."
+                    )
+                }
+            )
+        return attrs
+
 
 class TrackVerifySerializer(serializers.Serializer):
     ticket_number = serializers.CharField(max_length=30)

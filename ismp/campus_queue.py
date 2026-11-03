@@ -29,6 +29,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ismp.models import Incident, ServiceRequest, Subcategory
+from ismp.oidc_auth import ISMPBearerRequired
 from ismp.sla_config import load_calendar
 from ismp.sla_display import NO_SLA_FIELDS, sla_display_fields
 from ismp.ticket_state import (
@@ -552,7 +553,7 @@ QueueResponseSerializer = inline_serializer(
 
 
 class CampusQueueView(APIView):
-    permission_classes = [CanViewCampusQueue]
+    permission_classes = [ISMPBearerRequired, CanViewCampusQueue]
 
     @extend_schema(
         tags=["Tickets"],

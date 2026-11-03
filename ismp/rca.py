@@ -23,6 +23,7 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp.oidc_auth import ISMPBearerRequired
 from ismp.campus_queue import (
     ROLE_ADMINISTRATOR,
     ROLE_DEPARTMENT_HEAD,
@@ -138,7 +139,7 @@ class RootCauseAnalysisSerializer(serializers.ModelSerializer):
 
 
 class RcaListCreateView(APIView):
-    permission_classes = [CanViewRcas]
+    permission_classes = [ISMPBearerRequired, CanViewRcas]
 
     @extend_schema(
         tags=["RCAs"],
@@ -197,7 +198,7 @@ class RcaListCreateView(APIView):
 
 
 class RcaDetailView(APIView):
-    permission_classes = [CanViewRcas]
+    permission_classes = [ISMPBearerRequired, CanViewRcas]
 
     @extend_schema(
         tags=["RCAs"],
@@ -253,7 +254,7 @@ def _already_response(rca):
 
 
 class RcaSubmitView(APIView):
-    permission_classes = [CanViewRcas]
+    permission_classes = [ISMPBearerRequired, CanViewRcas]
 
     @extend_schema(
         tags=["RCAs"],
@@ -326,7 +327,7 @@ def _not_reviewable_response(rca):
 
 
 class RcaSignOffView(APIView):
-    permission_classes = [CanViewRcas]
+    permission_classes = [ISMPBearerRequired, CanViewRcas]
 
     @extend_schema(
         tags=["RCAs"],
@@ -389,7 +390,7 @@ class RcaReturnSerializer(serializers.Serializer):
 
 
 class RcaReturnView(APIView):
-    permission_classes = [CanViewRcas]
+    permission_classes = [ISMPBearerRequired, CanViewRcas]
 
     @extend_schema(
         tags=["RCAs"],

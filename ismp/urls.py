@@ -1,5 +1,6 @@
 
 from django.urls import path
+from ismp.sso_exchange import SsoTokenExchangeView
 
 from ismp.availability import ResolverAvailabilityView
 from ismp.campus_queue import CampusQueueView
@@ -41,6 +42,7 @@ from ismp.ticket_priority import TicketPriorityChangeView
 from ismp.ticket_progress import TicketProgressDetailsView
 from ismp.ticket_search import TicketSearchView
 from ismp.ticket_status import TicketStatusUpdateView
+from ismp.ticket_transfer import TicketTransferView
 from ismp.ticket_updates import TicketUpdatesView
 from ismp.views import (
     CampusListView,
@@ -379,6 +381,11 @@ urlpatterns = [
         name="ticket-priority-update",
     ),
     path(
+        "technician/tickets/<str:ticket_number>/transfer/",
+        TicketTransferView.as_view(),
+        name="ticket-transfer",
+    ),
+    path(
         "technician/tickets/<str:ticket_number>/notes/",
         TicketWorkNoteView.as_view(),
         name="technician-ticket-notes",
@@ -425,4 +432,5 @@ urlpatterns = [
         DepartmentReportView.as_view(),
         name="department-report",
     ),
+    path("auth/token/", SsoTokenExchangeView.as_view(), name="sso-token-exchange"),    
 ]

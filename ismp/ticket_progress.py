@@ -8,6 +8,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp.oidc_auth import ISMPBearerRequired
 from ismp.models import Incident, ServiceRequest
 from ismp.ticket_state import get_state, get_state_label
 from ismp.ticket_progress_tracker import get_tracker_progress
@@ -136,7 +137,7 @@ def _service_request_payload(ticket):
 
 
 class TicketProgressDetailsView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ISMPBearerRequired, IsAuthenticated]
 
     @extend_schema(
         tags=["Tickets"],

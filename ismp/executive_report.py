@@ -25,6 +25,7 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp.oidc_auth import ISMPBearerRequired
 from ismp.campus_queue import ROLE_ADMINISTRATOR, ROLE_DEPARTMENT_HEAD
 from ismp.models import Campus, Incident, ServiceRequest
 
@@ -383,7 +384,7 @@ def report_csv(blocks, totals, start, end):
 
 
 class ExecutiveReportView(APIView):
-    permission_classes = [CanViewExecutiveReport]
+    permission_classes = [ISMPBearerRequired, CanViewExecutiveReport]
 
     @extend_schema(
         tags=["Executive Reports"],

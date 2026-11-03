@@ -1,6 +1,8 @@
 from decimal import Decimal
 
 import pytest
+from django.contrib.auth import get_user_model
+from django.test import override_settings
 from rest_framework.test import APIClient
 
 from ismp.models import Campus, Category, Department, Incident, Subcategory
@@ -83,6 +85,14 @@ def test_public_report_is_marked_as_public_source(payload):
     assert response.status_code == 201
     incident = Incident.objects.get(ticket_number=response.data["ticket_number"])
     assert incident.source == "public"
+
+
+@override_settings(ISMP_AUTH_ENFORCED=True)
+def test_public_report_stays_open_without_creating_a_demo_user(payload):
+    response = APIClient().post(URL, payload, format="json")
+
+    assert response.status_code == 201
+    assert not get_user_model().objects.filter(username="okello.john").exists()
 
 
 def test_client_cannot_choose_the_source(payload):

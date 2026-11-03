@@ -11,6 +11,7 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp.oidc_auth import ISMPBearerRequired
 from ismp.audit import record_audit
 from ismp.campus_queue import ROLE_SUPERVISOR, get_queue_scope
 from ismp.models import Incident, IncidentSlaEscalation, TicketAuditEntry
@@ -92,7 +93,7 @@ class SlaEscalationAcknowledgeResponseSerializer(serializers.Serializer):
 
 
 class SlaEscalationQueueView(APIView):
-    permission_classes = [CanManageSlaEscalations]
+    permission_classes = [ISMPBearerRequired, CanManageSlaEscalations]
 
     @extend_schema(
         tags=["SLA Escalations"],
@@ -120,7 +121,7 @@ class SlaEscalationQueueView(APIView):
 
 
 class SlaEscalationAcknowledgeView(APIView):
-    permission_classes = [CanManageSlaEscalations]
+    permission_classes = [ISMPBearerRequired, CanManageSlaEscalations]
 
     @extend_schema(
         tags=["SLA Escalations"],
