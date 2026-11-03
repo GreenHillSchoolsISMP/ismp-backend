@@ -6,6 +6,7 @@ from datetime import date
 from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
+from django.utils import timezone
 
 
 class Department(models.Model):
@@ -307,6 +308,9 @@ class Incident(models.Model):
     sla = models.CharField(max_length=100)
     sla_due_at = models.DateTimeField(null=True, blank=True)
     sla_escalation_episode = models.PositiveIntegerField(default=1)
+    sla_breach_at = models.DateTimeField(null=True, blank=True)
+    unpicked_since = models.DateTimeField(null=True, blank=True)
+    unpicked_episode = models.PositiveIntegerField(default=1)
     ticket_number = models.CharField(max_length=30, unique=True)
 
     status = models.CharField(
@@ -344,6 +348,16 @@ class Incident(models.Model):
     models.Index(fields=["sla_due_at"], name="inc_sla_due_idx"),
 ]
 
+    def save(self, *args, **kwargs):
+        if (
+            self._state.adding
+            and self.unpicked_since is None
+            and self.status not in {"RESOLVED", "CLOSED"}
+            and (self.assigned_to_id is None or self.accepted_at is None)
+        ):
+            self.unpicked_since = timezone.now()
+        super().save(*args, **kwargs)
+
     def __str__(self):
         return self.ticket_number
 
@@ -351,9 +365,15 @@ class Incident(models.Model):
 class IncidentSlaEscalation(models.Model):
     EVENT_AT_RISK = "AT_RISK"
     EVENT_BREACHED = "BREACHED"
+    EVENT_TIER2_OVERDUE = "TIER2_OVERDUE"
+    EVENT_TIER3_OVERDUE = "TIER3_OVERDUE"
+    EVENT_UNPICKED = "UNPICKED"
     EVENT_CHOICES = (
         (EVENT_AT_RISK, "At risk"),
         (EVENT_BREACHED, "Breached"),
+        (EVENT_TIER2_OVERDUE, "Tier 2 overdue"),
+        (EVENT_TIER3_OVERDUE, "Tier 3 overdue"),
+        (EVENT_UNPICKED, "Unpicked assignment"),
     )
 
     incident = models.ForeignKey(
@@ -363,6 +383,8 @@ class IncidentSlaEscalation(models.Model):
     )
     episode = models.PositiveIntegerField()
     event_type = models.CharField(max_length=20, choices=EVENT_CHOICES)
+    tier = models.PositiveSmallIntegerField(default=1)
+    unpicked_episode = models.PositiveIntegerField(default=1)
     created_at = models.DateTimeField(auto_now_add=True)
     acknowledged_at = models.DateTimeField(null=True, blank=True)
     acknowledged_by = models.ForeignKey(
@@ -378,10 +400,26 @@ class IncidentSlaEscalation(models.Model):
         ordering = ["-created_at", "-id"]
         constraints = [
             models.UniqueConstraint(
-                fields=["incident", "episode", "event_type"],
-                name="unique_incident_sla_event_per_episode",
+                fields=[
+                    "incident",
+                    "episode",
+                    "event_type",
+                    "tier",
+                    "unpicked_episode",
+                ],
+                name="unique_incident_sla_trigger_per_episode_tier",
             )
         ]
+
+    def save(self, *args, **kwargs):
+        self.tier = {
+            self.EVENT_AT_RISK: 0,
+            self.EVENT_BREACHED: 1,
+            self.EVENT_TIER2_OVERDUE: 2,
+            self.EVENT_TIER3_OVERDUE: 3,
+            self.EVENT_UNPICKED: 2,
+        }[self.event_type]
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return (
@@ -1341,6 +1379,11 @@ class SLATarget(models.Model):
     # Warning window before the deadline. Null means "use the platform
     # default", so existing rows keep the historical 60-minute behaviour.
     at_risk_minutes = models.PositiveIntegerField(null=True, blank=True)
+    tier2_wait_minutes = models.PositiveIntegerField(null=True, blank=True)
+    tier3_wait_minutes = models.PositiveIntegerField(null=True, blank=True)
+    unpicked_wait_minutes = models.PositiveIntegerField(
+        null=True, blank=True
+    )
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
