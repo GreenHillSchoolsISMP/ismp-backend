@@ -79,6 +79,33 @@ class TicketPriorityChangeTests(APITestCase):
             cls.department,
         )
 
+    def test_priority_change_while_paused_keeps_the_clock_paused(self):
+        SLATarget.objects.create(
+            category=self.category,
+            priority="P1",
+            target_minutes=90,
+            is_active=True,
+        )
+        old_due = timezone.now() - timedelta(days=1)
+        incident = self.make_incident(
+            status="PENDING_PARTS",
+            sla_due_at=old_due,
+            sla_target_minutes=1440,
+            sla_paused_at=timezone.now(),
+            sla_remaining_seconds=3600,
+        )
+
+        response = self.change_value(incident, "P1")
+
+        self.assertEqual(response.status_code, 200)
+        incident.refresh_from_db()
+        self.assertEqual(incident.priority, "P1")
+        self.assertIsNotNone(incident.sla_paused_at)
+        self.assertEqual(incident.sla_target_minutes, 90)
+        self.assertEqual(incident.sla_remaining_seconds, 90 * 60)
+        self.assertEqual(incident.sla_due_at, old_due)
+        self.assertEqual(incident.sla_escalation_episode, 2)
+
     def setUp(self):
         self.client.force_authenticate(self.supervisor)
 

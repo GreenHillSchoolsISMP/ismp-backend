@@ -30,6 +30,7 @@ NO_CLOCK = {
     "sla_due_at": None,
     "sla_paused_at": None,
     "sla_remaining_seconds": None,
+    "sla_paused_seconds": 0,
 }
 
 
@@ -47,6 +48,7 @@ def start_clock(category_id, priority, now, calendar=None):
         ),
         "sla_paused_at": None,
         "sla_remaining_seconds": None,
+        "sla_paused_seconds": 0,
     }
 
 
@@ -61,6 +63,10 @@ def pause_clock(incident, now, calendar=None):
         "sla_remaining_seconds": int(left.total_seconds()),
     }
 
+def _paused_total(incident, now):
+    """Wall-clock seconds paused so far, including the pause now ending."""
+    spent = max(0, int((now - incident.sla_paused_at).total_seconds()))
+    return (incident.sla_paused_seconds or 0) + spent
 
 def resume_clock(incident, now, calendar=None):
     """Restart the clock with the working time that was left."""
@@ -72,6 +78,7 @@ def resume_clock(incident, now, calendar=None):
         "sla_due_at": add_working_time(now, left, calendar),
         "sla_paused_at": None,
         "sla_remaining_seconds": None,
+        "sla_paused_seconds": _paused_total(incident, now),
     }
 
 
@@ -114,7 +121,11 @@ def transition_clock(incident, old_status, new_status, now, calendar=None):
     if new_status in STOPPING_STATUSES:
         if old_status in STOPPING_STATUSES or incident.sla_paused_at is None:
             return {}
-        changes = {"sla_paused_at": None, "sla_remaining_seconds": None}
+        changes = {
+            "sla_paused_at": None,
+            "sla_remaining_seconds": None,
+            "sla_paused_seconds": _paused_total(incident, now),
+        }
         if incident.sla_remaining_seconds:
             calendar = calendar or load_calendar()
             changes["sla_due_at"] = add_working_time(
