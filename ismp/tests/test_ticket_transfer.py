@@ -21,6 +21,8 @@ from ismp.models import (
     TicketAuditEntry,
     UserProfile,
 )
+from ismp.sla_calendar import add_working_time
+from ismp.sla_config import load_calendar
 from ismp.ticket_status import KIND_INCIDENT
 
 User = get_user_model()
@@ -711,14 +713,17 @@ class TicketTransferTests(APITestCase):
         self.assertEqual(incident.priority, "P2")
         self.assertEqual(incident.sla, "8 hours")
         self.assertEqual(incident.sla_escalation_episode, 2)
+        calendar = load_calendar()
+        budget = timedelta(minutes=target.target_minutes)
         self.assertGreaterEqual(
             incident.sla_due_at,
-            before_transfer + timedelta(minutes=target.target_minutes),
+            add_working_time(before_transfer, budget, calendar),
         )
         self.assertLessEqual(
             incident.sla_due_at,
-            after_transfer + timedelta(minutes=target.target_minutes),
+            add_working_time(after_transfer, budget, calendar),
         )
+        self.assertEqual(incident.sla_target_minutes, 120)
 
     def test_campus_only_transfer_leaves_the_sla_deadline_untouched(self):
         due_at = timezone.now() + timedelta(hours=6)

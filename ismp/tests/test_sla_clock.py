@@ -301,3 +301,39 @@ class TransitionClockTests(TestCase):
             transition_clock(bare, "PENDING", "RESOLVED", at(2026, 11, 2, 9)),
             {},
         )
+
+class TransferClockTests(TestCase):
+    def test_a_transfer_uses_the_new_categorys_target(self):
+        old = Category.objects.create(name="Old")
+        new = Category.objects.create(name="New")
+        SLATarget.objects.create(
+            category=new, priority="P1", target_minutes=60, is_active=True
+        )
+        ticket = incident(
+            start_clock(old.pk, "P3", at(2026, 11, 2, 8)), old.pk
+        )
+
+        changed = change_priority_clock(
+            ticket, "P1", at(2026, 11, 3, 9), category_id=new.pk
+        )
+
+        self.assertEqual(changed["sla_target_minutes"], 60)
+        self.assertEqual(changed["sla_due_at"], at(2026, 11, 3, 10))
+
+    def test_a_paused_transfer_stores_the_new_budget(self):
+        old = Category.objects.create(name="Old")
+        new = Category.objects.create(name="New")
+        SLATarget.objects.create(
+            category=new, priority="P1", target_minutes=60, is_active=True
+        )
+        ticket = incident(
+            start_clock(old.pk, "P3", at(2026, 11, 2, 8)), old.pk
+        )
+        ticket.__dict__.update(pause_clock(ticket, at(2026, 11, 2, 9)))
+
+        changed = change_priority_clock(
+            ticket, "P1", at(2026, 11, 3, 9), category_id=new.pk
+        )
+
+        self.assertEqual(changed["sla_remaining_seconds"], 3600)
+        self.assertNotIn("sla_due_at", changed)

@@ -32,7 +32,6 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ismp.oidc_auth import ISMPBearerRequired
 from ismp.audit import record_audit
 from ismp.campus_queue import (
     ROLE_ADMINISTRATOR,
@@ -53,7 +52,9 @@ from ismp.models import (
     TicketAuditEntry,
     UserProfile,
 )
+from ismp.oidc_auth import ISMPBearerRequired
 from ismp.services import determine_priority_and_sla
+from ismp.sla_clock import change_priority_clock
 from ismp.suggestions import clear_suggested
 from ismp.ticket_assignment import (
     MAX_REASSIGNMENT_REASON_LENGTH,
@@ -468,15 +469,10 @@ class TicketTransferView(APIView):
             update_values["subcategory_id"] = new_subcategory.pk
             update_values["priority"] = new_priority
             update_values["sla"] = new_sla_text
-            target = SLATarget.objects.filter(
-                category_id=new_category.pk,
-                priority=new_priority,
-                is_active=True,
-            ).first()
-            update_values["sla_due_at"] = (
-                now + timedelta(minutes=target.target_minutes)
-                if target is not None
-                else None
+            update_values.update(
+                change_priority_clock(
+                    ticket, new_priority, now, category_id=new_category.pk
+                )
             )
             update_values["sla_escalation_episode"] = (
                 F("sla_escalation_episode") + 1

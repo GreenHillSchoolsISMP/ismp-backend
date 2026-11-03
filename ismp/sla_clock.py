@@ -82,16 +82,20 @@ def resume_clock(incident, now, calendar=None):
     }
 
 
-def change_priority_clock(incident, new_priority, now, calendar=None):
+def change_priority_clock(
+    incident, new_priority, now, calendar=None, category_id=None
+):
     """A new clock from ``now`` with the new priority's target.
 
-    While the ticket is paused the new budget is stored and the clock stays
-    paused; resume_clock starts it.
+    ``category_id`` is for a transfer that also changes the category; it
+    defaults to the incident's current one. While the ticket is paused the
+    new budget is stored and the clock stays paused; resume_clock starts it.
     """
+    category_id = category_id or incident.category_id
     if incident.sla_paused_at is None:
-        return start_clock(incident.category_id, new_priority, now, calendar)
+        return start_clock(category_id, new_priority, now, calendar)
 
-    target = target_minutes_for(incident.category_id, new_priority)
+    target = target_minutes_for(category_id, new_priority)
     if target is None:
         return dict(NO_CLOCK)
     return {
@@ -121,11 +125,7 @@ def transition_clock(incident, old_status, new_status, now, calendar=None):
     if new_status in STOPPING_STATUSES:
         if old_status in STOPPING_STATUSES or incident.sla_paused_at is None:
             return {}
-        changes = {
-            "sla_paused_at": None,
-            "sla_remaining_seconds": None,
-            "sla_paused_seconds": _paused_total(incident, now),
-        }
+        changes = {"sla_paused_at": None, "sla_remaining_seconds": None}
         if incident.sla_remaining_seconds:
             calendar = calendar or load_calendar()
             changes["sla_due_at"] = add_working_time(
