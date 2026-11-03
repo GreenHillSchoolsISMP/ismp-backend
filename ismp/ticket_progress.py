@@ -8,10 +8,11 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ismp.oidc_auth import ISMPBearerRequired
 from ismp.models import Incident, ServiceRequest
-from ismp.ticket_state import get_state, get_state_label
+from ismp.oidc_auth import ISMPBearerRequired
+from ismp.sla_display import requester_sla_fields
 from ismp.ticket_progress_tracker import get_tracker_progress
+from ismp.ticket_state import get_state, get_state_label
 from ismp.views import (
     DEFAULT_PROGRESS,
     INCIDENT_PROGRESS,
@@ -106,6 +107,7 @@ def _incident_payload(incident):
         "priority": incident.priority,
         "urgency": "",
         "description": incident.description,
+        **requester_sla_fields(incident),
         **get_tracker_progress("incident", incident),
     }
 
@@ -132,6 +134,7 @@ def _service_request_payload(ticket):
         "priority": None,
         "urgency": ticket.urgency,
         "description": ticket.description,
+        **requester_sla_fields(ticket),
         **get_tracker_progress("service", ticket),
     }
 

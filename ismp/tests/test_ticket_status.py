@@ -23,6 +23,7 @@ from ismp.models import (
 from ismp.serializers import IncidentSerializer
 from ismp.sla_calendar import add_working_time
 from ismp.sla_config import load_calendar
+from ismp.views import _track_incident, _track_service_request
 
 User = get_user_model()
 
@@ -229,6 +230,51 @@ class TicketStatusUpdateTests(APITestCase):
                         action=TicketAuditEntry.ACTION_STATUS_CHANGED,
                     ).exists()
                 )
+
+
+    def test_public_tracking_shows_the_expected_date_only(self):
+        incident = self.make_incident(
+            sla_due_at=timezone.now() + timedelta(days=2),
+            sla_target_minutes=1440,
+        )
+
+        payload = _track_incident(incident.ticket_number)
+
+        self.assertIsNotNone(payload["sla_due_at"])
+        self.assertFalse(payload["sla_paused"])
+        for field in (
+            "sla_clock",
+            "sla_remaining_minutes",
+            "sla_percent_elapsed",
+            "sla_target_minutes",
+        ):
+            self.assertNotIn(field, payload)
+
+    def test_public_tracking_hides_the_date_while_on_hold(self):
+        incident = self.make_incident(
+            status="PENDING_PARTS",
+            sla_due_at=timezone.now() - timedelta(days=1),
+            sla_paused_at=timezone.now(),
+            sla_remaining_seconds=3600,
+        )
+
+        payload = _track_incident(incident.ticket_number)
+
+        self.assertIsNone(payload["sla_due_at"])
+        self.assertTrue(payload["sla_paused"])
+
+    def test_service_request_tracking_shows_the_expected_date(self):
+        ticket = self.make_service(
+            status="IN_PROGRESS",
+            urgency="HIGH",
+            sla_due_at=timezone.now() + timedelta(days=1),
+            sla_target_minutes=480,
+        )
+
+        payload = _track_service_request(ticket.ticketNumber)
+
+        self.assertIsNotNone(payload["sla_due_at"])
+        self.assertNotIn("sla_remaining_minutes", payload)
 
     def test_resolving_requires_a_summary(self):
         incident = self.make_incident()

@@ -142,6 +142,8 @@ def test_requester_gets_incident_progress_details(ticket_progress_data):
         "priority": "P2",
         "urgency": "",
         "description": "The corridor light has stopped working.",
+        "sla_due_at": None,
+        "sla_paused": False,
         "current_stage": "In Progress",
         "stages": [
             {"stage": "Reported", "reached": True},
@@ -189,6 +191,8 @@ def test_requester_gets_service_request_progress_details(ticket_progress_data):
         "priority": None,
         "urgency": "HIGH",
         "description": "Please book a bus for the school trip.",
+        "sla_due_at": None,
+        "sla_paused": False,
         "current_stage": "Reported",
         "stages": [
             {"stage": "Reported", "reached": True},

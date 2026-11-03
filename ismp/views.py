@@ -913,6 +913,7 @@ def _track_incident(ticket_number, viewer = None):
         ),
         "priority": incident.priority,
         "sla": incident.sla,
+        **requester_sla_fields(incident),
         "department_name": (
             incident.department.name if incident.department else None
         ),
@@ -952,6 +953,7 @@ def _track_service_request(ticket_number, viewer=None):
         ),
         "priority": None,
         "sla": None,
+        **requester_sla_fields(service_request),
         "department_name": (
             service_request.department.name
             if service_request.department
