@@ -19,7 +19,7 @@ stays in the DH-02 default queue.
 import logging
 
 from django.db import transaction
-from django.db.models import Count
+from django.db.models import Count, F
 from django.utils import timezone
 
 from ismp.audit import record_audit
@@ -289,6 +289,14 @@ def _auto_assign(kind, ticket):
             auto_assigned=True,
             routing_reason=reason,
             accepted_at=None,
+            **(
+                {
+                    "unpicked_since": now,
+                    "unpicked_episode": F("unpicked_episode") + 1,
+                }
+                if kind == KIND_INCIDENT
+                else {}
+            ),
             **{UPDATED_FIELD[kind]: now},
         )
         if not updated:

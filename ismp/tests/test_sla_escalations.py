@@ -139,6 +139,15 @@ class SlaEscalationTests(APITestCase):
         fields.update(overrides)
         return IncidentSlaEscalation.objects.create(**fields)
 
+    def test_new_unassigned_incident_starts_a_reliable_unpicked_timer(self):
+        created_at_before = timezone.now()
+        incident = self.make_incident()
+
+        self.assertIsNotNone(incident.unpicked_since)
+        self.assertGreaterEqual(incident.unpicked_since, created_at_before)
+        self.assertLessEqual(incident.unpicked_since, timezone.now())
+        self.assertEqual(incident.unpicked_episode, 1)
+
     def test_deadline_thresholds_create_at_risk_and_breached_events(self):
         now = timezone.now()
         outside_window = self.make_incident(
@@ -196,6 +205,206 @@ class SlaEscalationTests(APITestCase):
         for incident in (resolved, closed, missing_deadline, deleted):
             with self.subTest(incident=incident.ticket_number):
                 self.assertFalse(incident.sla_escalations.exists())
+
+    def test_tier2_waits_from_breach_and_tier3_waits_from_tier2(self):
+        now = timezone.now()
+        SLATarget.objects.create(
+            category=self.category,
+            priority="P3",
+            target_minutes=60,
+            tier2_wait_minutes=10,
+            tier3_wait_minutes=20,
+        )
+        administrator = make_user("sla.admin", "Administrator")
+        incident = self.make_incident(
+            sla_due_at=now - timedelta(hours=1)
+        )
+
+        self.run_check(now)
+        breach = incident.sla_escalations.get(
+            event_type=IncidentSlaEscalation.EVENT_BREACHED
+        )
+        IncidentSlaEscalation.objects.filter(pk=breach.pk).update(
+            created_at=now - timedelta(minutes=11)
+        )
+        Incident.objects.filter(pk=incident.pk).update(
+            sla_breach_at=now - timedelta(minutes=11)
+        )
+        self.run_check(now)
+
+        tier2 = incident.sla_escalations.get(
+            event_type=IncidentSlaEscalation.EVENT_TIER2_OVERDUE
+        )
+        self.assertEqual(tier2.tier, 2)
+        self.assertSetEqual(
+            set(
+                Notification.objects.filter(sla_escalation=tier2)
+                .values_list("user_id", flat=True)
+            ),
+            {self.supervisor.pk, self.other_supervisor.pk},
+        )
+
+        before_tier3 = tier2.created_at + timedelta(minutes=19)
+        self.run_check(before_tier3)
+        self.assertFalse(
+            incident.sla_escalations.filter(
+                event_type=IncidentSlaEscalation.EVENT_TIER3_OVERDUE
+            ).exists()
+        )
+
+        due_tier3 = tier2.created_at + timedelta(minutes=20)
+        self.run_check(due_tier3)
+        tier3 = incident.sla_escalations.get(
+            event_type=IncidentSlaEscalation.EVENT_TIER3_OVERDUE
+        )
+        self.assertEqual(tier3.tier, 3)
+        self.assertSetEqual(
+            set(
+                Notification.objects.filter(sla_escalation=tier3)
+                .values_list("user_id", flat=True)
+            ),
+            {administrator.pk},
+        )
+
+    def test_reassignment_preserves_breach_anchor_without_duplicate_breach(self):
+        now = timezone.now()
+        SLATarget.objects.create(
+            category=self.category,
+            priority="P3",
+            target_minutes=60,
+            tier2_wait_minutes=10,
+            tier3_wait_minutes=20,
+        )
+        incident = self.make_incident(
+            sla_due_at=now - timedelta(hours=1)
+        )
+        self.run_check(now)
+        breach = incident.sla_escalations.get(
+            event_type=IncidentSlaEscalation.EVENT_BREACHED
+        )
+        self.run_check(breach.created_at + timedelta(minutes=10))
+        tier2 = incident.sla_escalations.get(
+            event_type=IncidentSlaEscalation.EVENT_TIER2_OVERDUE
+        )
+        self.assertEqual(tier2.notifications.count(), 2)
+
+        Incident.objects.filter(pk=incident.pk).update(
+            sla_escalation_episode=2,
+            assigned_to=self.officer,
+            accepted_at=None,
+            unpicked_since=now,
+            unpicked_episode=2,
+        )
+        incident.refresh_from_db()
+        self.assertEqual(incident.sla_due_at, now - timedelta(hours=1))
+        self.assertEqual(incident.sla_breach_at, breach.created_at)
+
+        self.run_check(tier2.created_at + timedelta(minutes=1))
+        self.assertEqual(
+            incident.sla_escalations.filter(
+                event_type=IncidentSlaEscalation.EVENT_BREACHED
+            ).count(),
+            1,
+        )
+        self.assertEqual(
+            incident.sla_escalations.filter(
+                event_type=IncidentSlaEscalation.EVENT_TIER2_OVERDUE
+            ).count(),
+            1,
+        )
+        self.assertEqual(tier2.notifications.count(), 2)
+        self.assertFalse(
+            incident.sla_escalations.filter(
+                event_type=IncidentSlaEscalation.EVENT_TIER3_OVERDUE
+            ).exists()
+        )
+
+        self.run_check(tier2.created_at + timedelta(minutes=20))
+        tier3 = incident.sla_escalations.get(
+            event_type=IncidentSlaEscalation.EVENT_TIER3_OVERDUE
+        )
+        self.assertEqual(tier3.episode, 2)
+        self.assertGreaterEqual(
+            tier3.created_at,
+            tier2.created_at + timedelta(minutes=20),
+        )
+
+    def test_unpicked_escalates_unassigned_and_assigned_unaccepted_once(self):
+        now = timezone.now()
+        SLATarget.objects.create(
+            category=self.category,
+            priority="P3",
+            target_minutes=60,
+            unpicked_wait_minutes=5,
+        )
+        unassigned = self.make_incident(
+            unpicked_since=now - timedelta(minutes=6)
+        )
+        assigned_unaccepted = self.make_incident(
+            assigned_to=self.officer,
+            accepted_at=None,
+            unpicked_since=now - timedelta(minutes=6),
+        )
+        accepted = self.make_incident(
+            assigned_to=self.officer,
+            accepted_at=now,
+            unpicked_since=None,
+        )
+
+        self.run_check(now)
+        self.run_check(now + timedelta(minutes=1))
+
+        for incident in (unassigned, assigned_unaccepted):
+            event = incident.sla_escalations.get(
+                event_type=IncidentSlaEscalation.EVENT_UNPICKED
+            )
+            notifications = Notification.objects.filter(sla_escalation=event)
+            self.assertEqual(event.tier, 2)
+            self.assertEqual(notifications.count(), 2)
+            self.assertSetEqual(
+                set(notifications.values_list("user_id", flat=True)),
+                {self.supervisor.pk, self.other_supervisor.pk},
+            )
+        self.assertFalse(
+            accepted.sla_escalations.filter(
+                event_type=IncidentSlaEscalation.EVENT_UNPICKED
+            ).exists()
+        )
+
+    def test_superseded_unpicked_episode_does_not_deliver_pending_alert(self):
+        now = timezone.now()
+        SLATarget.objects.create(
+            category=self.category,
+            priority="P3",
+            target_minutes=60,
+            unpicked_wait_minutes=5,
+        )
+        incident = self.make_incident(
+            unpicked_since=now - timedelta(minutes=6)
+        )
+        with patch(
+            "ismp.management.commands.check_sla_escalations."
+            "create_sla_escalation_notification",
+            side_effect=RuntimeError("notification database failure"),
+        ):
+            self.run_check(now)
+
+        event = incident.sla_escalations.get(
+            event_type=IncidentSlaEscalation.EVENT_UNPICKED
+        )
+        self.assertIsNone(event.notifications_sent_at)
+        Incident.objects.filter(pk=incident.pk).update(
+            assigned_to=self.officer,
+            accepted_at=None,
+            unpicked_since=now,
+            unpicked_episode=2,
+        )
+
+        self.run_check(now + timedelta(minutes=1))
+
+        event.refresh_from_db()
+        self.assertIsNone(event.notifications_sent_at)
+        self.assertFalse(event.notifications.exists())
 
     def test_at_risk_progresses_to_breached_once_and_alerts_only_matching_supervisors(self):
         now = timezone.now()
@@ -281,6 +490,7 @@ class SlaEscalationTests(APITestCase):
         Incident.objects.filter(pk=incident.pk).update(
             sla_escalation_episode=2,
             sla_due_at=now + timedelta(hours=2),
+            sla_breach_at=stale_event.created_at,
         )
 
         self.run_check(now)
@@ -342,7 +552,10 @@ class SlaEscalationTests(APITestCase):
         self.assertEqual(event_data["id"], local_event.pk)
         self.assertEqual(event_data["incident_ticket_number"], local.ticket_number)
         self.assertEqual(event_data["event_type"], "BREACHED")
+        self.assertEqual(event_data["reason"], "Breached")
+        self.assertEqual(event_data["tier"], 1)
         self.assertEqual(event_data["incident_status"], "OPEN")
+        self.assertEqual(event_data["notifications_sent_at"] is not None, True)
         self.assertFalse(event_data["acknowledged"])
         self.assertEqual(
             parse_datetime(event_data["sla_due_at"]),

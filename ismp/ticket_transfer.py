@@ -460,6 +460,13 @@ class TicketTransferView(APIView):
             UPDATED_FIELD[kind]: now,
         }
 
+        if kind == KIND_INCIDENT:
+            update_values.update(
+                unpicked_since=now,
+                unpicked_episode=F("unpicked_episode") + 1,
+                sla_escalation_episode=F("sla_escalation_episode") + 1,
+            )
+
         if kind == KIND_INCIDENT and new_subcategory is not None:
             new_priority, new_sla_text = determine_priority_and_sla(
                 new_subcategory
@@ -478,9 +485,7 @@ class TicketTransferView(APIView):
                 if target is not None
                 else None
             )
-            update_values["sla_escalation_episode"] = (
-                F("sla_escalation_episode") + 1
-            )
+            update_values["sla_breach_at"] = None
 
         if kind == KIND_SERVICE and new_service is not None:
             update_values["service_id"] = new_service.pk

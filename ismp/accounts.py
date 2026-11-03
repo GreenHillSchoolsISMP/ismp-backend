@@ -293,17 +293,40 @@ def create_sla_escalation_notification(user, escalation):
 
     incident = escalation.incident
     event_label = escalation.get_event_type_display()
+    if escalation.event_type in {
+        "TIER2_OVERDUE",
+        "TIER3_OVERDUE",
+        "UNPICKED",
+    }:
+        reason = (
+            "the ticket is overdue"
+            if escalation.event_type != "UNPICKED"
+            else "the ticket has not been picked up"
+        )
+        message = (
+            f'"{incident.title}" ({incident.ticket_number}) reached '
+            f"Tier {escalation.tier}: {reason}."
+        )
+        if incident.sla_due_at is not None:
+            message += f" SLA deadline: {incident.sla_due_at.isoformat()}."
+        title = (
+            f"Incident {incident.ticket_number} escalated to "
+            f"Tier {escalation.tier}"
+        )
+    else:
+        title = f"Incident {incident.ticket_number} SLA {event_label}"
+        message = (
+            f'"{incident.title}" ({incident.ticket_number}) is '
+            f"{event_label.lower()}. SLA deadline: "
+            f"{incident.sla_due_at.isoformat()}."
+        )
     return Notification.objects.get_or_create(
         sla_escalation=escalation,
         user=user,
         defaults={
             "kind": "ticket",
-            "title": f"Incident {incident.ticket_number} SLA {event_label}",
-            "message": (
-                f'"{incident.title}" ({incident.ticket_number}) is '
-                f"{event_label.lower()}. SLA deadline: "
-                f"{incident.sla_due_at.isoformat()}."
-            ),
+            "title": title,
+            "message": message,
             "ticket_number": incident.ticket_number,
         },
     )

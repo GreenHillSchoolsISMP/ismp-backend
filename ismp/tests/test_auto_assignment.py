@@ -122,6 +122,9 @@ class AutoAssignmentTests(APITestCase):
         self.assertEqual(
             auto_assign(KIND_INCIDENT, incident), self.third_officer
         )
+        incident.refresh_from_db()
+        self.assertIsNotNone(incident.unpicked_since)
+        self.assertIsNone(incident.accepted_at)
 
     def test_ties_go_to_the_earliest_account(self):
         incident = self.make_incident()

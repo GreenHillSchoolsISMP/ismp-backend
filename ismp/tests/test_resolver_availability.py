@@ -1,6 +1,10 @@
 import itertools
+from datetime import timedelta
+from io import StringIO
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.management import call_command
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APITestCase
@@ -11,8 +15,10 @@ from ismp.models import (
     Category,
     Department,
     Incident,
+    IncidentSlaEscalation,
     Notification,
     ResolverAvailability,
+    SLATarget,
     ServiceRequest,
     Subcategory,
     TicketAuditEntry,
@@ -123,6 +129,101 @@ class AvailabilityBase(APITestCase):
 
     def suggested_ids(self, ticket):
         return set(ticket.suggested_resolvers.values_list("resolver", flat=True))
+
+
+class AvailabilityReturnEscalationTests(AvailabilityBase):
+    def run_escalation_check(self, now):
+        output = StringIO()
+        errors = StringIO()
+        with patch(
+            "ismp.management.commands.check_sla_escalations.timezone.now",
+            return_value=now,
+        ):
+            call_command(
+                "check_sla_escalations",
+                stdout=output,
+                stderr=errors,
+            )
+        self.assertEqual(errors.getvalue(), "")
+        return output.getvalue()
+
+    def test_return_before_unpicked_escalation_starts_a_fresh_timer(self):
+        now = timezone.now()
+        SLATarget.objects.create(
+            category=self.category,
+            priority="P3",
+            target_minutes=120,
+            unpicked_wait_minutes=5,
+        )
+        due_at = now + timedelta(hours=1)
+        incident = self.make_incident(
+            assigned_to=self.first_officer,
+            accepted_at=None,
+            unpicked_since=now - timedelta(minutes=10),
+            sla_due_at=due_at,
+        )
+        previous_unpicked_episode = incident.unpicked_episode
+        previous_sla_episode = incident.sla_escalation_episode
+
+        response = self.patch_availability(
+            self.first_officer,
+            {"is_available": False},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        incident.refresh_from_db()
+        self.assertIsNone(incident.assigned_to_id)
+        self.assertIsNone(incident.accepted_at)
+        self.assertGreaterEqual(incident.unpicked_since, now)
+        self.assertEqual(
+            incident.unpicked_episode, previous_unpicked_episode + 1
+        )
+        self.assertEqual(
+            incident.sla_escalation_episode, previous_sla_episode + 1
+        )
+        self.assertEqual(incident.sla_due_at, due_at)
+
+        self.run_escalation_check(now + timedelta(minutes=1))
+        self.assertFalse(
+            incident.sla_escalations.filter(
+                event_type=IncidentSlaEscalation.EVENT_UNPICKED
+            ).exists()
+        )
+
+    def test_return_after_pending_unpicked_event_suppresses_old_notification(self):
+        now = timezone.now()
+        incident = self.make_incident(
+            assigned_to=self.first_officer,
+            accepted_at=None,
+            unpicked_since=now - timedelta(minutes=10),
+            sla_due_at=now + timedelta(hours=1),
+        )
+        event = IncidentSlaEscalation.objects.create(
+            incident=incident,
+            episode=incident.sla_escalation_episode,
+            event_type=IncidentSlaEscalation.EVENT_UNPICKED,
+            unpicked_episode=incident.unpicked_episode,
+        )
+        due_at = incident.sla_due_at
+
+        response = self.patch_availability(
+            self.first_officer,
+            {"is_available": False},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        incident.refresh_from_db()
+        event.refresh_from_db()
+        self.assertIsNone(incident.assigned_to_id)
+        self.assertGreaterEqual(incident.unpicked_since, now)
+        self.assertEqual(incident.unpicked_episode, 2)
+        self.assertEqual(incident.sla_escalation_episode, 2)
+        self.assertEqual(incident.sla_due_at, due_at)
+        self.assertTrue(IncidentSlaEscalation.objects.filter(pk=event.pk).exists())
+        self.assertFalse(Notification.objects.filter(sla_escalation=event).exists())
+
+        self.run_escalation_check(now + timedelta(minutes=1))
+        self.assertFalse(Notification.objects.filter(sla_escalation=event).exists())
 
 
 class EngineAvailabilityTests(AvailabilityBase):

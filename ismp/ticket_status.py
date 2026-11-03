@@ -275,6 +275,19 @@ class TicketStatusUpdateView(APIView):
             )
         elif old_status == RESOLVED:
             updates["resolved_at"] = None
+        if kind == KIND_INCIDENT and (
+            new_status == RESOLVED or old_status == RESOLVED
+        ):
+            updates["unpicked_since"] = (
+                transitioned_at
+                if old_status == RESOLVED
+                and (
+                    ticket.assigned_to_id is None
+                    or ticket.accepted_at is None
+                )
+                else None
+            )
+            updates["unpicked_episode"] = F("unpicked_episode") + 1
 
         # The status change and its notification succeed or fail together.
         with transaction.atomic():
@@ -298,6 +311,7 @@ class TicketStatusUpdateView(APIView):
                 ).update(
                     **updates,
                     sla_due_at=sla_due_at,
+                    sla_breach_at=None,
                     sla_escalation_episode=F("sla_escalation_episode") + 1,
                 )
                 if not reopened:

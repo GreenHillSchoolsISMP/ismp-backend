@@ -52,3 +52,28 @@ def remaining_time(incident, now):
     if incident.sla_due_at is None:
         return None
     return incident.sla_due_at - now
+
+
+def escalation_waits():
+    """Map each active target to its optional tier and unpicked waits."""
+
+    return {
+        (category_id, priority): (
+            tier2_minutes,
+            tier3_minutes,
+            unpicked_minutes,
+        )
+        for (
+            category_id,
+            priority,
+            tier2_minutes,
+            tier3_minutes,
+            unpicked_minutes,
+        ) in SLATarget.objects.filter(is_active=True).values_list(
+            "category_id",
+            "priority",
+            "tier2_wait_minutes",
+            "tier3_wait_minutes",
+            "unpicked_wait_minutes",
+        )
+    }
