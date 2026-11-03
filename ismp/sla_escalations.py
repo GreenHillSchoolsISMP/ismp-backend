@@ -49,6 +49,10 @@ class SlaEscalationSerializer(serializers.ModelSerializer):
         read_only=True,
     )
     acknowledged = serializers.SerializerMethodField()
+    reason = serializers.CharField(
+        source="get_event_type_display",
+        read_only=True,
+    )
     acknowledged_by_id = serializers.IntegerField(
         read_only=True,
         allow_null=True,
@@ -61,8 +65,11 @@ class SlaEscalationSerializer(serializers.ModelSerializer):
             "incident_ticket_number",
             "incident_title",
             "event_type",
+            "reason",
+            "tier",
             "episode",
             "created_at",
+            "notifications_sent_at",
             "sla_due_at",
             "incident_status",
             "acknowledged",
@@ -86,6 +93,8 @@ class SlaEscalationAcknowledgeResponseSerializer(serializers.Serializer):
     event_type = serializers.ChoiceField(
         choices=IncidentSlaEscalation.EVENT_CHOICES,
     )
+    reason = serializers.CharField()
+    tier = serializers.IntegerField()
     acknowledged = serializers.BooleanField()
     acknowledged_at = serializers.DateTimeField()
     acknowledged_by_id = serializers.IntegerField()
@@ -189,6 +198,8 @@ class SlaEscalationAcknowledgeView(APIView):
                 "id": escalation.pk,
                 "incident_ticket_number": escalation.incident.ticket_number,
                 "event_type": escalation.event_type,
+                "reason": escalation.get_event_type_display(),
+                "tier": escalation.tier,
                 "acknowledged": True,
                 "acknowledged_at": now,
                 "acknowledged_by_id": request.user.pk,
