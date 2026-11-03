@@ -671,8 +671,8 @@ class CampusQueueView(APIView):
         ] + [
             {
                 **_serialize_service(ticket, now, request.user.pk),
-                 "sla_due_at": None,
-                **NO_SLA_FIELDS,
+                "sla_due_at": ticket.sla_due_at,
+                **sla_display_fields(ticket, now, calendar),
             }
             for ticket in tickets
         ]

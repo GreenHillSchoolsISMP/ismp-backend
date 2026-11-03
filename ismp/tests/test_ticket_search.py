@@ -521,6 +521,19 @@ class SlaClockFieldsTests(SearchTestBase):
         self.assertIsNone(bare["sla_clock"])
         self.assertIsNone(bare["sla_remaining_minutes"])
 
+    def test_service_rows_carry_the_clock_fields(self):
+        ticket = self.service(
+            sla_due_at=timezone.now() + timedelta(days=2),
+            sla_target_minutes=480,
+        )
+
+        row = self.rows()[ticket.ticketNumber]
+
+        self.assertEqual(row["sla_clock"], "running")
+        self.assertEqual(row["sla_target_minutes"], 480)
+        self.assertGreater(row["sla_remaining_minutes"], 0)
+        self.assertIsNotNone(row["sla_due_at"])
+
     def test_a_paused_overdue_ticket_is_not_breached(self):
         breached = self.client.get(search() + "?sla_state=breached")
         on_track = self.client.get(search() + "?sla_state=on_track")

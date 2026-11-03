@@ -419,13 +419,15 @@ def serialize_incident_row(incident, now, viewer_id=None, calendar=None):
     return row
 
 
-def serialize_service_row(ticket, now, viewer_id=None):
+def serialize_service_row(ticket, now, viewer_id=None, calendar=None):
+    if calendar is None:
+        calendar = load_calendar()
     row = _serialize_service(ticket, now, viewer_id)
     row.update(
-        sla_due_at=None,
+        sla_due_at=ticket.sla_due_at,
         sla_state=None,
         escalation_tier=None,
-        **NO_SLA_FIELDS,
+        **sla_display_fields(ticket, now, calendar),
     )
     return row
 
@@ -445,7 +447,8 @@ def fetch_rows(
     items = [
         serialize_incident_row(i, now, viewer_id, calendar)
         for i in incident_rows
-    ] + [serialize_service_row(s, now, viewer_id) for s in service_rows]
+    ] + [ serialize_service_row(s, now, viewer_id, calendar)
+        for s in service_rows]
     items = sort_items(items, ordering)
     return items[offset:window]
 

@@ -528,6 +528,21 @@ class TicketSerializer(serializers.ModelSerializer):
 
         return files
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        context = self.context
+        if "sla_calendar" not in context:
+            context["sla_calendar"] = load_calendar()
+        data["sla_due_at"] = serializers.DateTimeField().to_representation(
+            instance.sla_due_at
+        ) if instance.sla_due_at else None
+        data.update(
+            sla_display_fields(
+                instance, timezone.now(), context["sla_calendar"]
+            )
+        )
+        return data
+
     def create(self, validated_data):
         uploaded_files = validated_data.pop("attachments", [])
 
