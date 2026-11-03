@@ -367,3 +367,19 @@ class TicketPriorityChangeTests(APITestCase):
 
         self.assertEqual(response.status_code, 409)
         self.assertEqual(TicketAuditEntry.objects.count(), 0)
+
+    def test_service_request_urgency_change_starts_a_fresh_clock(self):
+        ticket = self.make_service_request(
+            urgency="LOW",
+            sla_due_at=timezone.now() + timedelta(days=5),
+            sla_target_minutes=1350,
+        )
+
+        response = self.change_value(ticket, "CRITICAL")
+
+        self.assertEqual(response.status_code, 200, response.content)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.urgency, "CRITICAL")
+        self.assertEqual(ticket.sla_target_minutes, 240)
+        self.assertIsNotNone(ticket.sla_clock_started_at)
+        self.assertIsNone(ticket.sla_paused_at)

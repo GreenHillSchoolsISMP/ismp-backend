@@ -565,3 +565,40 @@ class TicketStatusUpdateTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         incident.refresh_from_db()
         self.assertEqual(incident.status, "PENDING_PARTS")
+
+    def test_service_request_pending_parts_pauses_the_sla_clock(self):
+        ticket = self.make_service(
+            status="IN_PROGRESS",
+            urgency="CRITICAL",
+            sla_due_at=timezone.now() + timedelta(days=3),
+            sla_target_minutes=240,
+        )
+
+        response = self.patch(
+            ticket.ticketNumber,
+            status="PENDING_PARTS",
+            hold_reason="Waiting for parts",
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        ticket.refresh_from_db()
+        self.assertIsNotNone(ticket.sla_paused_at)
+        self.assertIsNotNone(ticket.sla_remaining_seconds)
+
+    def test_service_request_leaving_pending_parts_resumes_the_clock(self):
+        ticket = self.make_service(
+            status="PENDING_PARTS",
+            urgency="CRITICAL",
+            sla_due_at=timezone.now() - timedelta(days=1),
+            sla_target_minutes=240,
+            sla_paused_at=timezone.now(),
+            sla_remaining_seconds=3600,
+        )
+
+        response = self.patch(ticket.ticketNumber, status="IN_PROGRESS")
+
+        self.assertEqual(response.status_code, 200, response.content)
+        ticket.refresh_from_db()
+        self.assertIsNone(ticket.sla_paused_at)
+        self.assertIsNone(ticket.sla_remaining_seconds)
+        self.assertGreater(ticket.sla_due_at, timezone.now())

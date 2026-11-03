@@ -16,12 +16,12 @@ from ismp.campus_queue import get_queue_scope
 from ismp.models import (
     Incident,
     ServiceRequest,
-    SLATarget,
     Subcategory,
     TicketAuditEntry,
 )
 from ismp.oidc_auth import ISMPBearerRequired
 from ismp.sla_clock import change_priority_clock
+from ismp.sla_service import change_urgency_clock
 from ismp.ticket_assignment import CanReassignTickets
 from ismp.ticket_status import (
     KIND_INCIDENT,
@@ -63,9 +63,10 @@ class TicketPriorityChangeSerializer(serializers.Serializer):
             field = "priority" if kind == KIND_INCIDENT else "urgency"
             raise serializers.ValidationError(
                 {
-                    "value": [
+                    "value": [(
                         f"Choose a valid {field}: "
                         f"{', '.join(sorted(allowed_values))}."
+                )
                     ]
                 }
             )
@@ -143,7 +144,11 @@ class TicketPriorityChangeView(APIView):
                 update_values["sla_escalation_episode"] = (
                     F("sla_escalation_episode") + 1
                 )
-
+            else:
+                update_values.update(
+                    change_urgency_clock(ticket, new_value, now)
+                )
+        
             updated = model.objects.filter(
                 pk=ticket.pk,
                 **{

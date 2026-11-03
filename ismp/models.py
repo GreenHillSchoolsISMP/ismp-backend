@@ -566,6 +566,14 @@ class ServiceRequest(models.Model):
     auto_assigned = models.BooleanField(default=False)
     routing_reason = models.TextField(blank=True, default="")
     accepted_at = models.DateTimeField(null=True, blank=True)
+    
+    # SLA clock in working time, same meaning as on Incident.
+    sla_due_at = models.DateTimeField(null=True, blank=True)
+    sla_target_minutes = models.PositiveIntegerField(null=True, blank=True)
+    sla_clock_started_at = models.DateTimeField(null=True, blank=True)
+    sla_paused_at = models.DateTimeField(null=True, blank=True)
+    sla_remaining_seconds = models.PositiveIntegerField(null=True, blank=True)
+    sla_paused_seconds = models.PositiveIntegerField(default=0)
 
     class Meta:
         indexes = [
@@ -574,6 +582,7 @@ class ServiceRequest(models.Model):
         models.Index(fields=["createdAt"], name="req_created_idx"),
     ]
 
+    
     def save(self, *args, **kwargs):
         if not self.ticketNumber:
             if self.ticket_type == "INCIDENT":

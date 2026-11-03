@@ -43,6 +43,7 @@ from ismp.models import (
 from ismp.serviceformvalidation import collect_service_detail_errors
 from ismp.sla_config import load_calendar
 from ismp.sla_display import sla_display_fields
+from ismp.sla_service import start_service_clock
 
 logger = logging.getLogger(__name__)
 
@@ -563,6 +564,11 @@ class TicketSerializer(serializers.ModelSerializer):
             validated_data.setdefault(
                 "status",
                 "PENDING_APPROVAL" if needs_approval else "SUBMITTED",
+            )
+            validated_data.update(
+                start_service_clock(
+                    validated_data.get("urgency", ""), timezone.now()
+                )
             )
 
         stored_files = []

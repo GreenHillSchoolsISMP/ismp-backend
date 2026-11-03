@@ -11,8 +11,8 @@ before its status can be changed.
 
 from datetime import timedelta
 
-from django.db import transaction
 from django.conf import settings
+from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
@@ -22,7 +22,6 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ismp.oidc_auth import ISMPBearerRequired
 from ismp.accounts import create_status_notification, get_default_user
 from ismp.audit import (
     MAX_HOLD_REASON_LENGTH,
@@ -31,7 +30,9 @@ from ismp.audit import (
 )
 from ismp.campus_queue import ROLE_OFFICER, get_queue_scope
 from ismp.models import Incident, ServiceRequest, SLATarget, UserProfile
+from ismp.oidc_auth import ISMPBearerRequired
 from ismp.sla_clock import transition_clock
+from ismp.sla_service import transition_service_clock
 
 # Widen this set if supervisors or administrators should update tickets too.
 STATUS_UPDATE_ROLES = {ROLE_OFFICER}
@@ -277,11 +278,14 @@ class TicketStatusUpdateView(APIView):
         elif old_status == RESOLVED:
             updates["resolved_at"] = None
 
-        clock_updates = (
-            transition_clock(ticket, old_status, new_status, transitioned_at)
-            if kind == KIND_INCIDENT
-            else {}
-        )
+        if kind == KIND_INCIDENT:
+            clock_updates = transition_clock(
+                ticket, old_status, new_status, transitioned_at
+            )
+        else:
+            clock_updates = transition_service_clock(
+                ticket, old_status, new_status, transitioned_at
+            )
 
         # The status change and its notification succeed or fail together.
         with transaction.atomic():
