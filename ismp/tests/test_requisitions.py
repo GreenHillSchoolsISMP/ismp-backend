@@ -1,11 +1,12 @@
+from datetime import timedelta
 from decimal import Decimal
 from unittest import skipUnless
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.db import connection
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.urls import reverse
+from django.utils import timezone as django_timezone
 from rest_framework.test import APIClient, APITestCase
 
 from ismp.models import (
@@ -765,6 +766,36 @@ class RequisitionTests(APITestCase):
         self.assertEqual(requisition.status, PurchaseRequisition.STATUS_PENDING)
         self.assertFalse(requisition.audit_entries.exists())
         self.assertFalse(Notification.objects.filter(user=self.officer).exists())
+
+    def test_a_requisition_pauses_the_incident_sla_clock(self):
+        incident = self.make_incident(
+            status="IN_PROGRESS",
+            sla_due_at=django_timezone.now() + timedelta(days=3),
+            sla_target_minutes=1440,
+        )
+
+        response = self.post_requisition(incident.ticket_number)
+
+        self.assertIn(response.status_code, (200, 201), response.content)
+        incident.refresh_from_db()
+        self.assertEqual(incident.status, "PENDING_PARTS")
+        self.assertIsNotNone(incident.sla_paused_at)
+        self.assertIsNotNone(incident.sla_remaining_seconds)
+
+    def test_a_requisition_pauses_the_service_request_sla_clock(self):
+        ticket = self.make_service(
+            status="IN_PROGRESS",
+            urgency="HIGH",
+            sla_due_at=django_timezone.now() + timedelta(days=3),
+            sla_target_minutes=480,
+        )
+
+        response = self.post_requisition(ticket.ticketNumber)
+
+        self.assertIn(response.status_code, (200, 201), response.content)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.status, "PENDING_PARTS")
+        self.assertIsNotNone(ticket.sla_paused_at)
 
     def test_approval_fails_safely_until_management_configures_policy(self):
         incident = self.make_incident()

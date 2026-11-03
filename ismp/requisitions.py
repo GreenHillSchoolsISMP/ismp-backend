@@ -17,6 +17,7 @@ department. Approval remains disabled until management configures its limit.
 from decimal import Decimal
 
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 from drf_spectacular.utils import (
     OpenApiResponse,
     extend_schema,
@@ -28,15 +29,14 @@ from rest_framework.permissions import SAFE_METHODS, BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ismp.oidc_auth import ISMPBearerRequired
 from ismp.accounts import (
     create_approval_request_notification,
     create_requisition_decision_notification,
 )
 from ismp.audit import (
     MAX_HOLD_REASON_LENGTH,
-    validate_status_transition_reason,
     record_status_change,
+    validate_status_transition_reason,
 )
 from ismp.campus_queue import ROLE_OFFICER, ROLE_SUPERVISOR, get_queue_scope
 from ismp.capital import is_capital
@@ -45,8 +45,9 @@ from ismp.models import (
     PurchaseRequisitionAuditEntry,
     UserProfile,
 )
-
-
+from ismp.oidc_auth import ISMPBearerRequired
+from ismp.sla_clock import transition_clock
+from ismp.sla_service import transition_service_clock
 from ismp.ticket_status import (
     KIND_INCIDENT,
     LOCKED_STATUSES,
@@ -570,10 +571,26 @@ class TicketRequisitionView(APIView):
         try:
             with transaction.atomic():
                 if old_status != PENDING_PARTS:
+                    transitioned_at = timezone.now()
+                    clock = (
+                        transition_clock
+                        if kind == KIND_INCIDENT
+                        else transition_service_clock
+                    )
+                    clock_updates = clock(
+                        ticket, old_status, PENDING_PARTS, transitioned_at
+                    )
+                    
                     ticket.status = PENDING_PARTS
+                    for field, value in clock_updates.items():
+                        setattr(ticket, field, value)
                     # auto_now fields only refresh when listed here.
                     ticket.save(
-                        update_fields=["status", UPDATED_FIELD[kind]]
+                        update_fields=[
+                            "status",
+                            UPDATED_FIELD[kind],
+                            *clock_updates,
+                        ]
                     )
                     record_status_change(
                         kind,
