@@ -42,7 +42,7 @@ from ismp.models import (
 )
 from ismp.serviceformvalidation import collect_service_detail_errors
 from ismp.sla_config import load_calendar
-from ismp.sla_display import sla_display_fields
+from ismp.sla_display import requester_sla_fields, sla_display_fields
 from ismp.sla_service import start_service_clock
 
 logger = logging.getLogger(__name__)
@@ -310,11 +310,16 @@ class IncidentSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        context = self.context
-        if "sla_calendar" not in context:
-            context["sla_calendar"] = load_calendar()
+        if not self.context.get("include_sla"):
+            data.update(requester_sla_fields(instance))
+            return data
+        if "sla_calendar" not in self.context:
+            self.context["sla_calendar"] = load_calendar()
+        data["sla_due_at"] = instance.sla_due_at
         data.update(
-            sla_display_fields(instance, timezone.now(), context["sla_calendar"])
+            sla_display_fields(
+                instance, timezone.now(), self.context["sla_calendar"]
+            )
         )
         return data
 
@@ -530,15 +535,15 @@ class TicketSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        context = self.context
-        if "sla_calendar" not in context:
-            context["sla_calendar"] = load_calendar()
-        data["sla_due_at"] = serializers.DateTimeField().to_representation(
-            instance.sla_due_at
-        ) if instance.sla_due_at else None
+        if not self.context.get("include_sla"):
+            data.update(requester_sla_fields(instance))
+            return data
+        if "sla_calendar" not in self.context:
+            self.context["sla_calendar"] = load_calendar()
+        data["sla_due_at"] = instance.sla_due_at
         data.update(
             sla_display_fields(
-                instance, timezone.now(), context["sla_calendar"]
+                instance, timezone.now(), self.context["sla_calendar"]
             )
         )
         return data

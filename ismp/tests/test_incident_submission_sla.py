@@ -87,10 +87,10 @@ class IncidentSubmissionSlaTests(TestCase):
         # Counting starts Tuesday 08:00, so 8h ends Wednesday 08:30.
         self.assertEqual(incident.sla_due_at, at(4, 8, 30))
 
-    def test_the_response_includes_the_clock_fields(self):
+    def test_the_requester_sees_only_the_expected_date(self):
         response = self.submit(MONDAY_8AM)
 
         self.assertEqual(response.status_code, 201, response.content)
-        self.assertEqual(response.data["sla_clock"], "running")
-        self.assertEqual(response.data["sla_target_minutes"], 480)
-        self.assertFalse(response.data["sla_paused"])
+        self.assertNotIn("sla_clock", response.data)
+        self.assertNotIn("sla_remaining_minutes", response.data)
+        self.assertIsNotNone(response.data["sla_due_at"])

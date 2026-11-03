@@ -62,3 +62,15 @@ def sla_display_fields(incident, now, calendar):
         "sla_clock": clock,
         "sla_paused": paused,
     }
+def requester_sla_fields(ticket):
+    """The only SLA values a requester may see: when to expect resolution.
+
+    The date is hidden while the ticket is on hold (the stored deadline is
+    stale then) and once it is resolved or closed.
+    """
+    active = ticket.status not in STOPPING_STATUSES
+    paused = active and ticket.sla_paused_at is not None
+    return {
+        "sla_due_at": ticket.sla_due_at if active and not paused else None,
+        "sla_paused": paused,
+    }

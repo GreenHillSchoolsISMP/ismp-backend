@@ -105,7 +105,9 @@ class TicketStatusUpdateTests(APITestCase):
             sla_target_minutes=1440,
         )
 
-        data = IncidentSerializer(incident).data
+        data = IncidentSerializer(
+            incident, context={"include_sla": True}
+        ).data
 
         self.assertEqual(data["sla_target_minutes"], 1440)
         self.assertEqual(data["sla_clock"], "running")
@@ -122,7 +124,9 @@ class TicketStatusUpdateTests(APITestCase):
             sla_remaining_seconds=3600,
         )
 
-        data = IncidentSerializer(incident).data
+        data = IncidentSerializer(
+            incident, context={"include_sla": True}
+        ).data
 
         self.assertEqual(data["sla_clock"], "paused")
         self.assertTrue(data["sla_paused"])
@@ -132,11 +136,46 @@ class TicketStatusUpdateTests(APITestCase):
     def test_incident_serializer_without_a_deadline_has_no_clock(self):
         incident = self.make_incident()
 
-        data = IncidentSerializer(incident).data
+        data = IncidentSerializer(
+            incident, context={"include_sla": True}
+        ).data
 
         self.assertIsNone(data["sla_clock"])
         self.assertIsNone(data["sla_remaining_minutes"])
         self.assertFalse(data["sla_paused"])
+
+    def test_a_requester_sees_only_the_expected_date(self):
+        incident = self.make_incident(
+            sla_due_at=timezone.now() + timedelta(days=3),
+            sla_target_minutes=1440,
+        )
+
+        data = IncidentSerializer(incident).data
+
+        for field in (
+            "sla_clock",
+            "sla_remaining_minutes",
+            "sla_percent_elapsed",
+            "sla_target_minutes",
+        ):
+            self.assertNotIn(field, data)
+        self.assertIsNotNone(data["sla_due_at"])
+        self.assertFalse(data["sla_paused"])
+
+    def test_a_requester_does_not_see_the_date_while_on_hold(self):
+        incident = self.make_incident(
+            status="PENDING_PARTS",
+            sla_due_at=timezone.now() - timedelta(days=1),
+            sla_target_minutes=240,
+            sla_paused_at=timezone.now(),
+            sla_remaining_seconds=3600,
+        )
+
+        data = IncidentSerializer(incident).data
+
+        self.assertIsNone(data["sla_due_at"])
+        self.assertTrue(data["sla_paused"])
+        self.assertNotIn("sla_remaining_minutes", data)
 
     def test_incident_moves_to_in_progress_and_requester_is_notified(self):
         incident = self.make_incident()

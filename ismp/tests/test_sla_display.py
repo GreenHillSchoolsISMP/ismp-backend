@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 from django.test import SimpleTestCase
 
 from ismp.sla_calendar import WorkingCalendar
-from ismp.sla_display import sla_display_fields
+from ismp.sla_display import requester_sla_fields, sla_display_fields
 
 KAMPALA = ZoneInfo("Africa/Kampala")
 SCHOOL_DAY = (
@@ -128,3 +128,29 @@ class SlaDisplayTests(SimpleTestCase):
         self.assertIsNone(fields["sla_percent_elapsed"])
         self.assertIsNone(fields["sla_target_minutes"])
         self.assertEqual(fields["sla_clock"], "running")
+
+class RequesterFieldsTests(SimpleTestCase):
+    def test_a_running_ticket_shows_its_expected_date(self):
+        fields = requester_sla_fields(ticket())
+
+        self.assertEqual(fields["sla_due_at"], at(2, 12, 30))
+        self.assertFalse(fields["sla_paused"])
+
+    def test_a_ticket_on_hold_hides_the_date(self):
+        on_hold = ticket(sla_paused_at=at(2, 9), status="PENDING_PARTS")
+
+        fields = requester_sla_fields(on_hold)
+
+        self.assertIsNone(fields["sla_due_at"])
+        self.assertTrue(fields["sla_paused"])
+
+    def test_resolved_and_closed_tickets_show_no_date(self):
+        for status in ("RESOLVED", "CLOSED"):
+            fields = requester_sla_fields(ticket(status=status))
+            self.assertIsNone(fields["sla_due_at"])
+            self.assertFalse(fields["sla_paused"])
+
+    def test_a_ticket_without_a_deadline_shows_nothing(self):
+        fields = requester_sla_fields(ticket(sla_due_at=None))
+
+        self.assertIsNone(fields["sla_due_at"])

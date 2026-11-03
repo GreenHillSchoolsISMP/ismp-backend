@@ -3,9 +3,9 @@ import logging
 from datetime import timedelta
 from typing import ClassVar
 
-from django.contrib.auth import get_user_model
 from django.conf import settings
-from django.db import DatabaseError, IntegrityError,transaction
+from django.contrib.auth import get_user_model
+from django.db import DatabaseError, IntegrityError, transaction
 from django.db.models import Count, ProtectedError, Q
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
@@ -20,14 +20,12 @@ from rest_framework.decorators import (
     permission_classes,
     throttle_classes,
 )
-from ismp.public_tracking import public_progress, public_title
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from ismp.auto_assignment import auto_assign
-from ismp.ticket_status import KIND_INCIDENT, KIND_SERVICE
+
 from ismp.accounts import (
     create_ticket_notification,
     current_user,
@@ -37,6 +35,7 @@ from ismp.accounts import (
     get_default_user,
     owned_tickets_query,
 )
+from ismp.auto_assignment import auto_assign
 from ismp.campus_queue import _assignee_name, get_queue_scope
 from ismp.filevalidation import attachment_rules
 from ismp.help_content import get_department_faqs, get_info_content
@@ -48,22 +47,25 @@ from ismp.idempotency import (
     request_fingerprint,
 )
 from ismp.malware_scanning import MalwareScannerUnavailable
-from ismp.sla_clock import start_clock
-from ismp.services import (
-    determine_priority_and_sla,
-    generate_ticket_number,
-    get_routing_destination,
-    validate_category_subcategory,
-)
-from ismp.throttles import PublicIncidentThrottle,TrackVerifyThrottle
 from ismp.oidc_auth import (
     ConditionalGreenHillTokenAuthentication,
     ISMPAdminRequired,
     ISMPBearerRequired,
     ISMPStaffWriteRequired,
 )
+from ismp.public_tracking import public_progress, public_title
+from ismp.services import (
+    determine_priority_and_sla,
+    generate_ticket_number,
+    get_routing_destination,
+    validate_category_subcategory,
+)
+from ismp.sla_clock import start_clock
+from ismp.sla_display import requester_sla_fields
+from ismp.throttles import PublicIncidentThrottle, TrackVerifyThrottle
 from ismp.ticket_state import get_state, get_state_label
-from ismp.tracking import generate_tracking_code,proof_matches
+from ismp.ticket_status import KIND_INCIDENT, KIND_SERVICE
+from ismp.tracking import generate_tracking_code, proof_matches
 
 from .models import (
     Campus,
@@ -101,11 +103,11 @@ from .serializers import (
     SLATargetSerializer,
     SubcategorySerializer,
     TicketSerializer,
+    TrackVerifySerializer,
     UserProfileSerializer,
     UserProfileWriteSerializer,
     UserSessionSerializer,
     UserSettingsWriteSerializer,
-    TrackVerifySerializer,
 )
 
 '''
@@ -1105,7 +1107,8 @@ def incident_details(request, ticket_number):
         incident = Incident.objects.select_related(
             "department", "category", "subcategory", "campus"
         ).get(ticket_number=ticket_number)
-        return Response(IncidentSerializer(incident).data)
+        return Response(IncidentSerializer(incident, context={"include_sla": True}).data
+        )
     except Incident.DoesNotExist:
         return Response(
             {"error": "Incident not found"},
@@ -1915,6 +1918,7 @@ def serialize_bin_incident(incident):
 
     return {
         "id": incident.ticket_number,
+        **requester_sla_fields(incident),
         "kind": "incident",
         "categoryId": str(incident.department_id or incident.category_id or ""),
         "categoryName": incident.category.name if incident.category_id else "",
@@ -1936,6 +1940,7 @@ It provides a consistent shape for service tickets, including relevant details s
 def serialize_bin_ticket(ticket):
     return {
         "id": ticket.ticketNumber,
+        **requester_sla_fields(ticket),
         "kind": "service",
         "categoryId": str(ticket.service.department_id) if ticket.service_id else "",
         "categoryName": ticket.category,
