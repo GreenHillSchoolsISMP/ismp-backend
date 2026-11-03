@@ -733,7 +733,8 @@ class TicketTransferTests(APITestCase):
 
         incident.refresh_from_db()
         self.assertEqual(incident.sla_due_at, due_at)
-        self.assertEqual(incident.sla_escalation_episode, 1)
+        self.assertEqual(incident.sla_escalation_episode, 2)
+        self.assertIsNotNone(incident.unpicked_since)
 
     # --- Concurrency and rollback -----------------------------------------
 
