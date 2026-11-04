@@ -13,6 +13,7 @@ requests, which must never be able to open a work queue.
 from datetime import timedelta
 
 from django.core.exceptions import ObjectDoesNotExist
+from django.db.models import Prefetch, Q
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import (
@@ -27,13 +28,22 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ismp.models import Incident, Subcategory, ServiceRequest
+from ismp.models import (
+    Incident,
+    IncidentSlaEscalation,
+    ServiceRequest,
+    Subcategory,
+)
+from ismp.oidc_auth import ISMPBearerRequired
+from ismp.sla_config import load_calendar
+from ismp.sla_display import sla_display_fields
 from ismp.ticket_state import (
     STATE_ORDER,
     get_state,
     get_state_label,
     statuses_for_states,
 )
+
 # --- Roles ------------------------------------------------------------------
 
 ROLE_OFFICER = "Campus Action Officer"
@@ -139,6 +149,7 @@ SORT_KEYS = {
 }
 MAX_OLDER_THAN_DAYS = 3650
 ASSIGNED_FILTERS = {"ME", "UNASSIGNED"}
+SUGGESTED_FILTERS = {"ME"}
 
 
 def _parse_choices(params, name, allowed):
@@ -231,6 +242,19 @@ def _parse_assigned(params):
         )
     return value
 
+
+def _parse_suggested(params):
+    raw = (params.get("suggested") or "").strip()
+    if not raw:
+        return None
+
+    value = raw.upper()
+    if value not in SUGGESTED_FILTERS:
+        raise ValidationError(
+            {"suggested": [f"Unsupported value '{raw}'. Allowed: me."]}
+        )
+    return value
+
 def _parse_statuses(params):
     """Combine the raw ``status`` filter with the display ``state`` filter."""
 
@@ -253,6 +277,7 @@ def parse_queue_params(query_params, user=None):
         "older_than_days": _parse_older_than_days(query_params),
         "ordering": _parse_ordering(query_params),
         "assigned": _parse_assigned(query_params),
+        "suggested": _parse_suggested(query_params),
         "user": user,
     }
 
@@ -265,12 +290,38 @@ def _apply_assignment(queryset, params):
     if assigned == "ME":
         return queryset.filter(assigned_to=params.get("user"))
     if assigned == "UNASSIGNED":
-        return queryset.filter(assigned_to__isnull=True)
+        # A ticket that auto-assignment only tagged, and nobody has accepted,
+        # is still open for any officer to pick up.
+        return queryset.filter(
+            Q(assigned_to__isnull=True)
+            | Q(auto_assigned=True, accepted_at__isnull=True)
+        )
     return queryset
+
+
+def _with_suggestions(queryset, params):
+    """Apply the ``suggested`` filter and load each ticket's suggestions.
+
+    The suggestions are fetched together with the tickets, so the number of
+    database queries does not grow with the number of tickets.
+    """
+
+    if params.get("suggested") == "ME":
+        queryset = queryset.filter(
+            suggested_resolvers__resolver=params.get("user")
+        )
+    return queryset.prefetch_related("suggested_resolvers__resolver__profile")
 
 def _incident_queryset(scope, params, now):
     queryset = Incident.objects.select_related(
         "department", "category", "subcategory", "campus", "requester", "assigned_to__profile"
+    ).prefetch_related(
+        Prefetch(
+            "sla_escalations",
+            queryset=IncidentSlaEscalation.objects.order_by(
+                "created_at", "id"
+            ),
+        )
     ).filter(deleted_at__isnull=True, **scope)
     queryset = _apply_assignment(queryset, params)
 
@@ -329,7 +380,36 @@ def _assignee_name(user):
     full_name = profile.full_name if profile is not None else ""
     return full_name or user.get_username()
 
-def _serialize_incident(incident, now):
+
+def _suggestion_fields(ticket, viewer_id):
+    """Whether the ticket is picked up, and who it is suggested for.
+
+    A ticket is picked up when it has an assignee who has accepted it.
+    ``suggested_for`` lists the officers a waiting ticket is suggested for.
+    """
+
+    suggestions = sorted(
+        ticket.suggested_resolvers.all(),
+        key=lambda suggestion: suggestion.resolver_id,
+    )
+    return {
+        "picked_up": (
+            ticket.assigned_to_id is not None
+            and ticket.accepted_at is not None
+        ),
+        "suggested_for_me": any(
+            suggestion.resolver_id == viewer_id for suggestion in suggestions
+        ),
+        "suggested_for": [
+            {
+                "id": suggestion.resolver_id,
+                "name": _assignee_name(suggestion.resolver),
+            }
+            for suggestion in suggestions
+        ],
+    }
+
+def _serialize_incident(incident, now, viewer_id=None):
     if incident.reporter_name:
         reported_by = incident.reporter_name
         
@@ -337,6 +417,21 @@ def _serialize_incident(incident, now):
         reported_by = incident.requester.get_username()
     else:
         reported_by = ""
+
+    escalations = list(incident.sla_escalations.all())
+    current_episode_escalations = [
+        event
+        for event in escalations
+        if event.episode == incident.sla_escalation_episode
+    ]
+    current_tier = max(
+        (
+            event.tier
+            for event in current_episode_escalations
+            if event.event_type != IncidentSlaEscalation.EVENT_AT_RISK
+        ),
+        default=None,
+    )
 
     return {
         "ticket_number": incident.ticket_number,
@@ -361,12 +456,27 @@ def _serialize_incident(incident, now):
         "assigned_to_id": incident.assigned_to_id,
         "assigned_to_name": _assignee_name(incident.assigned_to),
         "accepted_at": incident.accepted_at,
+        "auto_assigned": incident.auto_assigned,
+        "routing_reason": incident.routing_reason,
+        **_suggestion_fields(incident, viewer_id),
         "created_at": incident.created_at,
         "age_days": _age_days(incident.created_at, now),
+        "current_escalation_tier": current_tier,
+        "escalation_history": [
+            {
+                "id": event.pk,
+                "event_type": event.event_type,
+                "reason": event.get_event_type_display(),
+                "tier": event.tier,
+                "episode": event.episode,
+                "created_at": event.created_at,
+            }
+            for event in escalations
+        ],
     }
 
 
-def _serialize_service(ticket, now):
+def _serialize_service(ticket, now, viewer_id=None):
     return {
         "ticket_number": ticket.ticketNumber,
         "kind": "service",
@@ -390,8 +500,13 @@ def _serialize_service(ticket, now):
         "assigned_to_id": ticket.assigned_to_id,
         "assigned_to_name": _assignee_name(ticket.assigned_to),
         "accepted_at": ticket.accepted_at,
+        "auto_assigned": ticket.auto_assigned,
+        "routing_reason": ticket.routing_reason,
+        **_suggestion_fields(ticket, viewer_id),
         "created_at": ticket.createdAt,
         "age_days": _age_days(ticket.createdAt, now),
+        "current_escalation_tier": None,
+        "escalation_history": [],
     }
 
 
@@ -455,8 +570,37 @@ QueueResponseSerializer = inline_serializer(
                 "assigned_to_id": serializers.IntegerField(allow_null=True),
                 "assigned_to_name": serializers.CharField(),
                 "accepted_at": serializers.DateTimeField(allow_null=True),
+                 "auto_assigned": serializers.BooleanField(),
+                "routing_reason": serializers.CharField(allow_blank=True),
+                "picked_up": serializers.BooleanField(),
+                "suggested_for_me": serializers.BooleanField(),
+                "suggested_for": inline_serializer(
+                    name="CampusQueueSuggestedFor",
+                    many=True,
+                    fields={
+                        "id": serializers.IntegerField(),
+                        "name": serializers.CharField(),
+                    },
+                ),
                 "created_at": serializers.DateTimeField(),
                 "age_days": serializers.IntegerField(),
+                "current_escalation_tier": serializers.IntegerField(
+                    allow_null=True
+                ),
+                "escalation_history": inline_serializer(
+                    name="CampusQueueEscalationHistory",
+                    many=True,
+                    fields={
+                        "id": serializers.IntegerField(),
+                        "event_type": serializers.ChoiceField(
+                            choices=IncidentSlaEscalation.EVENT_CHOICES
+                        ),
+                        "reason": serializers.CharField(),
+                        "tier": serializers.IntegerField(),
+                        "episode": serializers.IntegerField(),
+                        "created_at": serializers.DateTimeField(),
+                    },
+                ),
             },
         ),
     },
@@ -467,7 +611,7 @@ QueueResponseSerializer = inline_serializer(
 
 
 class CampusQueueView(APIView):
-    permission_classes = [CanViewCampusQueue]
+    permission_classes = [ISMPBearerRequired, CanViewCampusQueue]
 
     @extend_schema(
         tags=["Tickets"],
@@ -529,6 +673,15 @@ class CampusQueueView(APIView):
                 ),
             ),
             OpenApiParameter(
+                "suggested",
+                OpenApiTypes.STR,
+                description=(
+                    "me returns only tickets suggested for the signed-in "
+                    "user: tickets waiting for an officer to pick them up. "
+                    "Leave empty for every ticket in scope."
+                ),
+            ),
+            OpenApiParameter(
                 "ordering",
                 OpenApiTypes.STR,
                 description=(
@@ -542,8 +695,8 @@ class CampusQueueView(APIView):
             200: QueueResponseSerializer,
             400: OpenApiResponse(
                 description=(
-                    "Invalid status, priority, older_than_days or ordering "
-                    "value."
+                    "Invalid status, priority, older_than_days, assigned, "
+                    "suggested or ordering value."
                 )
             ),
             403: OpenApiResponse(
@@ -558,12 +711,28 @@ class CampusQueueView(APIView):
         params = parse_queue_params(request.query_params, request.user)
         now = timezone.now()
 
+        incidents = _with_suggestions(
+            _incident_queryset(scope, params, now), params
+        )
+        tickets = _with_suggestions(
+            _service_queryset(scope, params, now), params
+        )
+
+        calendar = load_calendar()
         items = [
-            _serialize_incident(incident, now)
-            for incident in _incident_queryset(scope, params, now)
+            {
+                **_serialize_incident(incident, now, request.user.pk),
+                "sla_due_at": incident.sla_due_at,
+                **sla_display_fields(incident, now, calendar),
+            }
+            for incident in incidents
         ] + [
-            _serialize_service(ticket, now)
-            for ticket in _service_queryset(scope, params, now)
+            {
+                **_serialize_service(ticket, now, request.user.pk),
+                "sla_due_at": ticket.sla_due_at,
+                **sla_display_fields(ticket, now, calendar),
+            }
+            for ticket in tickets
         ]
         items = sort_items(items, params["ordering"])
 

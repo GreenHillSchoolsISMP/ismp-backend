@@ -1,9 +1,11 @@
 from datetime import timedelta
 from io import StringIO
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
+from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -18,8 +20,15 @@ from ismp.models import (
     Notification,
     SLATarget,
     Subcategory,
+    SuggestedResolver,
     TicketAuditEntry,
     UserProfile,
+)
+from ismp.sla_thresholds import (
+    DEFAULT_AT_RISK_WINDOW,
+    at_risk_window,
+    at_risk_windows,
+    remaining_time,
 )
 
 User = get_user_model()
@@ -130,6 +139,15 @@ class SlaEscalationTests(APITestCase):
         fields.update(overrides)
         return IncidentSlaEscalation.objects.create(**fields)
 
+    def test_new_unassigned_incident_starts_a_reliable_unpicked_timer(self):
+        created_at_before = timezone.now()
+        incident = self.make_incident()
+
+        self.assertIsNotNone(incident.unpicked_since)
+        self.assertGreaterEqual(incident.unpicked_since, created_at_before)
+        self.assertLessEqual(incident.unpicked_since, timezone.now())
+        self.assertEqual(incident.unpicked_episode, 1)
+
     def test_deadline_thresholds_create_at_risk_and_breached_events(self):
         now = timezone.now()
         outside_window = self.make_incident(
@@ -187,6 +205,206 @@ class SlaEscalationTests(APITestCase):
         for incident in (resolved, closed, missing_deadline, deleted):
             with self.subTest(incident=incident.ticket_number):
                 self.assertFalse(incident.sla_escalations.exists())
+
+    def test_tier2_waits_from_breach_and_tier3_waits_from_tier2(self):
+        now = timezone.now()
+        SLATarget.objects.create(
+            category=self.category,
+            priority="P3",
+            target_minutes=60,
+            tier2_wait_minutes=10,
+            tier3_wait_minutes=20,
+        )
+        administrator = make_user("sla.admin", "Administrator")
+        incident = self.make_incident(
+            sla_due_at=now - timedelta(hours=1)
+        )
+
+        self.run_check(now)
+        breach = incident.sla_escalations.get(
+            event_type=IncidentSlaEscalation.EVENT_BREACHED
+        )
+        IncidentSlaEscalation.objects.filter(pk=breach.pk).update(
+            created_at=now - timedelta(minutes=11)
+        )
+        Incident.objects.filter(pk=incident.pk).update(
+            sla_breach_at=now - timedelta(minutes=11)
+        )
+        self.run_check(now)
+
+        tier2 = incident.sla_escalations.get(
+            event_type=IncidentSlaEscalation.EVENT_TIER2_OVERDUE
+        )
+        self.assertEqual(tier2.tier, 2)
+        self.assertSetEqual(
+            set(
+                Notification.objects.filter(sla_escalation=tier2)
+                .values_list("user_id", flat=True)
+            ),
+            {self.supervisor.pk, self.other_supervisor.pk},
+        )
+
+        before_tier3 = tier2.created_at + timedelta(minutes=19)
+        self.run_check(before_tier3)
+        self.assertFalse(
+            incident.sla_escalations.filter(
+                event_type=IncidentSlaEscalation.EVENT_TIER3_OVERDUE
+            ).exists()
+        )
+
+        due_tier3 = tier2.created_at + timedelta(minutes=20)
+        self.run_check(due_tier3)
+        tier3 = incident.sla_escalations.get(
+            event_type=IncidentSlaEscalation.EVENT_TIER3_OVERDUE
+        )
+        self.assertEqual(tier3.tier, 3)
+        self.assertSetEqual(
+            set(
+                Notification.objects.filter(sla_escalation=tier3)
+                .values_list("user_id", flat=True)
+            ),
+            {administrator.pk},
+        )
+
+    def test_reassignment_preserves_breach_anchor_without_duplicate_breach(self):
+        now = timezone.now()
+        SLATarget.objects.create(
+            category=self.category,
+            priority="P3",
+            target_minutes=60,
+            tier2_wait_minutes=10,
+            tier3_wait_minutes=20,
+        )
+        incident = self.make_incident(
+            sla_due_at=now - timedelta(hours=1)
+        )
+        self.run_check(now)
+        breach = incident.sla_escalations.get(
+            event_type=IncidentSlaEscalation.EVENT_BREACHED
+        )
+        self.run_check(breach.created_at + timedelta(minutes=10))
+        tier2 = incident.sla_escalations.get(
+            event_type=IncidentSlaEscalation.EVENT_TIER2_OVERDUE
+        )
+        self.assertEqual(tier2.notifications.count(), 2)
+
+        Incident.objects.filter(pk=incident.pk).update(
+            sla_escalation_episode=2,
+            assigned_to=self.officer,
+            accepted_at=None,
+            unpicked_since=now,
+            unpicked_episode=2,
+        )
+        incident.refresh_from_db()
+        self.assertEqual(incident.sla_due_at, now - timedelta(hours=1))
+        self.assertEqual(incident.sla_breach_at, breach.created_at)
+
+        self.run_check(tier2.created_at + timedelta(minutes=1))
+        self.assertEqual(
+            incident.sla_escalations.filter(
+                event_type=IncidentSlaEscalation.EVENT_BREACHED
+            ).count(),
+            1,
+        )
+        self.assertEqual(
+            incident.sla_escalations.filter(
+                event_type=IncidentSlaEscalation.EVENT_TIER2_OVERDUE
+            ).count(),
+            1,
+        )
+        self.assertEqual(tier2.notifications.count(), 2)
+        self.assertFalse(
+            incident.sla_escalations.filter(
+                event_type=IncidentSlaEscalation.EVENT_TIER3_OVERDUE
+            ).exists()
+        )
+
+        self.run_check(tier2.created_at + timedelta(minutes=20))
+        tier3 = incident.sla_escalations.get(
+            event_type=IncidentSlaEscalation.EVENT_TIER3_OVERDUE
+        )
+        self.assertEqual(tier3.episode, 2)
+        self.assertGreaterEqual(
+            tier3.created_at,
+            tier2.created_at + timedelta(minutes=20),
+        )
+
+    def test_unpicked_escalates_unassigned_and_assigned_unaccepted_once(self):
+        now = timezone.now()
+        SLATarget.objects.create(
+            category=self.category,
+            priority="P3",
+            target_minutes=60,
+            unpicked_wait_minutes=5,
+        )
+        unassigned = self.make_incident(
+            unpicked_since=now - timedelta(minutes=6)
+        )
+        assigned_unaccepted = self.make_incident(
+            assigned_to=self.officer,
+            accepted_at=None,
+            unpicked_since=now - timedelta(minutes=6),
+        )
+        accepted = self.make_incident(
+            assigned_to=self.officer,
+            accepted_at=now,
+            unpicked_since=None,
+        )
+
+        self.run_check(now)
+        self.run_check(now + timedelta(minutes=1))
+
+        for incident in (unassigned, assigned_unaccepted):
+            event = incident.sla_escalations.get(
+                event_type=IncidentSlaEscalation.EVENT_UNPICKED
+            )
+            notifications = Notification.objects.filter(sla_escalation=event)
+            self.assertEqual(event.tier, 2)
+            self.assertEqual(notifications.count(), 2)
+            self.assertSetEqual(
+                set(notifications.values_list("user_id", flat=True)),
+                {self.supervisor.pk, self.other_supervisor.pk},
+            )
+        self.assertFalse(
+            accepted.sla_escalations.filter(
+                event_type=IncidentSlaEscalation.EVENT_UNPICKED
+            ).exists()
+        )
+
+    def test_superseded_unpicked_episode_does_not_deliver_pending_alert(self):
+        now = timezone.now()
+        SLATarget.objects.create(
+            category=self.category,
+            priority="P3",
+            target_minutes=60,
+            unpicked_wait_minutes=5,
+        )
+        incident = self.make_incident(
+            unpicked_since=now - timedelta(minutes=6)
+        )
+        with patch(
+            "ismp.management.commands.check_sla_escalations."
+            "create_sla_escalation_notification",
+            side_effect=RuntimeError("notification database failure"),
+        ):
+            self.run_check(now)
+
+        event = incident.sla_escalations.get(
+            event_type=IncidentSlaEscalation.EVENT_UNPICKED
+        )
+        self.assertIsNone(event.notifications_sent_at)
+        Incident.objects.filter(pk=incident.pk).update(
+            assigned_to=self.officer,
+            accepted_at=None,
+            unpicked_since=now,
+            unpicked_episode=2,
+        )
+
+        self.run_check(now + timedelta(minutes=1))
+
+        event.refresh_from_db()
+        self.assertIsNone(event.notifications_sent_at)
+        self.assertFalse(event.notifications.exists())
 
     def test_at_risk_progresses_to_breached_once_and_alerts_only_matching_supervisors(self):
         now = timezone.now()
@@ -250,7 +468,7 @@ class SlaEscalationTests(APITestCase):
         self.assertIsNone(event.notifications_sent_at)
         self.assertFalse(event.notifications.exists())
         self.assertIn("errors=1", output)
-        self.assertIn("Could not notify supervisor", errors)
+        self.assertIn("Could not notify recipients", errors)
 
         self.run_check(now + timedelta(minutes=1))
         event.refresh_from_db()
@@ -272,6 +490,7 @@ class SlaEscalationTests(APITestCase):
         Incident.objects.filter(pk=incident.pk).update(
             sla_escalation_episode=2,
             sla_due_at=now + timedelta(hours=2),
+            sla_breach_at=stale_event.created_at,
         )
 
         self.run_check(now)
@@ -305,7 +524,7 @@ class SlaEscalationTests(APITestCase):
         self.assertIn("errors=1", output)
         self.assertEqual(errors, "")
         self.assertIn(
-            "No active Department Supervisor",
+            "No active escalation recipient",
             captured_logs.output[0],
         )
 
@@ -333,7 +552,10 @@ class SlaEscalationTests(APITestCase):
         self.assertEqual(event_data["id"], local_event.pk)
         self.assertEqual(event_data["incident_ticket_number"], local.ticket_number)
         self.assertEqual(event_data["event_type"], "BREACHED")
+        self.assertEqual(event_data["reason"], "Breached")
+        self.assertEqual(event_data["tier"], 1)
         self.assertEqual(event_data["incident_status"], "OPEN")
+        self.assertEqual(event_data["notifications_sent_at"] is not None, True)
         self.assertFalse(event_data["acknowledged"])
         self.assertEqual(
             parse_datetime(event_data["sla_due_at"]),
@@ -504,3 +726,369 @@ class SlaEscalationTests(APITestCase):
         self.assertEqual(response.status_code, 403)
         event.refresh_from_db()
         self.assertIsNone(event.acknowledged_at)
+
+    # --- Configurable At-Risk windows (DS-04) ---------------------------
+
+    def test_at_risk_window_is_configurable_per_priority(self):
+        now = timezone.now()
+        SLATarget.objects.create(
+            category=self.category,
+            priority="P1",
+            target_minutes=240,
+            at_risk_minutes=120,
+            is_active=True,
+        )
+        SLATarget.objects.create(
+            category=self.category,
+            priority="P3",
+            target_minutes=60,
+            at_risk_minutes=15,
+            is_active=True,
+        )
+        wide_window = self.make_incident(
+            priority="P1",
+            sla_due_at=now + timedelta(minutes=90),
+        )
+        narrow_window = self.make_incident(
+            priority="P3",
+            sla_due_at=now + timedelta(minutes=30),
+        )
+
+        self.run_check(now)
+
+        self.assertEqual(
+            wide_window.sla_escalations.get().event_type,
+            IncidentSlaEscalation.EVENT_AT_RISK,
+        )
+        self.assertFalse(narrow_window.sla_escalations.exists())
+
+    def test_missing_at_risk_minutes_falls_back_to_sixty_minutes(self):
+        now = timezone.now()
+        SLATarget.objects.create(
+            category=self.category,
+            priority="P3",
+            target_minutes=480,
+            at_risk_minutes=None,
+            is_active=True,
+        )
+        inside_default = self.make_incident(
+            sla_due_at=now + timedelta(minutes=59)
+        )
+        outside_default = self.make_incident(
+            sla_due_at=now + timedelta(minutes=61)
+        )
+
+        self.run_check(now)
+
+        self.assertEqual(
+            inside_default.sla_escalations.get().event_type,
+            IncidentSlaEscalation.EVENT_AT_RISK,
+        )
+        self.assertFalse(outside_default.sla_escalations.exists())
+
+    def test_at_risk_threshold_boundary_is_inclusive(self):
+        now = timezone.now()
+        SLATarget.objects.create(
+            category=self.category,
+            priority="P3",
+            target_minutes=120,
+            at_risk_minutes=30,
+            is_active=True,
+        )
+        exactly_on_threshold = self.make_incident(
+            sla_due_at=now + timedelta(minutes=30)
+        )
+        just_outside_threshold = self.make_incident(
+            sla_due_at=now + timedelta(minutes=30, seconds=1)
+        )
+
+        self.run_check(now)
+
+        self.assertEqual(
+            exactly_on_threshold.sla_escalations.get().event_type,
+            IncidentSlaEscalation.EVENT_AT_RISK,
+        )
+        self.assertFalse(just_outside_threshold.sla_escalations.exists())
+
+    def test_configured_at_risk_alert_is_created_once(self):
+        now = timezone.now()
+        SLATarget.objects.create(
+            category=self.category,
+            priority="P3",
+            target_minutes=120,
+            at_risk_minutes=30,
+            is_active=True,
+        )
+        incident = self.make_incident(
+            sla_due_at=now + timedelta(minutes=20)
+        )
+
+        self.run_check(now)
+        self.run_check(now + timedelta(minutes=1))
+        self.run_check(now + timedelta(minutes=2))
+
+        event = incident.sla_escalations.get()
+        self.assertEqual(
+            event.event_type,
+            IncidentSlaEscalation.EVENT_AT_RISK,
+        )
+        self.assertEqual(incident.sla_escalations.count(), 1)
+        self.assertEqual(
+            Notification.objects.filter(sla_escalation=event).count(),
+            2,
+        )
+
+    def test_priority_change_uses_the_new_priority_window(self):
+        now = timezone.now()
+        SLATarget.objects.create(
+            category=self.category,
+            priority="P1",
+            target_minutes=120,
+            at_risk_minutes=110,
+            is_active=True,
+        )
+        incident = self.make_incident(
+            sla_due_at=now + timedelta(minutes=90)
+        )
+        self.run_check(now)
+        self.assertFalse(incident.sla_escalations.exists())
+
+        response = self.client.patch(
+            reverse("ticket-priority-update", args=[incident.ticket_number]),
+            {"value": "P1", "reason": "Safety critical"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        incident.refresh_from_db()
+        self.assertEqual(incident.sla_escalation_episode, 2)
+        self.run_check(incident.sla_due_at - timedelta(minutes=100))
+        event = incident.sla_escalations.get(episode=2)
+        self.assertEqual(
+            event.event_type,
+            IncidentSlaEscalation.EVENT_AT_RISK,
+        )
+
+    # --- Escalation recipients ------------------------------------------
+
+    def test_assigned_resolver_receives_the_at_risk_alert(self):
+        now = timezone.now()
+        incident = self.make_incident(
+            sla_due_at=now + timedelta(minutes=5),
+            assigned_to=self.officer,
+        )
+
+        self.run_check(now)
+
+        event = incident.sla_escalations.get()
+        notified_user_ids = set(
+            Notification.objects.filter(
+                sla_escalation=event
+            ).values_list("user_id", flat=True)
+        )
+        self.assertSetEqual(
+            notified_user_ids,
+            {self.supervisor.pk, self.other_supervisor.pk, self.officer.pk},
+        )
+
+    def test_suggested_resolvers_receive_the_at_risk_alert(self):
+        now = timezone.now()
+        suggested = make_user(
+            "sla.suggested.resolver",
+            "Campus Action Officer",
+            self.campus,
+            self.department,
+        )
+        incident = self.make_incident(
+            sla_due_at=now + timedelta(minutes=5)
+        )
+        SuggestedResolver.objects.create(
+            incident=incident,
+            resolver=suggested,
+        )
+
+        self.run_check(now)
+
+        event = incident.sla_escalations.get()
+        notified_user_ids = set(
+            Notification.objects.filter(
+                sla_escalation=event
+            ).values_list("user_id", flat=True)
+        )
+        self.assertSetEqual(
+            notified_user_ids,
+            {self.supervisor.pk, self.other_supervisor.pk, suggested.pk},
+        )
+
+    def test_recipients_are_deduplicated_across_routes(self):
+        now = timezone.now()
+        incident = self.make_incident(
+            sla_due_at=now + timedelta(minutes=5),
+            assigned_to=self.supervisor,
+        )
+        SuggestedResolver.objects.create(
+            incident=incident,
+            resolver=self.supervisor,
+        )
+
+        self.run_check(now)
+
+        event = incident.sla_escalations.get()
+        notifications = Notification.objects.filter(sla_escalation=event)
+        self.assertEqual(notifications.count(), 2)
+        self.assertEqual(
+            notifications.filter(user=self.supervisor).count(),
+            1,
+        )
+
+    def test_inactive_recipients_are_excluded(self):
+        now = timezone.now()
+        inactive_resolver = make_user(
+            "sla.inactive.resolver",
+            "Campus Action Officer",
+            self.campus,
+            self.department,
+        )
+        inactive_resolver.is_active = False
+        inactive_resolver.save(update_fields=["is_active"])
+        incident = self.make_incident(
+            sla_due_at=now + timedelta(minutes=5),
+            assigned_to=inactive_resolver,
+        )
+        SuggestedResolver.objects.create(
+            incident=incident,
+            resolver=inactive_resolver,
+        )
+
+        self.run_check(now)
+
+        event = incident.sla_escalations.get()
+        notified_user_ids = set(
+            Notification.objects.filter(
+                sla_escalation=event
+            ).values_list("user_id", flat=True)
+        )
+        self.assertSetEqual(
+            notified_user_ids,
+            {self.supervisor.pk, self.other_supervisor.pk},
+        )
+
+    def test_acknowledged_at_risk_event_is_not_notified_later(self):
+        now = timezone.now()
+        incident = self.make_incident(
+            sla_due_at=now + timedelta(minutes=5)
+        )
+        event = self.make_event(
+            incident,
+            IncidentSlaEscalation.EVENT_AT_RISK,
+        )
+
+        response = self.client.post(
+            reverse("sla-escalation-acknowledge", args=[event.pk])
+        )
+        self.assertEqual(response.status_code, 200)
+        self.run_check(now)
+
+        event.refresh_from_db()
+        self.assertIsNotNone(event.notifications_sent_at)
+        self.assertFalse(event.notifications.exists())
+        self.assertEqual(incident.sla_escalations.count(), 1)
+
+
+class SlaThresholdTests(TestCase):
+    """The At-Risk window lookup used by the escalation check."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.department = Department.objects.create(name="Facilities")
+        cls.category = Category.objects.create(
+            department=cls.department,
+            name="Electrical",
+        )
+
+    def test_default_window_is_sixty_minutes(self):
+        self.assertEqual(DEFAULT_AT_RISK_WINDOW, timedelta(minutes=60))
+
+    def test_windows_are_keyed_by_category_and_priority(self):
+        SLATarget.objects.create(
+            category=self.category,
+            priority="P1",
+            target_minutes=240,
+            at_risk_minutes=120,
+            is_active=True,
+        )
+        SLATarget.objects.create(
+            category=self.category,
+            priority="P2",
+            target_minutes=240,
+            is_active=True,
+        )
+        SLATarget.objects.create(
+            category=self.category,
+            priority="P3",
+            target_minutes=240,
+            at_risk_minutes=30,
+            is_active=False,
+        )
+
+        windows = at_risk_windows()
+
+        self.assertEqual(
+            windows[(self.category.pk, "P1")],
+            timedelta(minutes=120),
+        )
+        self.assertNotIn((self.category.pk, "P2"), windows)
+        self.assertNotIn((self.category.pk, "P3"), windows)
+
+    def test_lookup_falls_back_to_the_default_window(self):
+        SLATarget.objects.create(
+            category=self.category,
+            priority="P1",
+            target_minutes=240,
+            at_risk_minutes=120,
+            is_active=True,
+        )
+        windows = at_risk_windows()
+
+        self.assertEqual(
+            at_risk_window(
+                SimpleNamespace(category_id=self.category.pk, priority="P1"),
+                windows,
+            ),
+            timedelta(minutes=120),
+        )
+        self.assertEqual(
+            at_risk_window(
+                SimpleNamespace(category_id=self.category.pk, priority="P2"),
+                windows,
+            ),
+            DEFAULT_AT_RISK_WINDOW,
+        )
+        self.assertEqual(
+            at_risk_window(
+                SimpleNamespace(category_id=0, priority="P1"),
+                windows,
+            ),
+            DEFAULT_AT_RISK_WINDOW,
+        )
+
+    def test_remaining_time_is_derived_from_the_deadline(self):
+        now = timezone.now()
+
+        self.assertEqual(
+            remaining_time(
+                SimpleNamespace(sla_due_at=now + timedelta(minutes=45)),
+                now,
+            ),
+            timedelta(minutes=45),
+        )
+        self.assertEqual(
+            remaining_time(
+                SimpleNamespace(sla_due_at=now - timedelta(minutes=5)),
+                now,
+            ),
+            timedelta(minutes=-5),
+        )
+        self.assertIsNone(
+            remaining_time(SimpleNamespace(sla_due_at=None), now)
+        )

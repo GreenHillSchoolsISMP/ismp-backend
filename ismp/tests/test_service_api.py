@@ -9,6 +9,7 @@ from ismp.models import (
     Service,
     ServiceCategory,
     ServiceRequest,
+    TicketAuditEntry,
 )
 
 VALID_REQUEST_FORM = {
@@ -85,6 +86,12 @@ def test_create_service_returns_generated_service_ticket():
     # The server names the requester, so a client-supplied name is ignored.
     assert ticket.reportedBy != "Test User"
     assert ticket.reportedBy == ticket.requester.get_full_name()
+    marker = TicketAuditEntry.objects.get(
+        service_request=ticket,
+        action=TicketAuditEntry.ACTION_STATUS_HISTORY_STARTED,
+    )
+    assert marker.new_value == ticket.status
+    assert marker.created_at == ticket.createdAt
 
 
 @pytest.mark.django_db

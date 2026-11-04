@@ -4,10 +4,14 @@ PATCH technician/tickets/<ticket_number>/status/ moves an incident or service
 request to In Progress, Pending Parts or Resolved. Like the queue (CA-01), it
 uses ``request.user`` and the role, campus and department on the officer's
 UserProfile: an officer can only update tickets they could see in their queue.
+
+A ticket that has not started must be picked up or accepted by an officer
+before its status can be changed.
 """
 
-from datetime import timedelta
 
+
+from django.conf import settings
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
@@ -19,8 +23,16 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ismp.accounts import create_status_notification, get_default_user
+from ismp.audit import (
+    MAX_HOLD_REASON_LENGTH,
+    record_status_change,
+    validate_status_transition_reason,
+)
 from ismp.campus_queue import ROLE_OFFICER, get_queue_scope
-from ismp.models import Incident, ServiceRequest, SLATarget, UserProfile
+from ismp.models import Incident, ServiceRequest, UserProfile
+from ismp.oidc_auth import ISMPBearerRequired
+from ismp.sla_clock import transition_clock
+from ismp.sla_service import transition_service_clock
 
 # Widen this set if supervisors or administrators should update tickets too.
 STATUS_UPDATE_ROLES = {ROLE_OFFICER}
@@ -37,6 +49,13 @@ LOCKED_STATUSES = {
     "CLOSED": "A closed ticket can no longer be updated.",
     "PENDING_APPROVAL": "This request is still waiting for approval.",
 }
+
+# Tickets in these statuses have not been started. Nobody can change their
+# status until an officer has picked them up or accepted them.
+NOT_STARTED_STATUSES = {"OPEN", "SUBMITTED"}
+PICK_FIRST_MESSAGE = (
+    "Pick up or accept this ticket before updating its status."
+)
 
 KIND_INCIDENT = "incident"
 KIND_SERVICE = "service"
@@ -66,9 +85,40 @@ class TicketStatusUpdateSerializer(serializers.Serializer):
         allow_blank=True,
         max_length=MAX_SUMMARY_LENGTH,
     )
+    hold_reason = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=MAX_HOLD_REASON_LENGTH,
+        trim_whitespace=True,
+    )
 
     def validate(self, attrs):
         summary = attrs.get("resolution_summary", "")
+        hold_reason = attrs.get("hold_reason", "")
+        if hold_reason and attrs["status"] != "PENDING_PARTS":
+            raise serializers.ValidationError(
+                {
+                    "hold_reason": [
+                        (
+                        "A hold reason can only be provided when putting "
+                        "the ticket on hold."
+            )
+                    ]
+                }
+            )
+        if self.context.get("hold_reason_required", True):
+            try:
+                attrs["hold_reason"] = validate_status_transition_reason(
+                    self.context.get("old_status"),
+                    attrs["status"],
+                    hold_reason,
+                )
+            except ValueError as error:
+                raise serializers.ValidationError(
+                    {"hold_reason": [str(error)]}
+                ) from error
+        else:
+            attrs["hold_reason"] = ""
         if attrs["status"] == RESOLVED and not summary:
             raise serializers.ValidationError(
                 {
@@ -116,8 +166,10 @@ def find_ticket(ticket_number, scope):
 def notify_requester(kind, ticket, new_status, summary):
     """Send the requester an in-app notification about the new status."""
 
-    # Anonymous submissions belong to the shared demo account, matching how
-    # the submission notification is addressed.
+    if ticket.requester is None and settings.ISMP_AUTH_ENFORCED:
+        return
+
+    # In legacy mode, anonymous submissions use the shared demo account.
     owner = ticket.requester or get_default_user()
 
     wants_updates = (
@@ -142,7 +194,7 @@ def notify_requester(kind, ticket, new_status, summary):
     )
 
 class TicketStatusUpdateView(APIView):
-    permission_classes = [CanUpdateTicketStatus]
+    permission_classes = [ISMPBearerRequired, CanUpdateTicketStatus]
 
     @extend_schema(
         tags=["Tickets"],
@@ -161,8 +213,8 @@ class TicketStatusUpdateView(APIView):
             ),
             409: OpenApiResponse(
                 description=(
-                    "The ticket is closed, awaiting approval, or already "
-                    "in the requested status."
+                    "The ticket is closed, awaiting approval, not yet picked "
+                    "up or accepted, or already in the requested status."
                 )
             ),
         },
@@ -178,15 +230,31 @@ class TicketStatusUpdateView(APIView):
             )
         kind, ticket = found
 
-        serializer = TicketStatusUpdateSerializer(data=request.data)
+        serializer = TicketStatusUpdateSerializer(
+            data=request.data,
+            context={
+                "old_status": ticket.status,
+                "hold_reason_required": (
+                    ticket.status not in LOCKED_STATUSES
+                ),
+            },
+        )
         serializer.is_valid(raise_exception=True)
         new_status = serializer.validated_data["status"]
         summary = serializer.validated_data["resolution_summary"]
+        hold_reason = serializer.validated_data.get("hold_reason", "")
 
         old_status = ticket.status
         if old_status in LOCKED_STATUSES:
             return Response(
                 {"detail": LOCKED_STATUSES[old_status]},
+                status=status.HTTP_409_CONFLICT,
+            )
+        if old_status in NOT_STARTED_STATUSES and (
+            ticket.assigned_to_id is None or ticket.accepted_at is None
+        ):
+            return Response(
+                {"detail": PICK_FIRST_MESSAGE},
                 status=status.HTTP_409_CONFLICT,
             )
         if new_status == old_status:
@@ -199,32 +267,45 @@ class TicketStatusUpdateView(APIView):
                 status=status.HTTP_409_CONFLICT,
             )
 
-        # auto_now fields are only refreshed when listed in update_fields.
-        update_fields = ["status", UPDATED_FIELD[kind]]
-        ticket.status = new_status
+        transitioned_at = timezone.now()
+        updates = {
+            "status": new_status,
+            UPDATED_FIELD[kind]: transitioned_at,
+        }
         if new_status == RESOLVED:
-            ticket.resolution_summary = summary
-            ticket.resolved_at = timezone.now()
-            update_fields += ["resolution_summary", "resolved_at"]
+            updates.update(
+                resolution_summary=summary,
+                resolved_at=transitioned_at,
+            )
         elif old_status == RESOLVED:
-            # Reopened: it is no longer resolved.
-            ticket.resolved_at = None
-            update_fields.append("resolved_at")
+            updates["resolved_at"] = None
+        if kind == KIND_INCIDENT and (
+            new_status == RESOLVED or old_status == RESOLVED
+        ):
+            updates["unpicked_since"] = (
+                transitioned_at
+                if old_status == RESOLVED
+                and (
+                    ticket.assigned_to_id is None
+                    or ticket.accepted_at is None
+                )
+                else None
+            )
+            updates["unpicked_episode"] = F("unpicked_episode") + 1
+
+        if kind == KIND_INCIDENT:
+            clock_updates = transition_clock(
+                ticket, old_status, new_status, transitioned_at
+            )
+        else:
+            clock_updates = transition_service_clock(
+                ticket, old_status, new_status, transitioned_at
+            )
 
         # The status change and its notification succeed or fail together.
         with transaction.atomic():
             if kind == KIND_INCIDENT and old_status == RESOLVED:
-                reopened_at = timezone.now()
-                target = SLATarget.objects.filter(
-                    category_id=ticket.category_id,
-                    priority=ticket.priority,
-                    is_active=True,
-                ).first()
-                sla_due_at = (
-                    reopened_at + timedelta(minutes=target.target_minutes)
-                    if target is not None
-                    else None
-                )
+                
                 reopened = Incident.objects.filter(
                     pk=ticket.pk,
                     status=old_status,
@@ -232,12 +313,10 @@ class TicketStatusUpdateView(APIView):
                     priority=ticket.priority,
                     deleted_at__isnull=True,
                 ).update(
-                    status=new_status,
-                    resolution_summary=ticket.resolution_summary,
-                    resolved_at=None,
-                    sla_due_at=sla_due_at,
+                    **updates,
+                    **clock_updates,
+                    sla_breach_at=None,
                     sla_escalation_episode=F("sla_escalation_episode") + 1,
-                    updated_at=reopened_at,
                 )
                 if not reopened:
                     return Response(
@@ -251,7 +330,34 @@ class TicketStatusUpdateView(APIView):
                     )
                 ticket.refresh_from_db()
             else:
-                ticket.save(update_fields=update_fields)
+
+                updated = type(ticket).objects.filter(
+                    pk=ticket.pk,
+                    status=old_status,
+                    deleted_at__isnull=True,
+                ).update(**updates, **clock_updates)
+                if not updated:
+                    return Response(
+                        {
+                            "detail": (
+                                "The ticket changed while the status update "
+                                "was in progress."
+                            )
+                        },
+                        status=status.HTTP_409_CONFLICT,
+                    )
+                ticket.refresh_from_db()
+            record_status_change(
+                kind,
+                ticket,
+                request.user,
+                old_status,
+                new_status,
+                transitioned_at,
+                requester_visible_reason=(
+                    hold_reason if new_status == "PENDING_PARTS" else ""
+                ),
+            )
             notify_requester(kind, ticket, new_status, summary)
 
         return Response(

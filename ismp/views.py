@@ -2,11 +2,11 @@
 import logging
 from datetime import timedelta
 from typing import ClassVar
-from ismp.filevalidation import attachment_rules
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.db import DatabaseError, IntegrityError
-from django.db.models import ProtectedError, Q, Count
+from django.db import DatabaseError, IntegrityError, transaction
+from django.db.models import Count, ProtectedError, Q
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -18,10 +18,11 @@ from rest_framework.decorators import (
     api_view,
     parser_classes,
     permission_classes,
+    throttle_classes,
 )
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
-from rest_framework.permissions import AllowAny, IsAdminUser, IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -34,6 +35,9 @@ from ismp.accounts import (
     get_default_user,
     owned_tickets_query,
 )
+from ismp.auto_assignment import auto_assign
+from ismp.campus_queue import _assignee_name, get_queue_scope
+from ismp.filevalidation import attachment_rules
 from ismp.help_content import get_department_faqs, get_info_content
 from ismp.idempotency import (
     IDEMPOTENCY_HEADER,
@@ -43,12 +47,25 @@ from ismp.idempotency import (
     request_fingerprint,
 )
 from ismp.malware_scanning import MalwareScannerUnavailable
+from ismp.oidc_auth import (
+    ConditionalGreenHillTokenAuthentication,
+    ISMPAdminRequired,
+    ISMPBearerRequired,
+    ISMPStaffWriteRequired,
+)
+from ismp.public_tracking import public_progress, public_title
 from ismp.services import (
     determine_priority_and_sla,
     generate_ticket_number,
     get_routing_destination,
     validate_category_subcategory,
 )
+from ismp.sla_clock import start_clock
+from ismp.sla_display import requester_sla_fields
+from ismp.throttles import PublicIncidentThrottle, TrackVerifyThrottle
+from ismp.ticket_state import get_state, get_state_label
+from ismp.ticket_status import KIND_INCIDENT, KIND_SERVICE
+from ismp.tracking import generate_tracking_code, proof_matches
 
 from .models import (
     Campus,
@@ -60,12 +77,12 @@ from .models import (
     Notification,
     PopularDepartment,
     RoutingRule,
-    SLATarget,
     Service,
     ServiceCategory,
-    ServiceRequestAttachment,
-    Subcategory,
     ServiceRequest,
+    ServiceRequestAttachment,
+    SLATarget,
+    Subcategory,
     UserSession,
 )
 from .serializers import (
@@ -80,20 +97,19 @@ from .serializers import (
     PopularDepartmentSerializer,
     PopularDepartmentWriteSerializer,
     RoutingRuleSerializer,
-    SLATargetSerializer,
     ServiceCategorySerializer,
     ServiceRequestHistorySerializer,
     ServiceSerializer,
+    SLATargetSerializer,
     SubcategorySerializer,
     TicketSerializer,
+    TrackVerifySerializer,
     UserProfileSerializer,
     UserProfileWriteSerializer,
     UserSessionSerializer,
     UserSettingsWriteSerializer,
 )
 
-from ismp.campus_queue import _assignee_name, get_queue_scope
-from ismp.ticket_state import get_state, get_state_label
 '''
 Department views that allow listing, creating, updating, and deleting departments.
 These views are accessible to both admin users and the public, with appropriate permissions enforced for each action.
@@ -104,7 +120,7 @@ class DepartmentListView(APIView):
     def get_permissions(self):
         if self.request.method == "GET":
             return [AllowAny()]
-        return [IsAdminUser()]
+        return [ISMPAdminRequired()]
 
     @extend_schema(tags=["Departments"], responses=DepartmentSerializer(many=True))
     def get(self, request):
@@ -134,7 +150,7 @@ class DepartmentDetailView(APIView):
     def get_permissions(self):
         if self.request.method == "GET":
             return [AllowAny()]
-        return [IsAdminUser()]
+        return [ISMPAdminRequired()]
 
     @extend_schema(tags=["Departments"], responses=DepartmentSerializer)
     def get(self, request, pk):
@@ -190,12 +206,20 @@ service category views that allow listing, creating, updating, and deleting serv
 class ServiceCategoryListView(APIView):
     """The service catalogue's categories (used to group services)."""
 
-    authentication_classes = [BasicAuthentication, SessionAuthentication]
+    authentication_classes = [
+        ConditionalGreenHillTokenAuthentication,
+        BasicAuthentication,
+        SessionAuthentication,
+    ]
 
     def get_permissions(self):
-        if self.request.method in {"GET", "POST"}:
+        if self.request.method == "GET":
             return [AllowAny()]
-        return [IsAdminUser()]
+        if self.request.method == "POST" and not settings.ISMP_AUTH_ENFORCED:
+            return [AllowAny()]
+        if self.request.method == "POST":
+            return [ISMPAdminRequired()]
+        return [ISMPAdminRequired()]
 
     @extend_schema(
         tags=["Services"], responses=ServiceCategorySerializer(many=True)
@@ -230,8 +254,12 @@ service category detail view that allows retrieving, updating, and deleting a si
 This view is accessible to both admin users and the public, with appropriate permissions enforced for each action.
 '''
 class ServiceCategoryDetailView(APIView):
-    authentication_classes = [BasicAuthentication, SessionAuthentication]
-    permission_classes = [IsAdminUser]
+    authentication_classes = [
+        ConditionalGreenHillTokenAuthentication,
+        BasicAuthentication,
+        SessionAuthentication,
+    ]
+    permission_classes = [ISMPBearerRequired, ISMPAdminRequired]
 
     @extend_schema(
         tags=["Services"],
@@ -288,7 +316,7 @@ class CategoryListView(APIView):
     def get_permissions(self):
         if self.request.method == "GET":
             return [AllowAny()]
-        return [IsAdminUser()]
+        return [ISMPAdminRequired()]
 
     @extend_schema(tags=["Categories"], responses=CategorySerializer(many=True))
     def get(self, request):
@@ -328,7 +356,7 @@ class CategoryListView(APIView):
 Category detail view that allows retrieving, updating, and deleting a single category.
 '''
 class CategoryDetailView(APIView):
-    permission_classes = [IsAdminUser]
+    permission_classes = [ISMPBearerRequired, ISMPAdminRequired]
 
     @extend_schema(
         tags=["Categories"], request=CategorySerializer, responses=CategorySerializer
@@ -373,7 +401,7 @@ class SubcategoryListView(APIView):
     def get_permissions(self):
         if self.request.method == "GET":
             return [AllowAny()]
-        return [IsAdminUser()]
+        return [ISMPAdminRequired()]
 
     @extend_schema(
         tags=["Incident Subcategories"],
@@ -410,7 +438,7 @@ class SubcategoryListView(APIView):
 # Subcategory detail view that allows retrieving, updating, and deleting a single subcategory.
 
 class SubcategoryDetailView(APIView):
-    permission_classes = [IsAdminUser]
+    permission_classes = [ISMPBearerRequired, ISMPAdminRequired]
 
     @extend_schema(
         tags=["Incident Subcategories"],
@@ -473,6 +501,8 @@ class SubcategoryDetailView(APIView):
 
 # Campus list view that allows listing all campuses.
 class CampusListView(APIView):
+    permission_classes = [AllowAny]
+
     @extend_schema(
         tags=["Campuses"],
         responses=CampusSerializer(many=True),
@@ -503,7 +533,7 @@ class IncidentHistoryResponseSerializer(serializers.Serializer):
 class IncidentHistoryView(APIView):
     """Return the authenticated user's incident history."""
 
-    permission_classes = (IsAuthenticated,)
+    permission_classes = (ISMPBearerRequired, IsAuthenticated)
 
     @extend_schema(
         tags=["Incidents"],
@@ -588,7 +618,7 @@ class IncidentHistoryView(APIView):
 class ServiceRequestHistoryView(APIView):
     """Return the authenticated user's service-request history."""
 
-    permission_classes = (IsAuthenticated,)
+    permission_classes = (ISMPBearerRequired, IsAuthenticated)
 
     @extend_schema(
         tags=["Services"],
@@ -646,13 +676,7 @@ class ServiceRequestHistoryView(APIView):
             many=True,
         )
         return paginator.get_paginated_response(serializer.data)
-
-        serializer = ServiceRequestHistorySerializer(
-            page,
-            many=True,
-        )
-        return paginator.get_paginated_response(serializer.data)
-
+    
 '''
 Incident submission view. This view allows users to submit new incidents. 
 It handles both authenticated and unauthenticated users, validates the submitted data, generates a unique ticket number, and creates a notification for the user.
@@ -660,6 +684,8 @@ It handles both authenticated and unauthenticated users, validates the submitted
 class IncidentSubmissionView(APIView):
     permission_classes: ClassVar[list] = [AllowAny]
     parser_classes: ClassVar[list] = [JSONParser, FormParser, MultiPartParser]
+    throttle_classes: ClassVar[list] = []
+    public_mode = False
 
     @extend_schema(
         tags=["Incidents"],
@@ -667,7 +693,10 @@ class IncidentSubmissionView(APIView):
         responses={201: IncidentSerializer},
     )
     def post(self, request):
-        serializer = IncidentSerializer(data=request.data)
+        serializer = IncidentSerializer(
+            data=request.data,
+            context={"request": request, "public_mode": self.public_mode},
+        )
         serializer.is_valid(raise_exception=True)
         subcategory = serializer.validated_data["subcategory"]
 
@@ -715,18 +744,9 @@ class IncidentSubmissionView(APIView):
 
         priority, sla = determine_priority_and_sla(subcategory)
 
-        # Find the active SLA target for this incident's category and priority.
-        sla_target = SLATarget.objects.filter(
-            category=category,
-            priority=priority,
-            is_active=True,
-        ).first()
-
-        sla_due_at = (
-            timezone.now() + timedelta(minutes=sla_target.target_minutes)
-            if sla_target is not None
-            else None
-        )
+        # Start the SLA clock in working time: the category's own target,
+        # otherwise the default for the priority.
+        sla_clock = start_clock(category.pk, priority, timezone.now())
 
         # Route the incident to the destination campus when a rule matches.
         # The responsible department remains the one selected above.
@@ -736,6 +756,13 @@ class IncidentSubmissionView(APIView):
             campus=source_campus,
             category=category,
         )
+        is_public = self.public_mode
+        consent_given = serializer.validated_data.get("consent_given", False)
+        has_contact_proof = bool(
+            serializer.validated_data.get("reporter_email")
+            or serializer.validated_data.get("reporter_phone")
+        )
+        needs_tracking_code = is_public and not has_contact_proof
 
         incident = serializer.save(
             requester=(
@@ -746,31 +773,43 @@ class IncidentSubmissionView(APIView):
             campus=destination_campus or source_campus,
             priority=priority,
             sla=sla,
-            sla_due_at=sla_due_at,
+            **sla_clock,
+            unpicked_since=timezone.now(),
             ticket_number=generate_ticket_number(),
+            source="public" if is_public else "portal",
+            consent_at=timezone.now() if consent_given else None,
+            tracking_code=(
+                generate_tracking_code() if needs_tracking_code else None
+            ),
         )
+        auto_assign(KIND_INCIDENT, incident)
 
         # Create a notification for the incident reporter.
         notification_owner = (
             request.user
             if request.user.is_authenticated
-            else get_default_user()
+            else (
+                None
+                if settings.ISMP_AUTH_ENFORCED
+                else get_default_user()
+            )
         )
-        create_ticket_notification(
-            user=notification_owner,
-            ticket_number=incident.ticket_number,
-            title=incident.title,
-            category_name=category.name,
-        )
+        if notification_owner is not None:
+            create_ticket_notification(
+                user=notification_owner,
+                ticket_number=incident.ticket_number,
+                title=incident.title,
+                category_name=category.name,
+            )
 
-        return Response(
-            IncidentSerializer(incident).data,
-            status=status.HTTP_201_CREATED,
-        )
+        data = IncidentSerializer(incident).data
+        if incident.tracking_code:
+            data["tracking_code"] = incident.tracking_code
+        return Response(data, status=status.HTTP_201_CREATED)
 
     def get_permissions(self):
         if self.request.method == "GET":
-            return [IsAdminUser()]
+            return [ISMPAdminRequired()]
         return [AllowAny()]
 
     @extend_schema(
@@ -787,7 +826,19 @@ class IncidentSubmissionView(APIView):
 
         return Response(IncidentSerializer(incidents, many=True).data)
 
+class PublicIncidentSubmissionView(IncidentSubmissionView):
+    """Incident reports from people who are not signed in.
 
+    Same form as the signed-in route, plus the public rules: consent,
+    honeypot, rate limit, tracking code, and verified tracking.
+    """
+
+    public_mode = True
+    throttle_classes: ClassVar[list] = [PublicIncidentThrottle]
+    http_method_names: ClassVar[list] = ["post", "options"]
+
+    def get_permissions(self):
+        return [AllowAny()]
 
 INCIDENT_PROGRESS = {
     "OPEN": "Your incident has been received and is awaiting action.",
@@ -817,7 +868,11 @@ def _assignment_fields(ticket, viewer):
     staff with queue access.
     """
 
-    is_assigned = ticket.assigned_to_id is not None
+    # A ticket that auto-assignment only tagged, and nobody has accepted, is
+    # still open to any officer, so the requester sees it as not yet assigned.
+    is_assigned = ticket.assigned_to_id is not None and not (
+        ticket.auto_assigned and ticket.accepted_at is None
+    )
     can_see_name = (
         viewer is not None
         and viewer.is_authenticated
@@ -838,6 +893,18 @@ def _assignment_fields(ticket, viewer):
         ),
     }
 
+def _viewer_sees_progress(incident, viewer):
+    """The requester and queue staff get the full progress timeline.
+
+    Same rule as the assignee name in ``_assignment_fields``: everyone else
+    keeps getting exactly what the open route has always returned.
+    """
+    if viewer is None or not viewer.is_authenticated:
+        return False
+    if incident.requester_id is not None and incident.requester_id == viewer.pk:
+        return True
+    return get_queue_scope(viewer) is not None
+
 def _track_incident(ticket_number, viewer = None):
     incident = (
         Incident.objects.select_related("department", "category", "campus", "assigned_to__profile")
@@ -847,7 +914,7 @@ def _track_incident(ticket_number, viewer = None):
     if incident is None:
         return None
 
-    return {
+    payload = {
         "kind": "incident",
         "ticket_number": incident.ticket_number,
         "title": incident.title,
@@ -860,6 +927,7 @@ def _track_incident(ticket_number, viewer = None):
         ),
         "priority": incident.priority,
         "sla": incident.sla,
+        **requester_sla_fields(incident),
         "department_name": (
             incident.department.name if incident.department else None
         ),
@@ -868,6 +936,9 @@ def _track_incident(ticket_number, viewer = None):
         "last_updated": incident.updated_at,
     }
 
+    if _viewer_sees_progress(incident, viewer):
+        payload.update(public_progress(incident))
+    return payload
 
 def _track_service_request(ticket_number, viewer=None):
     # Binned requests and legacy incident-type rows are not trackable.
@@ -896,6 +967,7 @@ def _track_service_request(ticket_number, viewer=None):
         ),
         "priority": None,
         "sla": None,
+        **requester_sla_fields(service_request),
         "department_name": (
             service_request.department.name
             if service_request.department
@@ -908,6 +980,22 @@ def _track_service_request(ticket_number, viewer=None):
         "last_updated": service_request.updatedAt,
     }
 
+VERIFICATION_REQUIRED = {
+    "error": "Please verify your identity to track this ticket.",
+    "verification_required": True,
+}
+
+
+def _public_ticket_needs_verification(ticket_number, viewer):
+    """True for a publicly reported incident when the viewer is not staff."""
+    is_public = Incident.objects.filter(
+        ticket_number=ticket_number, source="public"
+    ).exists()
+    if not is_public:
+        return False
+    return not (
+        viewer.is_authenticated and get_queue_scope(viewer) is not None
+    )
 
 @extend_schema(
     operation_id="track_ticket",
@@ -915,9 +1003,15 @@ def _track_service_request(ticket_number, viewer=None):
     responses={200: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT},
 )
 @api_view(["GET"])
+@permission_classes([AllowAny])
 def track_ticket(request, ticket_number):
     ticket_number = ticket_number.strip()
     prefix = ticket_number.upper()
+
+    if _public_ticket_needs_verification(ticket_number, request.user):
+        return Response(
+            VERIFICATION_REQUIRED, status=status.HTTP_403_FORBIDDEN
+        )
 
     # The prefix says which table to search; an unrecognised prefix
     # (for example an old-format number) falls back to searching both.
@@ -937,6 +1031,83 @@ def track_ticket(request, ticket_number):
         {"error": "Ticket not found"},
         status=status.HTTP_404_NOT_FOUND,
     )
+
+MAX_TRACK_ATTEMPTS = 5
+TRACK_LOCK_MINUTES = 15
+TRACK_FAILED = {
+    "error": "We could not verify those details. "
+    "Check your ticket number and try again."
+}
+TRACK_LOCKED = {
+    "error": "Too many failed attempts. Please try again in 15 minutes."
+}
+
+
+@extend_schema(
+    operation_id="verify_and_track_ticket",
+    tags=["Tickets"],
+    request=TrackVerifySerializer,
+    responses={
+        200: OpenApiTypes.OBJECT,
+        403: OpenApiTypes.OBJECT,
+        429: OpenApiTypes.OBJECT,
+    },
+)
+@api_view(["POST"])
+@permission_classes([AllowAny])
+@throttle_classes([TrackVerifyThrottle])
+def verify_and_track_ticket(request):
+    serializer = TrackVerifySerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    ticket_number = serializer.validated_data["ticket_number"].strip()
+    proof = serializer.validated_data["proof"]
+
+    with transaction.atomic():
+        incident = (
+            Incident.objects.select_for_update()
+            .filter(ticket_number=ticket_number)
+            .first()
+        )
+        if incident is None:
+            # Same answer as a wrong code, so this endpoint cannot be used
+            # to find out which ticket numbers exist.
+            return Response(TRACK_FAILED, status=status.HTTP_403_FORBIDDEN)
+
+        now = timezone.now()
+        if incident.track_locked_until and incident.track_locked_until > now:
+            return Response(
+                TRACK_LOCKED, status=status.HTTP_429_TOO_MANY_REQUESTS
+            )
+
+        if proof_matches(incident, proof):
+            if incident.track_failed_attempts or incident.track_locked_until:
+                incident.track_failed_attempts = 0
+                incident.track_locked_until = None
+                incident.save(
+                    update_fields=["track_failed_attempts", "track_locked_until"]
+                )
+            payload = _track_incident(ticket_number, request.user)
+            payload.update(public_progress(incident))
+            payload["title"] = public_title(incident)
+            return Response(payload)
+
+        incident.track_failed_attempts += 1
+        locked = incident.track_failed_attempts >= MAX_TRACK_ATTEMPTS
+        if locked:
+            incident.track_locked_until = now + timedelta(
+                minutes=TRACK_LOCK_MINUTES
+            )
+            incident.track_failed_attempts = 0
+        # update_fields keeps `updated_at` untouched, so failed guesses do not
+        # change the "last updated" time the reporter sees.
+        incident.save(
+            update_fields=["track_failed_attempts", "track_locked_until"]
+        )
+
+    if locked:
+        return Response(TRACK_LOCKED, status=status.HTTP_429_TOO_MANY_REQUESTS)
+    return Response(TRACK_FAILED, status=status.HTTP_403_FORBIDDEN)
+
 '''
 This view allows administrators to retrieve the details of a specific incident by its ticket number.
 It includes related information such as department, category, subcategory, and campus.
@@ -946,13 +1117,14 @@ It includes related information such as department, category, subcategory, and c
     responses=IncidentSerializer,
 )
 @api_view(["GET"])
-@permission_classes([IsAdminUser])
+@permission_classes([ISMPBearerRequired, ISMPAdminRequired])
 def incident_details(request, ticket_number):
     try:
         incident = Incident.objects.select_related(
             "department", "category", "subcategory", "campus"
         ).get(ticket_number=ticket_number)
-        return Response(IncidentSerializer(incident).data)
+        return Response(IncidentSerializer(incident, context={"include_sla": True}).data
+        )
     except Incident.DoesNotExist:
         return Response(
             {"error": "Incident not found"},
@@ -969,7 +1141,7 @@ It retrieves the attachment by its ID and returns it as a file response for down
     responses={200: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT},
 )
 @api_view(["GET"])
-@permission_classes([IsAdminUser])
+@permission_classes([ISMPBearerRequired, ISMPAdminRequired])
 def download_incident_attachment(request, attachment_id):
     attachment = get_object_or_404(IncidentAttachment, pk=attachment_id)
     response = FileResponse(
@@ -987,7 +1159,7 @@ def download_incident_attachment(request, attachment_id):
     responses={200: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT},
 )
 @api_view(["GET"])
-@permission_classes([IsAdminUser])
+@permission_classes([ISMPBearerRequired, ISMPAdminRequired])
 def download_service_request_attachment(request, attachment_id):
     """Allow administrators to download supporting service-request files."""
     attachment = get_object_or_404(ServiceRequestAttachment, pk=attachment_id)
@@ -1057,6 +1229,7 @@ It supports filtering services by search query, category, and department.
     },
 )
 @api_view(["GET", "POST"])
+@permission_classes([ISMPStaffWriteRequired])
 @parser_classes([JSONParser, FormParser, MultiPartParser])
 def create_service(request):
     """List the service catalogue, and submit a service request.
@@ -1170,7 +1343,7 @@ def create_service(request):
             },
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
-
+    auto_assign(KIND_SERVICE, ticket)
     create_ticket_notification(
         user=user,
         ticket_number=ticket.ticketNumber,
@@ -1265,7 +1438,7 @@ def service_request_details(request, ticket_number):
     },
 )
 @api_view(["GET"])
-@permission_classes([IsAuthenticated])
+@permission_classes([ISMPBearerRequired, IsAuthenticated])
 def service_request_history_details(request, ticket_number):
     """Retrieve one service request owned by the authenticated user."""
 
@@ -1585,7 +1758,9 @@ class AppInfoView(APIView):
 
     @extend_schema(tags=["Settings"], responses=AppInfoSerializer)
     def get(self, request):
-        return Response(AppInfoSerializer(ensure_app_info()).data)
+        data = AppInfoSerializer(ensure_app_info()).data
+        data["features"] = {"public_identity_check": True}
+        return Response(data)
 
 
 '''
@@ -1612,7 +1787,7 @@ class PopularDepartmentListView(APIView):
     def get_permissions(self):
         if self.request.method == "GET":
             return [AllowAny()]
-        return [IsAdminUser()]
+        return [ISMPAdminRequired()]
 
     @extend_schema(
         tags=["Departments"],
@@ -1759,6 +1934,7 @@ def serialize_bin_incident(incident):
 
     return {
         "id": incident.ticket_number,
+        **requester_sla_fields(incident),
         "kind": "incident",
         "categoryId": str(incident.department_id or incident.category_id or ""),
         "categoryName": incident.category.name if incident.category_id else "",
@@ -1780,6 +1956,7 @@ It provides a consistent shape for service tickets, including relevant details s
 def serialize_bin_ticket(ticket):
     return {
         "id": ticket.ticketNumber,
+        **requester_sla_fields(ticket),
         "kind": "service",
         "categoryId": str(ticket.service.department_id) if ticket.service_id else "",
         "categoryName": ticket.category,
@@ -1806,12 +1983,16 @@ def attachment_total(record):
 class ServiceDetailView(APIView):
     """Read a catalogue service (public); edit it (admin only)."""
 
-    authentication_classes = [BasicAuthentication, SessionAuthentication]
+    authentication_classes = [
+        ConditionalGreenHillTokenAuthentication,
+        BasicAuthentication,
+        SessionAuthentication,
+    ]
 
     def get_permissions(self):
         if self.request.method == "GET":
             return [AllowAny()]
-        return [IsAdminUser()]
+        return [ISMPAdminRequired()]
 
     def _get_service(self, pk):
         return get_object_or_404(
@@ -1858,8 +2039,12 @@ class ServiceDetailView(APIView):
 class DepartmentServiceCreateView(APIView):
     """Add a catalogue service under a department (admin only)."""
 
-    authentication_classes = [BasicAuthentication, SessionAuthentication]
-    permission_classes = [IsAdminUser]
+    authentication_classes = [
+        ConditionalGreenHillTokenAuthentication,
+        BasicAuthentication,
+        SessionAuthentication,
+    ]
+    permission_classes = [ISMPBearerRequired, ISMPAdminRequired]
 
     @extend_schema(
         tags=["Services"],
@@ -1883,8 +2068,12 @@ class DepartmentServiceCreateView(APIView):
 class RoutingRuleListView(APIView):
     """List and create routing rules (admin only)."""
 
-    authentication_classes = [BasicAuthentication, SessionAuthentication]
-    permission_classes = [IsAdminUser]
+    authentication_classes = [
+        ConditionalGreenHillTokenAuthentication,
+        BasicAuthentication,
+        SessionAuthentication,
+    ]
+    permission_classes = [ISMPBearerRequired, ISMPAdminRequired]
 
     @extend_schema(
         tags=["Routing Rules"],
@@ -1912,8 +2101,12 @@ class RoutingRuleListView(APIView):
 class RoutingRuleDetailView(APIView):
     """Retrieve, update, or delete a routing rule (admin only)."""
 
-    authentication_classes = [BasicAuthentication, SessionAuthentication]
-    permission_classes = [IsAdminUser]
+    authentication_classes = [
+        ConditionalGreenHillTokenAuthentication,
+        BasicAuthentication,
+        SessionAuthentication,
+    ]
+    permission_classes = [ISMPBearerRequired, ISMPAdminRequired]
 
     def _get_rule(self, pk):
         return get_object_or_404(
@@ -1969,8 +2162,12 @@ class RoutingRuleDetailView(APIView):
 class SLATargetListView(APIView):
     """List and create incident SLA targets (admin only)."""
 
-    authentication_classes = [BasicAuthentication, SessionAuthentication]
-    permission_classes = [IsAdminUser]
+    authentication_classes = [
+        ConditionalGreenHillTokenAuthentication,
+        BasicAuthentication,
+        SessionAuthentication,
+    ]
+    permission_classes = [ISMPBearerRequired, ISMPAdminRequired]
 
     @extend_schema(
         tags=["SLA Targets"],
@@ -1996,8 +2193,12 @@ class SLATargetListView(APIView):
 class SLATargetDetailView(APIView):
     """Retrieve, update, or delete an incident SLA target (admin only)."""
 
-    authentication_classes = [BasicAuthentication, SessionAuthentication]
-    permission_classes = [IsAdminUser]
+    authentication_classes = [
+        ConditionalGreenHillTokenAuthentication,
+        BasicAuthentication,
+        SessionAuthentication,
+    ]
+    permission_classes = [ISMPBearerRequired, ISMPAdminRequired]
 
     def _get_target(self, pk):
         return get_object_or_404(

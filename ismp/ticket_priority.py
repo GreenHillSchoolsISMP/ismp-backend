@@ -1,7 +1,4 @@
 """Priority and urgency changes for Department Supervisors (DS-03)."""
-
-from datetime import timedelta
-
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
@@ -16,10 +13,12 @@ from ismp.campus_queue import get_queue_scope
 from ismp.models import (
     Incident,
     ServiceRequest,
-    SLATarget,
     Subcategory,
     TicketAuditEntry,
 )
+from ismp.oidc_auth import ISMPBearerRequired
+from ismp.sla_clock import change_priority_clock
+from ismp.sla_service import change_urgency_clock
 from ismp.ticket_assignment import CanReassignTickets
 from ismp.ticket_status import (
     KIND_INCIDENT,
@@ -61,9 +60,10 @@ class TicketPriorityChangeSerializer(serializers.Serializer):
             field = "priority" if kind == KIND_INCIDENT else "urgency"
             raise serializers.ValidationError(
                 {
-                    "value": [
+                    "value": [(
                         f"Choose a valid {field}: "
                         f"{', '.join(sorted(allowed_values))}."
+                )
                     ]
                 }
             )
@@ -75,7 +75,7 @@ class TicketPriorityChangeSerializer(serializers.Serializer):
 
 
 class TicketPriorityChangeView(APIView):
-    permission_classes = [CanChangeTicketPriority]
+    permission_classes = [ISMPBearerRequired, CanChangeTicketPriority]
 
     @extend_schema(
         tags=["Tickets"],
@@ -135,20 +135,18 @@ class TicketPriorityChangeView(APIView):
         }
         with transaction.atomic():
             if kind == KIND_INCIDENT:
-                target = SLATarget.objects.filter(
-                    category_id=ticket.category_id,
-                    priority=new_value,
-                    is_active=True,
-                ).first()
-                update_values["sla_due_at"] = (
-                    now + timedelta(minutes=target.target_minutes)
-                    if target is not None
-                    else None
+                update_values.update(
+                    change_priority_clock(ticket, new_value, now)
                 )
+                update_values["sla_breach_at"] = None
                 update_values["sla_escalation_episode"] = (
                     F("sla_escalation_episode") + 1
                 )
-
+            else:
+                update_values.update(
+                    change_urgency_clock(ticket, new_value, now)
+                )
+        
             updated = model.objects.filter(
                 pk=ticket.pk,
                 **{

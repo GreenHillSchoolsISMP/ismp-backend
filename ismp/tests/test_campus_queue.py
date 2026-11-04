@@ -9,6 +9,7 @@ fields, adjust the make_* helpers; nothing below depends on them.
 import itertools
 from datetime import timedelta
 from types import SimpleNamespace
+from ismp.models import SuggestedResolver
 
 import pytest
 from django.contrib.auth import get_user_model
@@ -21,9 +22,10 @@ from ismp.models import (
     Category,
     Department,
     Incident,
+    IncidentSlaEscalation,
     Service,
-    Subcategory,
     ServiceRequest,
+    Subcategory,
     UserProfile,
 )
 
@@ -361,8 +363,21 @@ def test_incident_and_service_results_share_one_shape(world, officer_client):
         "assigned_to_id",
         "assigned_to_name",
         "accepted_at",
+        "auto_assigned",
+        "routing_reason",
+        "picked_up",
+        "suggested_for_me",
+        "suggested_for",
         "created_at",
         "age_days",
+        "sla_due_at",
+        "sla_target_minutes",
+        "sla_remaining_minutes",
+        "sla_percent_elapsed",
+        "sla_clock",
+        "sla_paused",
+        "current_escalation_tier",
+        "escalation_history",
     }
     incident_item = by_number[number_of(incident)]
     service_item = by_number[number_of(service)]
@@ -757,6 +772,39 @@ def test_queue_items_include_display_state(world, officer_client):
     assert service_item["state"] == "RESOLVED"
     assert service_item["state_label"] == "Resolved"
 
+
+def test_queue_exposes_authoritative_incident_escalation_history(
+    world, officer_client
+):
+    incident = make_incident(world)
+    IncidentSlaEscalation.objects.create(
+        incident=incident,
+        episode=1,
+        event_type=IncidentSlaEscalation.EVENT_BREACHED,
+        tier=1,
+    )
+    IncidentSlaEscalation.objects.create(
+        incident=incident,
+        episode=1,
+        event_type=IncidentSlaEscalation.EVENT_TIER2_OVERDUE,
+        tier=2,
+    )
+
+    response = get_queue(officer_client)
+    item = next(
+        row
+        for row in response.data["results"]
+        if row["ticket_number"] == number_of(incident)
+    )
+
+    assert item["current_escalation_tier"] == 2
+    assert [row["event_type"] for row in item["escalation_history"]] == [
+        "BREACHED",
+        "TIER2_OVERDUE",
+    ]
+    assert item["escalation_history"][1]["reason"] == "Tier 2 overdue"
+
+
 def test_state_filter_groups_waiting_statuses_under_in_progress(
     world, officer_client
 ):
@@ -876,9 +924,7 @@ def test_summary_counts_incidents_and_service_requests_by_state(
 def test_summary_ignores_other_campuses_and_deleted_tickets(
     world, officer_client
 ):
-    from django.utils import timezone
-    from ismp.models import Incident
-
+ 
     make_incident(world, status="OPEN")
     make_incident(world, campus=world.campus_b, status="OPEN")
     binned = make_incident(world, status="OPEN")
@@ -907,3 +953,162 @@ def test_summary_requires_queue_access():
     response = APIClient().get(reverse("campus-queue-summary"))
 
     assert response.status_code in (401, 403)
+
+def test_queue_shows_whether_a_ticket_was_auto_assigned(world, officer_client):
+    resolver = make_user("Campus Action Officer", world.campus_a, world.ict)
+    reason = (
+        "Auto-assigned using the department responsibility for "
+        "QT Kibuli, QT ICT (priority 1)."
+    )
+    tagged = make_incident(
+        world,
+        assigned_to=resolver,
+        auto_assigned=True,
+        routing_reason=reason,
+    )
+    plain = make_incident(world)
+
+    response = get_queue(officer_client)
+    by_number = {item["ticket_number"]: item for item in response.data["results"]}
+
+    tagged_item = by_number[number_of(tagged)]
+    assert tagged_item["auto_assigned"] is True
+    assert tagged_item["routing_reason"] == reason
+    assert tagged_item["assigned_to_id"] == resolver.pk
+
+    plain_item = by_number[number_of(plain)]
+    assert plain_item["auto_assigned"] is False
+    assert plain_item["routing_reason"] == ""
+
+def test_unassigned_filter_includes_tickets_that_are_only_tagged(
+    world, officer_client
+):
+    resolver = make_user("Campus Action Officer", world.campus_a, world.ict)
+    plain = make_incident(world)
+    tagged = make_incident(world, assigned_to=resolver, auto_assigned=True)
+    accepted = make_incident(
+        world,
+        assigned_to=resolver,
+        auto_assigned=True,
+        accepted_at=timezone.now(),
+    )
+    claimed = make_incident(
+        world, assigned_to=resolver, accepted_at=timezone.now()
+    )
+
+    result = numbers(get_queue(officer_client, assigned="unassigned"))
+
+    assert set(result) == {number_of(plain), number_of(tagged)}
+
+def test_queue_shows_who_a_waiting_ticket_is_suggested_for(
+    world, officer_client
+):
+    colleague = make_user("Campus Action Officer", world.campus_a, world.ict)
+    waiting = make_incident(world)
+    untouched = make_incident(world)
+    SuggestedResolver.objects.create(incident=waiting, resolver=world.officer)
+    SuggestedResolver.objects.create(incident=waiting, resolver=colleague)
+
+    response = get_queue(officer_client)
+    by_number = {item["ticket_number"]: item for item in response.data["results"]}
+
+    item = by_number[number_of(waiting)]
+    assert item["suggested_for_me"] is True
+    assert [entry["id"] for entry in item["suggested_for"]] == sorted(
+        [world.officer.pk, colleague.pk]
+    )
+    assert all(entry["name"] for entry in item["suggested_for"])
+
+    quiet = by_number[number_of(untouched)]
+    assert quiet["suggested_for_me"] is False
+    assert quiet["suggested_for"] == []
+
+
+def test_a_ticket_suggested_for_a_colleague_is_not_suggested_for_me(
+    world, officer_client
+):
+    colleague = make_user("Campus Action Officer", world.campus_a, world.ict)
+    waiting = make_incident(world)
+    SuggestedResolver.objects.create(incident=waiting, resolver=colleague)
+
+    response = get_queue(officer_client)
+    by_number = {item["ticket_number"]: item for item in response.data["results"]}
+
+    item = by_number[number_of(waiting)]
+    assert item["suggested_for_me"] is False
+    assert [entry["id"] for entry in item["suggested_for"]] == [colleague.pk]
+
+
+def test_suggested_filter_returns_only_tickets_suggested_for_me(
+    world, officer_client
+):
+    colleague = make_user("Campus Action Officer", world.campus_a, world.ict)
+    mine = make_incident(world)
+    mine_service = make_service(world)
+    theirs = make_incident(world)
+    make_incident(world)
+    SuggestedResolver.objects.create(incident=mine, resolver=world.officer)
+    SuggestedResolver.objects.create(
+        service_request=mine_service, resolver=world.officer
+    )
+    SuggestedResolver.objects.create(incident=theirs, resolver=colleague)
+
+    result = numbers(get_queue(officer_client, suggested="me"))
+
+    assert set(result) == {number_of(mine), number_of(mine_service)}
+
+
+def test_suggested_filter_rejects_unknown_values(world, officer_client):
+    response = get_queue(officer_client, suggested="everyone")
+
+    assert response.status_code == 400
+    assert "suggested" in response.data
+
+
+def test_picked_up_means_assigned_and_accepted(world, officer_client):
+    resolver = make_user("Campus Action Officer", world.campus_a, world.ict)
+    picked = make_incident(
+        world, assigned_to=resolver, accepted_at=timezone.now()
+    )
+    tagged = make_incident(world, assigned_to=resolver, auto_assigned=True)
+    waiting = make_incident(world)
+    service = make_service(
+        world, assigned_to=resolver, accepted_at=timezone.now()
+    )
+
+    response = get_queue(officer_client)
+    by_number = {item["ticket_number"]: item for item in response.data["results"]}
+
+    assert by_number[number_of(picked)]["picked_up"] is True
+    assert by_number[number_of(tagged)]["picked_up"] is False
+    assert by_number[number_of(waiting)]["picked_up"] is False
+    assert by_number[number_of(service)]["picked_up"] is True
+
+def test_summary_counts_tickets_suggested_for_me(world, officer_client):
+    colleague = make_user("Campus Action Officer", world.campus_a, world.ict)
+    mine = make_incident(world)
+    mine_service = make_service(world)
+    theirs = make_incident(world)
+    make_incident(world)
+    SuggestedResolver.objects.create(incident=mine, resolver=world.officer)
+    SuggestedResolver.objects.create(
+        service_request=mine_service, resolver=world.officer
+    )
+    SuggestedResolver.objects.create(incident=theirs, resolver=colleague)
+
+    response = officer_client.get(reverse("campus-queue-summary"))
+
+    assert response.status_code == 200
+    assert response.data["suggested_for_me"] == 2
+
+
+def test_summary_badge_follows_the_assigned_filter(world, officer_client):
+    waiting = make_incident(world)
+    SuggestedResolver.objects.create(incident=waiting, resolver=world.officer)
+    url = reverse("campus-queue-summary")
+
+    unassigned = officer_client.get(url, {"assigned": "unassigned"})
+    mine = officer_client.get(url, {"assigned": "me"})
+
+    assert unassigned.data["suggested_for_me"] == 1
+    assert mine.data["suggested_for_me"] == 0

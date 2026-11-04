@@ -1,6 +1,49 @@
 
 from django.urls import path
 
+from ismp.availability import ResolverAvailabilityView
+from ismp.campus_queue import CampusQueueView
+from ismp.capital_approvals import CapitalRequisitionListView
+from ismp.department_report import DepartmentReportView
+from ismp.executive_report import ExecutiveReportView
+from ismp.queue_summary import QueueSummaryView
+from ismp.rca import (
+    RcaDetailView,
+    RcaListCreateView,
+    RcaReturnView,
+    RcaSignOffView,
+    RcaSubmitView,
+)
+from ismp.requisitions import (
+    PendingRequisitionQueueView,
+    RequisitionDecisionView,
+    TicketRequisitionView,
+)
+from ismp.sla_config_api import (
+    SlaConfigView,
+    SlaDefaultTargetsView,
+    SlaHolidayDetailView,
+    SlaHolidayListView,
+    SlaWorkingHoursView,
+)
+from ismp.sla_escalations import (
+    SlaEscalationAcknowledgeView,
+    SlaEscalationQueueView,
+)
+from ismp.sso_exchange import SsoTokenExchangeView
+from ismp.ticket_assignment import (
+    AcceptTicketView,
+    EligibleTechniciansView,
+    ReassignTicketView,
+    SelfAssignTicketView,
+)
+from ismp.ticket_export import TicketExportView
+from ismp.ticket_priority import TicketPriorityChangeView
+from ismp.ticket_progress import TicketProgressDetailsView
+from ismp.ticket_search import TicketSearchView
+from ismp.ticket_status import TicketStatusUpdateView
+from ismp.ticket_transfer import TicketTransferView
+from ismp.ticket_updates import TicketUpdatesView
 from ismp.views import (
     CampusListView,
     CategoryDetailView,
@@ -17,38 +60,9 @@ from ismp.views import (
     download_service_request_attachment,
     incident_details,
 )
+from ismp.work_notes import TicketWorkNoteView
 
 from . import views
-from ismp.work_notes import TicketWorkNoteView
-from ismp.ticket_status import TicketStatusUpdateView
-from ismp.campus_queue import CampusQueueView
-from ismp.queue_summary import QueueSummaryView
-from ismp.department_report import DepartmentReportView
-from ismp.executive_report import ExecutiveReportView
-from ismp.rca import (
-    RcaDetailView,
-    RcaListCreateView,
-    RcaReturnView,
-    RcaSignOffView,
-    RcaSubmitView,
-)
-from ismp.requisitions import (
-    PendingRequisitionQueueView,
-    RequisitionDecisionView,
-    TicketRequisitionView,
-)
-from ismp.sla_escalations import (
-    SlaEscalationAcknowledgeView,
-    SlaEscalationQueueView,
-)
-from ismp.capital_approvals import CapitalRequisitionListView
-from ismp.ticket_assignment import (
-    AcceptTicketView,
-    EligibleTechniciansView,
-    ReassignTicketView,
-    SelfAssignTicketView,
-)
-from ismp.ticket_priority import TicketPriorityChangeView
 
 urlpatterns = [
     path(
@@ -102,6 +116,11 @@ urlpatterns = [
         name="incident-submit",
     ),
     path(
+        "public/incidents/",
+        views.PublicIncidentSubmissionView.as_view(),
+        name="public-incident-submission",
+    ),
+    path(
         "incidents/history/",
         IncidentHistoryView.as_view(),
         name="incident-history",
@@ -127,9 +146,24 @@ urlpatterns = [
         name="attachment-rules",
     ),
     path(
+        "tickets/track/verify/",
+        views.verify_and_track_ticket,
+        name="track-verify",
+    ),
+    path(
         "tickets/track/<str:ticket_number>/",
         views.track_ticket,
         name="track-ticket",
+    ),
+    path(
+        "tickets/<str:ticket_number>/progress/",
+        TicketProgressDetailsView.as_view(),
+        name="ticket-progress-details",
+    ),
+    path(
+        "tickets/<str:ticket_number>/updates/",
+        TicketUpdatesView.as_view(),
+        name="ticket-updates",
     ),
     path(
         "services/",
@@ -280,6 +314,30 @@ urlpatterns = [
         name="sla-target-detail",
     ),
     path(
+        "sla-config/", 
+        SlaConfigView.as_view(), 
+        name="sla-config"),
+    path(
+        "sla-config/default-targets/",
+        SlaDefaultTargetsView.as_view(),
+        name="sla-config-default-targets",
+    ),
+    path(
+        "sla-config/working-hours/",
+        SlaWorkingHoursView.as_view(),
+        name="sla-config-working-hours",
+    ),
+    path(
+        "sla-config/holidays/",
+        SlaHolidayListView.as_view(),
+        name="sla-config-holidays",
+    ),
+    path(
+        "sla-config/holidays/<int:pk>/",
+        SlaHolidayDetailView.as_view(),
+        name="sla-config-holiday-detail",
+    ),
+    path(
         "technician/queue/",
         CampusQueueView.as_view(),
         name="campus-queue"),
@@ -288,6 +346,15 @@ urlpatterns = [
         QueueSummaryView.as_view(),
         name="campus-queue-summary",
     ),
+    path(
+       "technician/tickets/search/",
+       TicketSearchView.as_view(),
+       name="ticket-search",
+   ),
+    path(
+        "technician/tickets/export/", 
+        TicketExportView.as_view(), 
+        name="ticket-export"),
     path(
         "technician/tickets/<str:ticket_number>/status/",
         TicketStatusUpdateView.as_view(),
@@ -319,6 +386,11 @@ urlpatterns = [
         name="ticket-priority-update",
     ),
     path(
+        "technician/tickets/<str:ticket_number>/transfer/",
+        TicketTransferView.as_view(),
+        name="ticket-transfer",
+    ),
+    path(
         "technician/tickets/<str:ticket_number>/notes/",
         TicketWorkNoteView.as_view(),
         name="technician-ticket-notes",
@@ -343,6 +415,11 @@ urlpatterns = [
         SlaEscalationQueueView.as_view(),
         name="sla-escalation-queue",
     ),
+     path(
+        "technician/availability/",
+        ResolverAvailabilityView.as_view(),
+        name="resolver-availability",
+    ),
     path(
         "technician/sla-escalations/<int:pk>/acknowledge/",
         SlaEscalationAcknowledgeView.as_view(),
@@ -360,4 +437,5 @@ urlpatterns = [
         DepartmentReportView.as_view(),
         name="department-report",
     ),
+    path("auth/token/", SsoTokenExchangeView.as_view(), name="sso-token-exchange"),    
 ]

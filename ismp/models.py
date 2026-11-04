@@ -2,10 +2,12 @@
 import re
 import uuid
 from datetime import date
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
+from django.utils import timezone
 
 
 class Department(models.Model):
@@ -245,6 +247,32 @@ class Incident(models.Model):
     reporter_name = models.CharField(max_length=150, blank=True)
     reporter_email = models.EmailField(blank=True)
     reporter_phone = models.CharField(max_length=30, blank=True)
+    SOURCE_CHOICES = (
+        ("public", "Public"),
+        ("portal", "Portal"),
+    )
+    is_anonymous = models.BooleanField(default=False)
+    reporter_role = models.CharField(max_length=50, blank=True)
+    consent_given = models.BooleanField(default=False)
+    consent_at = models.DateTimeField(null=True, blank=True)
+    latitude = models.DecimalField(
+        max_digits=9, decimal_places=6, null=True, blank=True
+    )
+    longitude = models.DecimalField(
+        max_digits=9, decimal_places=6, null=True, blank=True
+    )
+    source = models.CharField(
+        max_length=20, choices=SOURCE_CHOICES, default="portal"
+    )
+    tracking_code = models.CharField(
+        max_length=9, unique=True, null=True, blank=True, editable=False
+    )
+    track_failed_attempts = models.PositiveSmallIntegerField(
+        default=0, editable=False
+    )
+    track_locked_until = models.DateTimeField(
+        null=True, blank=True, editable=False
+    )
 
     department = models.ForeignKey(
         Department,
@@ -281,6 +309,14 @@ class Incident(models.Model):
     sla = models.CharField(max_length=100)
     sla_due_at = models.DateTimeField(null=True, blank=True)
     sla_escalation_episode = models.PositiveIntegerField(default=1)
+    sla_target_minutes = models.PositiveIntegerField(null=True, blank=True)
+    sla_clock_started_at = models.DateTimeField(null=True, blank=True)
+    sla_paused_at = models.DateTimeField(null=True, blank=True)
+    sla_remaining_seconds = models.PositiveIntegerField(null=True, blank=True)
+    sla_paused_seconds = models.PositiveIntegerField(default=0)
+    sla_breach_at = models.DateTimeField(null=True, blank=True)
+    unpicked_since = models.DateTimeField(null=True, blank=True)
+    unpicked_episode = models.PositiveIntegerField(default=1)
     ticket_number = models.CharField(max_length=30, unique=True)
 
     status = models.CharField(
@@ -303,11 +339,30 @@ class Incident(models.Model):
         null=True,
         blank=True,
     )
+    auto_assigned = models.BooleanField(default=False)
+    routing_reason = models.TextField(blank=True, default="")
     accepted_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         verbose_name = "Incident"
         verbose_name_plural = "Incidents"
+
+        indexes = [
+    models.Index(fields=["campus", "department", "status"], name="inc_scope_status_idx"),
+    models.Index(fields=["assigned_to", "status"], name="inc_assignee_status_idx"),
+    models.Index(fields=["created_at"], name="inc_created_idx"),
+    models.Index(fields=["sla_due_at"], name="inc_sla_due_idx"),
+]
+
+    def save(self, *args, **kwargs):
+        if (
+            self._state.adding
+            and self.unpicked_since is None
+            and self.status not in {"RESOLVED", "CLOSED"}
+            and (self.assigned_to_id is None or self.accepted_at is None)
+        ):
+            self.unpicked_since = timezone.now()
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return self.ticket_number
@@ -316,9 +371,15 @@ class Incident(models.Model):
 class IncidentSlaEscalation(models.Model):
     EVENT_AT_RISK = "AT_RISK"
     EVENT_BREACHED = "BREACHED"
+    EVENT_TIER2_OVERDUE = "TIER2_OVERDUE"
+    EVENT_TIER3_OVERDUE = "TIER3_OVERDUE"
+    EVENT_UNPICKED = "UNPICKED"
     EVENT_CHOICES = (
         (EVENT_AT_RISK, "At risk"),
         (EVENT_BREACHED, "Breached"),
+        (EVENT_TIER2_OVERDUE, "Tier 2 overdue"),
+        (EVENT_TIER3_OVERDUE, "Tier 3 overdue"),
+        (EVENT_UNPICKED, "Unpicked assignment"),
     )
 
     incident = models.ForeignKey(
@@ -328,6 +389,8 @@ class IncidentSlaEscalation(models.Model):
     )
     episode = models.PositiveIntegerField()
     event_type = models.CharField(max_length=20, choices=EVENT_CHOICES)
+    tier = models.PositiveSmallIntegerField(default=1)
+    unpicked_episode = models.PositiveIntegerField(default=1)
     created_at = models.DateTimeField(auto_now_add=True)
     acknowledged_at = models.DateTimeField(null=True, blank=True)
     acknowledged_by = models.ForeignKey(
@@ -343,10 +406,26 @@ class IncidentSlaEscalation(models.Model):
         ordering = ["-created_at", "-id"]
         constraints = [
             models.UniqueConstraint(
-                fields=["incident", "episode", "event_type"],
-                name="unique_incident_sla_event_per_episode",
+                fields=[
+                    "incident",
+                    "episode",
+                    "event_type",
+                    "tier",
+                    "unpicked_episode",
+                ],
+                name="unique_incident_sla_trigger_per_episode_tier",
             )
         ]
+
+    def save(self, *args, **kwargs):
+        self.tier = {
+            self.EVENT_AT_RISK: 0,
+            self.EVENT_BREACHED: 1,
+            self.EVENT_TIER2_OVERDUE: 2,
+            self.EVENT_TIER3_OVERDUE: 3,
+            self.EVENT_UNPICKED: 2,
+        }[self.event_type]
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return (
@@ -522,8 +601,26 @@ class ServiceRequest(models.Model):
         null=True,
         blank=True,
     )
+    auto_assigned = models.BooleanField(default=False)
+    routing_reason = models.TextField(blank=True, default="")
     accepted_at = models.DateTimeField(null=True, blank=True)
+    
+    # SLA clock in working time, same meaning as on Incident.
+    sla_due_at = models.DateTimeField(null=True, blank=True)
+    sla_target_minutes = models.PositiveIntegerField(null=True, blank=True)
+    sla_clock_started_at = models.DateTimeField(null=True, blank=True)
+    sla_paused_at = models.DateTimeField(null=True, blank=True)
+    sla_remaining_seconds = models.PositiveIntegerField(null=True, blank=True)
+    sla_paused_seconds = models.PositiveIntegerField(default=0)
 
+    class Meta:
+        indexes = [
+        models.Index(fields=["campus", "department", "status"], name="req_scope_status_idx"),
+        models.Index(fields=["assigned_to", "status"], name="req_assignee_status_idx"),
+        models.Index(fields=["createdAt"], name="req_created_idx"),
+    ]
+
+    
     def save(self, *args, **kwargs):
         if not self.ticketNumber:
             if self.ticket_type == "INCIDENT":
@@ -621,6 +718,58 @@ class WorkNote(models.Model):
 
     def __str__(self):
         return f"Work note #{self.pk}"
+
+
+class TicketPublicMessage(models.Model):
+    """A message explicitly intended to be visible to the ticket requester."""
+
+    incident = models.ForeignKey(
+        Incident,
+        on_delete=models.CASCADE,
+        related_name="public_messages",
+        null=True,
+        blank=True,
+    )
+    service_request = models.ForeignKey(
+        ServiceRequest,
+        on_delete=models.CASCADE,
+        related_name="public_messages",
+        null=True,
+        blank=True,
+    )
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="ticket_public_messages",
+        null=True,
+        blank=True,
+    )
+    body = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Ticket public message"
+        verbose_name_plural = "Ticket public messages"
+        ordering = ["created_at", "id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        incident__isnull=False,
+                        service_request__isnull=True,
+                    )
+                    | models.Q(
+                        incident__isnull=True,
+                        service_request__isnull=False,
+                    )
+                ),
+                name="ticket_public_message_has_exactly_one_ticket",
+            )
+        ]
+
+    def __str__(self):
+        return f"Public message #{self.pk}"
+
 
 class PurchaseRequisition(models.Model):
     """A request to buy parts or supplies for a ticket (CA-05).
@@ -794,7 +943,11 @@ class TicketAuditEntry(models.Model):
     ACTION_REASSIGNED = "REASSIGNED"
     ACTION_PRIORITY_CHANGED = "PRIORITY_CHANGED"
     ACTION_STATUS_CHANGED = "STATUS_CHANGED"
+    ACTION_STATUS_HISTORY_STARTED = "STATUS_HISTORY_STARTED"
     ACTION_SLA_ESCALATION_ACKNOWLEDGED = "SLA_ESCALATION_ACKNOWLEDGED"
+    ACTION_AUTO_ASSIGNED = "AUTO_ASSIGNED"
+    ACTION_RETURNED_TO_QUEUE = "RETURNED_TO_QUEUE"
+    ACTION_TRANSFERRED = "TRANSFERRED"
 
     incident = models.ForeignKey(
         Incident,
@@ -871,6 +1024,12 @@ class UserProfile(models.Model):
         on_delete=models.CASCADE,
         related_name="profile",
     )
+    auth_subject = models.CharField(
+        max_length=255,
+        unique=True,
+        null=True,
+        blank=True,
+    )
     full_name = models.CharField(max_length=150, blank=True)
     phone = models.CharField(max_length=30, blank=True)
     role = models.CharField(
@@ -929,6 +1088,103 @@ class UserProfile(models.Model):
         return self.user.email
 
 
+class ResolverAvailability(models.Model):
+    """Whether a resolver can be given new tickets automatically.
+
+    One row per officer, created the first time it is needed. An officer
+    with no row counts as available with no cap. The cap is the most active
+    tickets automatic assignment will give them; it never blocks a manual
+    pick. The officer changes ``is_available``; an administrator sets the
+    cap in the Django admin.
+    """
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="availability",
+    )
+    is_available = models.BooleanField(default=True)
+    ticket_cap = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1)],
+        help_text=(
+            "Most active tickets automatic assignment will give this "
+            "officer. Leave empty for no limit."
+        ),
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Resolver availability"
+        verbose_name_plural = "Resolver availability"
+
+    def __str__(self):
+        state = "available" if self.is_available else "unavailable"
+        return f"{self.user.get_username()} ({state})"
+
+
+class SuggestedResolver(models.Model):
+    """An officer a ticket is suggested for while it waits unassigned.
+
+    Created when no officer can take a ticket automatically. Cleared when
+    the ticket is picked or reassigned. Exactly one of ``incident`` and
+    ``service_request`` is set.
+    """
+
+    incident = models.ForeignKey(
+        Incident,
+        on_delete=models.CASCADE,
+        related_name="suggested_resolvers",
+        null=True,
+        blank=True,
+    )
+    service_request = models.ForeignKey(
+        ServiceRequest,
+        on_delete=models.CASCADE,
+        related_name="suggested_resolvers",
+        null=True,
+        blank=True,
+    )
+    resolver = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="suggested_tickets",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Suggested resolver"
+        verbose_name_plural = "Suggested resolvers"
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        incident__isnull=False,
+                        service_request__isnull=True,
+                    )
+                    | models.Q(
+                        incident__isnull=True,
+                        service_request__isnull=False,
+                    )
+                ),
+                name="suggested_resolver_has_exactly_one_ticket",
+            ),
+            models.UniqueConstraint(
+                fields=["incident", "resolver"],
+                condition=models.Q(incident__isnull=False),
+                name="unique_suggested_resolver_per_incident",
+            ),
+            models.UniqueConstraint(
+                fields=["service_request", "resolver"],
+                condition=models.Q(service_request__isnull=False),
+                name="unique_suggested_resolver_per_service_request",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Suggested #{self.pk}: {self.resolver_id}"
+    
 class UserSession(models.Model):
     """A device/browser the user is signed in on, shown in Settings."""
 
@@ -1141,6 +1397,14 @@ class SLATarget(models.Model):
         choices=PRIORITY_CHOICES,
     )
     target_minutes = models.PositiveIntegerField()
+    # Warning window before the deadline. Null means "use the platform
+    # default", so existing rows keep the historical 60-minute behaviour.
+    at_risk_minutes = models.PositiveIntegerField(null=True, blank=True)
+    tier2_wait_minutes = models.PositiveIntegerField(null=True, blank=True)
+    tier3_wait_minutes = models.PositiveIntegerField(null=True, blank=True)
+    unpicked_wait_minutes = models.PositiveIntegerField(
+        null=True, blank=True
+    )
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -1160,7 +1424,177 @@ class SLATarget(models.Model):
             f"{self.target_minutes} minutes"
         )
 
+def validate_time_zone(value):
+    from django.core.exceptions import ValidationError
 
+    try:
+        ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise ValidationError(
+            "Enter a valid time zone name, for example Africa/Kampala."
+        ) from None
+
+
+class SlaConfiguration(models.Model):
+    """School-wide SLA settings. There is only ever one row."""
+
+    time_zone = models.CharField(
+        max_length=64,
+        default="Africa/Kampala",
+        validators=[validate_time_zone],
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "SLA configuration"
+        verbose_name_plural = "SLA configuration"
+
+    def save(self, *args, **kwargs):
+        self.pk = 1
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def load(cls):
+        obj, _ = cls.objects.get_or_create(pk=1)
+        return obj
+
+    def __str__(self):
+        return f"SLA configuration ({self.time_zone})"
+
+
+class SlaDefaultTarget(models.Model):
+    """The default SLA target for a priority, in working minutes.
+
+    Used when a category has no target of its own.
+    """
+
+    priority = models.CharField(
+        max_length=2,
+        choices=Subcategory.PRIORITY_CHOICES,
+        unique=True,
+    )
+    target_minutes = models.PositiveIntegerField(
+        validators=[MinValueValidator(1)]
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["priority"]
+        verbose_name = "SLA default target"
+        verbose_name_plural = "SLA default targets"
+
+    def __str__(self):
+        return f"{self.priority}: {self.target_minutes} working minutes"
+
+
+class SlaWorkingDay(models.Model):
+    """One weekday of the school week (Monday is 0)."""
+
+    WEEKDAY_CHOICES = (
+        (0, "Monday"),
+        (1, "Tuesday"),
+        (2, "Wednesday"),
+        (3, "Thursday"),
+        (4, "Friday"),
+        (5, "Saturday"),
+        (6, "Sunday"),
+    )
+
+    weekday = models.PositiveSmallIntegerField(
+        choices=WEEKDAY_CHOICES, unique=True
+    )
+    is_working_day = models.BooleanField(default=False)
+    start_time = models.TimeField(null=True, blank=True)
+    end_time = models.TimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["weekday"]
+        verbose_name = "SLA working day"
+        verbose_name_plural = "SLA working days"
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+
+        if not self.is_working_day:
+            return
+        if self.start_time is None or self.end_time is None:
+            raise ValidationError(
+                "A working day needs a start time and an end time."
+            )
+        if self.start_time >= self.end_time:
+            raise ValidationError(
+                {"end_time": "The end time must be after the start time."}
+            )
+
+    def __str__(self):
+        return self.get_weekday_display()
+
+
+class SlaBreak(models.Model):
+    """A break inside a working day, such as lunch. It does not count."""
+
+    working_day = models.ForeignKey(
+        SlaWorkingDay,
+        on_delete=models.CASCADE,
+        related_name="breaks",
+    )
+    label = models.CharField(max_length=60, blank=True)
+    start_time = models.TimeField()
+    end_time = models.TimeField()
+
+    class Meta:
+        ordering = ["working_day_id", "start_time"]
+        verbose_name = "SLA break"
+        verbose_name_plural = "SLA breaks"
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+
+        if self.start_time is None or self.end_time is None:
+            return
+        if self.start_time >= self.end_time:
+            raise ValidationError(
+                {"end_time": "The break must end after it starts."}
+            )
+        if not self.working_day_id:
+            return
+        day = self.working_day
+        if (
+            day.start_time
+            and day.end_time
+            and (
+                self.start_time < day.start_time
+                or self.end_time > day.end_time
+            )
+        ):
+            raise ValidationError(
+                "A break must be inside the day's working hours."
+            )
+        clash = SlaBreak.objects.filter(
+            working_day=day,
+            start_time__lt=self.end_time,
+            end_time__gt=self.start_time,
+        ).exclude(pk=self.pk)
+        if clash.exists():
+            raise ValidationError("Breaks on the same day cannot overlap.")
+
+    def __str__(self):
+        return f"{self.label or 'Break'} {self.start_time}-{self.end_time}"
+
+
+class SlaHoliday(models.Model):
+    """A school holiday: the clock does not run on this date."""
+
+    date = models.DateField(unique=True)
+    name = models.CharField(max_length=120)
+
+    class Meta:
+        ordering = ["date"]
+        verbose_name = "SLA holiday"
+        verbose_name_plural = "SLA holidays"
+
+    def __str__(self):
+        return f"{self.date}: {self.name}"
         
 
 

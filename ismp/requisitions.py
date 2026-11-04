@@ -17,6 +17,7 @@ department. Approval remains disabled until management configures its limit.
 from decimal import Decimal
 
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 from drf_spectacular.utils import (
     OpenApiResponse,
     extend_schema,
@@ -27,9 +28,15 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
 from ismp.accounts import (
     create_approval_request_notification,
     create_requisition_decision_notification,
+)
+from ismp.audit import (
+    MAX_HOLD_REASON_LENGTH,
+    record_status_change,
+    validate_status_transition_reason,
 )
 from ismp.campus_queue import ROLE_OFFICER, ROLE_SUPERVISOR, get_queue_scope
 from ismp.capital import is_capital
@@ -38,8 +45,9 @@ from ismp.models import (
     PurchaseRequisitionAuditEntry,
     UserProfile,
 )
-
-
+from ismp.oidc_auth import ISMPBearerRequired
+from ismp.sla_clock import transition_clock
+from ismp.sla_service import transition_service_clock
 from ismp.ticket_status import (
     KIND_INCIDENT,
     LOCKED_STATUSES,
@@ -124,6 +132,13 @@ class CanReviewRequisitions(BasePermission):
 
 
 class RequisitionSerializer(serializers.ModelSerializer):
+    hold_reason = serializers.CharField(
+        required=False,
+        write_only=True,
+        allow_blank=True,
+        max_length=MAX_HOLD_REASON_LENGTH,
+        trim_whitespace=True,
+    )
     item = serializers.CharField(
         max_length=200,
         error_messages={
@@ -172,6 +187,7 @@ class RequisitionSerializer(serializers.ModelSerializer):
             "estimated_cost",
             "is_capital",
             "justification",
+            "hold_reason",
             "status",
             "status_label",
             "routed_to_role",
@@ -198,6 +214,22 @@ class RequisitionSerializer(serializers.ModelSerializer):
     @extend_schema_field(serializers.CharField())
     def get_requested_by_name(self, obj):
         return display_name(obj.requested_by)
+
+    def validate(self, attrs):
+        if self.context.get("hold_reason_required", True):
+            try:
+                attrs["hold_reason"] = validate_status_transition_reason(
+                    self.context.get("old_status"),
+                    PENDING_PARTS,
+                    attrs.get("hold_reason", ""),
+                )
+            except ValueError as error:
+                raise serializers.ValidationError(
+                    {"hold_reason": [str(error)]}
+                ) from error
+        else:
+            attrs["hold_reason"] = ""
+        return attrs
 
 
 class PendingRequisitionSerializer(serializers.ModelSerializer):
@@ -274,7 +306,7 @@ class RequisitionDecisionSerializer(serializers.Serializer):
 
 
 class PendingRequisitionQueueView(APIView):
-    permission_classes = [CanReviewRequisitions]
+    permission_classes = [ISMPBearerRequired, CanReviewRequisitions]
 
     @extend_schema(
         tags=["Requisitions"],
@@ -305,11 +337,11 @@ class PendingRequisitionQueueView(APIView):
 def configured_approval_limit(requisition):
     """Return the configured limit, or None until management sets policy."""
 
-    return None
+    return None # noqa: RET501
 
 
 class RequisitionDecisionView(APIView):
-    permission_classes = [CanReviewRequisitions]
+    permission_classes = [ISMPBearerRequired, CanReviewRequisitions]
 
     @extend_schema(
         tags=["Requisitions"],
@@ -427,7 +459,7 @@ class RequisitionDecisionView(APIView):
 
 
 class TicketRequisitionView(APIView):
-    permission_classes = [CanUseRequisitions]
+    permission_classes = [ISMPBearerRequired, CanUseRequisitions]
 
     def _find_ticket(self, request, ticket_number):
         _, scope = get_queue_scope(request.user)
@@ -497,10 +529,17 @@ class TicketRequisitionView(APIView):
             )
         kind, ticket = found
 
-        serializer = RequisitionSerializer(data=request.data)
+        old_status = ticket.status
+        serializer = RequisitionSerializer(
+            data=request.data,
+            context={
+                "old_status": old_status,
+                "hold_reason_required": old_status not in BLOCKED_STATUSES,
+            },
+        )
         serializer.is_valid(raise_exception=True)
 
-        old_status = ticket.status
+        hold_reason = serializer.validated_data.pop("hold_reason", "")
         if old_status in BLOCKED_STATUSES:
             return Response(
                 {"detail": BLOCKED_STATUSES[old_status]},
@@ -532,10 +571,35 @@ class TicketRequisitionView(APIView):
         try:
             with transaction.atomic():
                 if old_status != PENDING_PARTS:
+                    transitioned_at = timezone.now()
+                    clock = (
+                        transition_clock
+                        if kind == KIND_INCIDENT
+                        else transition_service_clock
+                    )
+                    clock_updates = clock(
+                        ticket, old_status, PENDING_PARTS, transitioned_at
+                    )
+                    
                     ticket.status = PENDING_PARTS
+                    for field, value in clock_updates.items():
+                        setattr(ticket, field, value)
                     # auto_now fields only refresh when listed here.
                     ticket.save(
-                        update_fields=["status", UPDATED_FIELD[kind]]
+                        update_fields=[
+                            "status",
+                            UPDATED_FIELD[kind],
+                            *clock_updates,
+                        ]
+                    )
+                    record_status_change(
+                        kind,
+                        ticket,
+                        request.user,
+                        old_status,
+                        PENDING_PARTS,
+                        getattr(ticket, UPDATED_FIELD[kind]),
+                        requester_visible_reason=hold_reason,
                     )
                     notify_requester(kind, ticket, PENDING_PARTS, "")
                 requisition = serializer.save(

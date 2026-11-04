@@ -13,7 +13,8 @@ the same ticket at the same moment the database lets exactly one of them win.
 """
 
 from django.db import transaction
-from django.db.models import Count
+from django.db.models import Count, F
+from ismp.suggestions import close_suggestions, close_suggestions_on_reassign
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiResponse, extend_schema
@@ -21,8 +22,10 @@ from rest_framework import serializers, status
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from ismp.oidc_auth import ISMPBearerRequired
+from django.db.models import Count, Q
 
-from ismp.audit import record_audit
+from ismp.audit import record_audit, record_status_change
 from ismp.campus_queue import (
     ROLE_OFFICER,
     ROLE_SUPERVISOR,
@@ -39,6 +42,7 @@ from ismp.ticket_status import (
     KIND_INCIDENT,
     KIND_SERVICE,
     UPDATED_FIELD,
+    NOT_STARTED_STATUSES,
     find_ticket,
     notify_requester,
 )
@@ -56,7 +60,6 @@ UNASSIGNABLE_STATUSES = {
 # Tickets in these statuses have not been started. Claiming or accepting one
 # moves it to In Progress. Waiting statuses (Pending, Pending Parts) and
 # tickets already In Progress keep the status they have.
-NOT_STARTED_STATUSES = {"OPEN", "SUBMITTED"}
 STARTED_STATUS = "IN_PROGRESS"
 INCIDENT_REASSIGNABLE_STATUSES = {
     "OPEN",
@@ -111,6 +114,10 @@ def _ticket_number(kind, ticket):
         ticket.ticket_number if kind == KIND_INCIDENT else ticket.ticketNumber
     )
 
+def _ticket_title(kind, ticket):
+    if kind == KIND_INCIDENT:
+        return ticket.title
+    return ticket.title or ticket.category
 
 def _model_for(kind):
     return Incident if kind == KIND_INCIDENT else ServiceRequest
@@ -152,20 +159,12 @@ def _start_work(kind, ticket, actor, now):
         return False
 
     ticket.refresh_from_db()
-    record_audit(
-        kind,
-        ticket,
-        actor,
-        TicketAuditEntry.ACTION_STATUS_CHANGED,
-        field="status",
-        old_value=old_status,
-        new_value=STARTED_STATUS,
-    )
+    record_status_change(kind, ticket, actor, old_status, STARTED_STATUS, now)
     notify_requester(kind, ticket, STARTED_STATUS, "")
     return True
 
 class TicketAssignmentBaseView(APIView):
-    permission_classes = [CanAssignTickets]
+    permission_classes = [ISMPBearerRequired, CanAssignTickets]
 
     def _find(self, request, ticket_number):
         _, scope = get_queue_scope(request.user)
@@ -196,7 +195,7 @@ class ReassignTicketSerializer(serializers.Serializer):
 
 
 class ReassignTicketBaseView(TicketAssignmentBaseView):
-    permission_classes = [CanReassignTickets]
+    permission_classes = [ISMPBearerRequired, CanReassignTickets]
 
     def _find(self, request, ticket_number):
         _, scope = get_queue_scope(request.user)
@@ -320,8 +319,8 @@ class ReassignTicketView(ReassignTicketBaseView):
             return Response(
                 {
                     "technician_id": [
-                        "Select an active Campus Action Officer in this "
-                        "ticket's campus and department."
+                        ("Select an active Campus Action Officer in this "
+                        "ticket's campus and department.")
                     ]
                 },
                 status=status.HTTP_400_BAD_REQUEST,
@@ -356,6 +355,18 @@ class ReassignTicketView(ReassignTicketBaseView):
                 .update(
                     assigned_to_id=new_assignee.user_id,
                     accepted_at=None,
+                    auto_assigned=False,
+                    **(
+                        {
+                            "unpicked_since": now,
+                            "unpicked_episode": F("unpicked_episode") + 1,
+                            "sla_escalation_episode": (
+                                F("sla_escalation_episode") + 1
+                            ),
+                        }
+                        if kind == KIND_INCIDENT
+                        else {}
+                    ),
                     **{UPDATED_FIELD[kind]: now},
                 )
             )
@@ -365,6 +376,7 @@ class ReassignTicketView(ReassignTicketBaseView):
                 )
 
             ticket.refresh_from_db()
+            
             record_audit(
                 kind,
                 ticket,
@@ -380,6 +392,9 @@ class ReassignTicketView(ReassignTicketBaseView):
                 ticket.title
                 if kind == KIND_INCIDENT
                 else ticket.title or ticket.category
+            )
+            close_suggestions_on_reassign(
+                ticket, new_assignee.user, number, title
             )
             if old_assignee_id:
                 Notification.objects.create(
@@ -434,29 +449,78 @@ class SelfAssignTicketView(TicketAssignmentBaseView):
         kind, ticket = found
 
         now = timezone.now()
+        previous_assignee = ticket.assigned_to
+        was_tagged = ticket.auto_assigned
         with transaction.atomic():
-            # Succeeds only while the ticket is still unassigned, so two
-            # officers can never both claim it.
+            # Succeeds while the ticket is unassigned, or while it is only
+            # tagged by auto-assignment and nobody has accepted it yet.
+            # Only one officer can win: the winning update clears
+            # auto_assigned, so every later claim stops matching.
             claimed = (
                 _model_for(kind)
-                .objects.filter(pk=ticket.pk, assigned_to__isnull=True)
+                .objects.filter(
+                    Q(assigned_to__isnull=True)
+                    | Q(auto_assigned=True, accepted_at__isnull=True),
+                    pk=ticket.pk,
+                )
                 .exclude(status__in=UNASSIGNABLE_STATUSES)
                 .update(
                     assigned_to=request.user,
                     accepted_at=now,
+                    auto_assigned=False,
+                    **(
+                        {
+                            "unpicked_since": None,
+                            "unpicked_episode": F("unpicked_episode") + 1,
+                        }
+                        if kind == KIND_INCIDENT
+                        else {}
+                    ),
                     **{UPDATED_FIELD[kind]: now},
                 )
             )
             if claimed:
                 ticket.refresh_from_db()
+                close_suggestions(
+                    ticket,
+                    request.user,
+                    _ticket_number(kind, ticket),
+                    _ticket_title(kind, ticket),
+                    was_tagged=was_tagged,
+                    skip_user_ids=(
+                        [previous_assignee.pk]
+                        if previous_assignee is not None
+                        else []
+                    ),
+                )
                 record_audit(
                     kind,
                     ticket,
                     request.user,
                     TicketAuditEntry.ACTION_SELF_ASSIGNED,
                     field="assigned_to",
+                    old_value=(
+                        previous_assignee.get_username()
+                        if previous_assignee
+                        else ""
+                    ),
                     new_value=request.user.get_username(),
                 )
+                if (
+                    previous_assignee is not None
+                    and previous_assignee.pk != request.user.pk
+                ):
+                    number = _ticket_number(kind, ticket)
+                    Notification.objects.create(
+                        user=previous_assignee,
+                        kind="ticket",
+                        title=f"Ticket {number} was picked up",
+                        message=(
+                            "This ticket was tagged to you automatically. "
+                            f"{_display_name(request.user)} has picked it up."
+                        ),
+                        ticket_number=number,
+                    )
                 _start_work(kind, ticket, request.user, now)
 
         if not claimed:
@@ -498,6 +562,7 @@ class AcceptTicketView(TicketAssignmentBaseView):
         kind, ticket = found
 
         now = timezone.now()
+        was_tagged = ticket.auto_assigned
         with transaction.atomic():
             accepted = (
                 _model_for(kind)
@@ -507,10 +572,29 @@ class AcceptTicketView(TicketAssignmentBaseView):
                     accepted_at__isnull=True,
                 )
                 .exclude(status__in=UNASSIGNABLE_STATUSES)
-                .update(accepted_at=now, **{UPDATED_FIELD[kind]: now})
+                .update(
+                    accepted_at=now,
+                    auto_assigned=False,
+                    **(
+                        {
+                            "unpicked_since": None,
+                            "unpicked_episode": F("unpicked_episode") + 1,
+                        }
+                        if kind == KIND_INCIDENT
+                        else {}
+                    ),
+                    **{UPDATED_FIELD[kind]: now},
+                )
             )
             if accepted:
                 ticket.refresh_from_db()
+                close_suggestions(
+                    ticket,
+                    request.user,
+                    _ticket_number(kind, ticket),
+                    _ticket_title(kind, ticket),
+                    was_tagged=was_tagged,
+                )
                 record_audit(
                     kind,
                     ticket,

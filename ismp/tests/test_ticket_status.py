@@ -2,10 +2,10 @@ from datetime import timedelta
 
 from django.contrib.auth import get_user_model
 from django.urls import reverse
-from rest_framework.test import APITestCase
 from django.utils import timezone
-from ismp.accounts import DEMO_USERNAME
+from rest_framework.test import APITestCase
 
+from ismp.accounts import DEMO_USERNAME
 from ismp.models import (
     Campus,
     Category,
@@ -13,11 +13,17 @@ from ismp.models import (
     Incident,
     IncidentSlaEscalation,
     Notification,
-    SLATarget,
     ServiceRequest,
+    SlaDefaultTarget,
+    SLATarget,
     Subcategory,
+    TicketAuditEntry,
     UserProfile,
 )
+from ismp.serializers import IncidentSerializer
+from ismp.sla_calendar import add_working_time
+from ismp.sla_config import load_calendar
+from ismp.views import _track_incident, _track_service_request
 
 User = get_user_model()
 
@@ -67,6 +73,8 @@ class TicketStatusUpdateTests(APITestCase):
             priority="P3",
             sla="24 hours",
             ticket_number="INC-20261024-0001",
+            assigned_to=self.officer,
+            accepted_at=timezone.now(),
         )
         fields.update(overrides)
         return Incident.objects.create(**fields)
@@ -82,6 +90,8 @@ class TicketStatusUpdateTests(APITestCase):
             title="Fit a socket",
             description="Please fit a socket.",
             reportedBy="requester",
+            assigned_to=self.officer,
+            accepted_at=timezone.now(),
         )
         fields.update(overrides)
         return ServiceRequest.objects.create(**fields)
@@ -90,12 +100,97 @@ class TicketStatusUpdateTests(APITestCase):
         url = reverse("ticket-status-update", args=[ticket_number])
         return self.client.patch(url, payload, format="json")
 
+    def test_incident_serializer_includes_the_sla_clock_fields(self):
+        incident = self.make_incident(
+            sla_due_at=timezone.now() + timedelta(days=3),
+            sla_target_minutes=1440,
+        )
+
+        data = IncidentSerializer(
+            incident, context={"include_sla": True}
+        ).data
+
+        self.assertEqual(data["sla_target_minutes"], 1440)
+        self.assertEqual(data["sla_clock"], "running")
+        self.assertFalse(data["sla_paused"])
+        self.assertGreater(data["sla_remaining_minutes"], 0)
+        self.assertIsNotNone(data["sla_percent_elapsed"])
+
+    def test_incident_serializer_shows_a_paused_clock(self):
+        incident = self.make_incident(
+            status="PENDING_PARTS",
+            sla_due_at=timezone.now() - timedelta(days=1),
+            sla_target_minutes=240,
+            sla_paused_at=timezone.now(),
+            sla_remaining_seconds=3600,
+        )
+
+        data = IncidentSerializer(
+            incident, context={"include_sla": True}
+        ).data
+
+        self.assertEqual(data["sla_clock"], "paused")
+        self.assertTrue(data["sla_paused"])
+        self.assertEqual(data["sla_remaining_minutes"], 60)
+        self.assertEqual(data["sla_percent_elapsed"], 75.0)
+
+    def test_incident_serializer_without_a_deadline_has_no_clock(self):
+        incident = self.make_incident()
+
+        data = IncidentSerializer(
+            incident, context={"include_sla": True}
+        ).data
+
+        self.assertIsNone(data["sla_clock"])
+        self.assertIsNone(data["sla_remaining_minutes"])
+        self.assertFalse(data["sla_paused"])
+
+    def test_a_requester_sees_only_the_expected_date(self):
+        incident = self.make_incident(
+            sla_due_at=timezone.now() + timedelta(days=3),
+            sla_target_minutes=1440,
+        )
+
+        data = IncidentSerializer(incident).data
+
+        for field in (
+            "sla_clock",
+            "sla_remaining_minutes",
+            "sla_percent_elapsed",
+            "sla_target_minutes",
+        ):
+            self.assertNotIn(field, data)
+        self.assertIsNotNone(data["sla_due_at"])
+        self.assertFalse(data["sla_paused"])
+
+    def test_a_requester_does_not_see_the_date_while_on_hold(self):
+        incident = self.make_incident(
+            status="PENDING_PARTS",
+            sla_due_at=timezone.now() - timedelta(days=1),
+            sla_target_minutes=240,
+            sla_paused_at=timezone.now(),
+            sla_remaining_seconds=3600,
+        )
+
+        data = IncidentSerializer(incident).data
+
+        self.assertIsNone(data["sla_due_at"])
+        self.assertTrue(data["sla_paused"])
+        self.assertNotIn("sla_remaining_minutes", data)
+
     def test_incident_moves_to_in_progress_and_requester_is_notified(self):
         incident = self.make_incident()
         response = self.patch(incident.ticket_number, status="IN_PROGRESS")
         self.assertEqual(response.status_code, 200)
         incident.refresh_from_db()
         self.assertEqual(incident.status, "IN_PROGRESS")
+        transition = TicketAuditEntry.objects.get(
+            incident=incident,
+            action=TicketAuditEntry.ACTION_STATUS_CHANGED,
+        )
+        self.assertEqual(transition.old_value, "OPEN")
+        self.assertEqual(transition.new_value, "IN_PROGRESS")
+        self.assertEqual(transition.created_at, incident.updated_at)
         note = Notification.objects.get(
             user=self.requester, ticket_number=incident.ticket_number
         )
@@ -103,10 +198,83 @@ class TicketStatusUpdateTests(APITestCase):
 
     def test_service_request_moves_to_pending_parts(self):
         ticket = self.make_service()
-        response = self.patch(ticket.ticketNumber, status="PENDING_PARTS")
+        response = self.patch(
+            ticket.ticketNumber,
+            status="PENDING_PARTS",
+            hold_reason="A replacement part is needed.",
+        )
         self.assertEqual(response.status_code, 200)
         ticket.refresh_from_db()
         self.assertEqual(ticket.status, "PENDING_PARTS")
+        transition = TicketAuditEntry.objects.get(
+            service_request=ticket,
+            action=TicketAuditEntry.ACTION_STATUS_CHANGED,
+        )
+        self.assertEqual(transition.reason, "A replacement part is needed.")
+
+    def test_entering_pending_parts_requires_a_nonblank_reason(self):
+        for reason in (None, "", "   "):
+            with self.subTest(reason=reason):
+                ticket = self.make_service()
+                payload = {"status": "PENDING_PARTS"}
+                if reason is not None:
+                    payload["hold_reason"] = reason
+                response = self.patch(ticket.ticketNumber, **payload)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("hold_reason", response.data)
+                ticket.refresh_from_db()
+                self.assertEqual(ticket.status, "OPEN")
+                self.assertFalse(
+                    TicketAuditEntry.objects.filter(
+                        service_request=ticket,
+                        action=TicketAuditEntry.ACTION_STATUS_CHANGED,
+                    ).exists()
+                )
+
+
+    def test_public_tracking_shows_the_expected_date_only(self):
+        incident = self.make_incident(
+            sla_due_at=timezone.now() + timedelta(days=2),
+            sla_target_minutes=1440,
+        )
+
+        payload = _track_incident(incident.ticket_number)
+
+        self.assertIsNotNone(payload["sla_due_at"])
+        self.assertFalse(payload["sla_paused"])
+        for field in (
+            "sla_clock",
+            "sla_remaining_minutes",
+            "sla_percent_elapsed",
+            "sla_target_minutes",
+        ):
+            self.assertNotIn(field, payload)
+
+    def test_public_tracking_hides_the_date_while_on_hold(self):
+        incident = self.make_incident(
+            status="PENDING_PARTS",
+            sla_due_at=timezone.now() - timedelta(days=1),
+            sla_paused_at=timezone.now(),
+            sla_remaining_seconds=3600,
+        )
+
+        payload = _track_incident(incident.ticket_number)
+
+        self.assertIsNone(payload["sla_due_at"])
+        self.assertTrue(payload["sla_paused"])
+
+    def test_service_request_tracking_shows_the_expected_date(self):
+        ticket = self.make_service(
+            status="IN_PROGRESS",
+            urgency="HIGH",
+            sla_due_at=timezone.now() + timedelta(days=1),
+            sla_target_minutes=480,
+        )
+
+        payload = _track_service_request(ticket.ticketNumber)
+
+        self.assertIsNotNone(payload["sla_due_at"])
+        self.assertNotIn("sla_remaining_minutes", payload)
 
     def test_resolving_requires_a_summary(self):
         incident = self.make_incident()
@@ -137,10 +305,63 @@ class TicketStatusUpdateTests(APITestCase):
         self.assertEqual(ticket.status, "RESOLVED")
         self.assertEqual(ticket.resolution_summary, "Socket fitted.")
         self.assertIsNotNone(ticket.resolved_at)
+        transition = TicketAuditEntry.objects.get(
+            service_request=ticket,
+            action=TicketAuditEntry.ACTION_STATUS_CHANGED,
+        )
+        self.assertEqual(transition.old_value, "OPEN")
+        self.assertEqual(transition.new_value, "RESOLVED")
+        self.assertEqual(transition.created_at, ticket.resolved_at)
         note = Notification.objects.get(
             user=self.requester, ticket_number=ticket.ticketNumber
         )
         self.assertIn("Socket fitted.", note.message)
+
+    def test_status_change_is_recorded_in_the_audit_trail(self):
+        incident = self.make_incident()
+        self.patch(incident.ticket_number, status="IN_PROGRESS")
+
+        entry = TicketAuditEntry.objects.get(incident=incident)
+        self.assertEqual(entry.action, "STATUS_CHANGED")
+        self.assertEqual(entry.field, "status")
+        self.assertEqual(entry.old_value, "OPEN")
+        self.assertEqual(entry.new_value, "IN_PROGRESS")
+        self.assertEqual(entry.actor, self.officer)
+
+    def test_service_request_status_change_is_audited(self):
+        ticket = self.make_service()
+        self.patch(
+            ticket.ticketNumber,
+            status="PENDING_PARTS",
+            hold_reason="Waiting for the replacement socket to arrive.",
+        )
+
+        entry = TicketAuditEntry.objects.get(service_request=ticket)
+        self.assertEqual(entry.new_value, "PENDING_PARTS")
+
+    def test_rejected_status_change_leaves_no_audit_entry(self):
+        incident = self.make_incident()
+        response = self.patch(incident.ticket_number, status="RESOLVED")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(
+            TicketAuditEntry.objects.filter(incident=incident).exists()
+        )
+
+    def test_reopening_a_resolved_ticket_is_audited(self):
+        incident = self.make_incident()
+        self.patch(
+            incident.ticket_number,
+            status="RESOLVED",
+            resolution_summary="Replaced the bulb.",
+        )
+        self.patch(incident.ticket_number, status="IN_PROGRESS")
+
+        entries = TicketAuditEntry.objects.filter(incident=incident)
+        self.assertEqual(
+            [(e.old_value, e.new_value) for e in entries],
+            [("OPEN", "RESOLVED"), ("RESOLVED", "IN_PROGRESS")],
+        )
 
     def test_reopening_incident_starts_new_sla_episode_and_preserves_history(self):
         target = SLATarget.objects.create(
@@ -175,17 +396,20 @@ class TicketStatusUpdateTests(APITestCase):
         self.assertEqual(incident.status, "IN_PROGRESS")
         self.assertIsNone(incident.resolved_at)
         self.assertEqual(incident.sla_escalation_episode, 2)
+        calendar = load_calendar()
+        budget = timedelta(minutes=target.target_minutes)
         self.assertGreaterEqual(
             incident.sla_due_at,
-            before_reopening + timedelta(minutes=target.target_minutes),
+            add_working_time(before_reopening, budget, calendar),
         )
         self.assertLessEqual(
             incident.sla_due_at,
-            after_reopening + timedelta(minutes=target.target_minutes),
+            add_working_time(after_reopening, budget, calendar),
         )
+        self.assertEqual(incident.sla_target_minutes, 90)
         self.assertEqual(
-            incident.sla_due_at - incident.updated_at,
-            timedelta(minutes=target.target_minutes),
+            incident.sla_due_at,
+            add_working_time(incident.updated_at, budget, calendar),
         )
         previous_event.refresh_from_db()
         self.assertEqual(previous_event.episode, 1)
@@ -198,7 +422,35 @@ class TicketStatusUpdateTests(APITestCase):
             IncidentSlaEscalation.objects.filter(pk=previous_event.pk).exists()
         )
 
-    def test_reopening_incident_without_active_sla_target_clears_old_deadline(
+    def test_resolving_ends_unpicked_period_and_reopening_starts_a_new_one(self):
+        old_timer = timezone.now() - timedelta(minutes=10)
+        incident = self.make_incident(
+            status="IN_PROGRESS",
+            assigned_to=None,
+            accepted_at=None,
+            unpicked_since=old_timer,
+        )
+
+        resolved = self.patch(
+            incident.ticket_number,
+            status="RESOLVED",
+            resolution_summary="Work completed.",
+        )
+        self.assertEqual(resolved.status_code, 200)
+        incident.refresh_from_db()
+        self.assertIsNone(incident.unpicked_since)
+        self.assertEqual(incident.unpicked_episode, 2)
+
+        reopened = self.patch(
+            incident.ticket_number,
+            status="IN_PROGRESS",
+        )
+        self.assertEqual(reopened.status_code, 200)
+        incident.refresh_from_db()
+        self.assertGreater(incident.unpicked_since, old_timer)
+        self.assertEqual(incident.unpicked_episode, 3)
+
+    def test_reopening_incident_with_inactive_target_uses_the_default(
         self,
     ):
         SLATarget.objects.create(
@@ -220,8 +472,57 @@ class TicketStatusUpdateTests(APITestCase):
 
         self.assertEqual(response.status_code, 200)
         incident.refresh_from_db()
-        self.assertIsNone(incident.sla_due_at)
+        # The inactive target is ignored; the P3 default (1440) applies.
+        self.assertEqual(incident.sla_target_minutes, 450)
+        self.assertIsNotNone(incident.sla_due_at)
         self.assertEqual(incident.sla_escalation_episode, 2)
+
+    def test_reopening_with_no_target_and_no_default_clears_the_deadline(self):
+        SlaDefaultTarget.objects.filter(priority="P3").delete()
+        incident = self.make_incident(
+            status="RESOLVED",
+            resolved_at=timezone.now(),
+            sla_due_at=timezone.now() + timedelta(days=3),
+        )
+
+        response = self.patch(incident.ticket_number, status="IN_PROGRESS")
+
+        self.assertEqual(response.status_code, 200)
+        incident.refresh_from_db()
+        self.assertIsNone(incident.sla_due_at)
+
+    def test_moving_to_pending_parts_pauses_the_sla_clock(self):
+        incident = self.make_incident(
+            status="IN_PROGRESS",
+            sla_due_at=timezone.now() + timedelta(days=3),
+        )
+
+        response = self.patch(
+            incident.ticket_number,
+            status="PENDING_PARTS",
+            hold_reason="Waiting for parts",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        incident.refresh_from_db()
+        self.assertIsNotNone(incident.sla_paused_at)
+        self.assertIsNotNone(incident.sla_remaining_seconds)
+
+    def test_leaving_pending_resumes_the_sla_clock(self):
+        incident = self.make_incident(
+            status="PENDING_PARTS",
+            sla_due_at=timezone.now() - timedelta(days=1),
+            sla_paused_at=timezone.now(),
+            sla_remaining_seconds=3600,
+        )
+
+        response = self.patch(incident.ticket_number, status="IN_PROGRESS")
+
+        self.assertEqual(response.status_code, 200)
+        incident.refresh_from_db()
+        self.assertIsNone(incident.sla_paused_at)
+        self.assertIsNone(incident.sla_remaining_seconds)
+        self.assertGreater(incident.sla_due_at, timezone.now())
 
     def test_other_statuses_are_rejected(self):
         incident = self.make_incident()
@@ -319,9 +620,98 @@ class TicketStatusUpdateTests(APITestCase):
 
     def test_tracking_shows_the_pending_parts_message(self):
         incident = self.make_incident()
-        self.patch(incident.ticket_number, status="PENDING_PARTS")
+        self.patch(
+            incident.ticket_number,
+            status="PENDING_PARTS",
+            hold_reason="Replacement parts are being sourced.",
+        )
         response = self.client.get(
             reverse("track-ticket", args=[incident.ticket_number])
         )
         self.assertEqual(response.data["status"], "PENDING_PARTS")
         self.assertIn("parts", response.data["progress_message"])
+
+    def test_status_cannot_be_changed_on_a_ticket_nobody_has_picked_up(self):
+        incident = self.make_incident(assigned_to=None, accepted_at=None)
+
+        response = self.patch(incident.ticket_number, status="IN_PROGRESS")
+
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("Pick up or accept", response.data["detail"])
+        incident.refresh_from_db()
+        self.assertEqual(incident.status, "OPEN")
+        self.assertFalse(
+            TicketAuditEntry.objects.filter(incident=incident).exists()
+        )
+
+    def test_status_cannot_be_changed_on_an_assigned_but_unaccepted_ticket(
+        self,
+    ):
+        incident = self.make_incident(accepted_at=None)
+
+        response = self.patch(incident.ticket_number, status="IN_PROGRESS")
+
+        self.assertEqual(response.status_code, 409)
+        incident.refresh_from_db()
+        self.assertEqual(incident.status, "OPEN")
+
+    def test_status_cannot_be_changed_on_an_unpicked_service_request(self):
+        ticket = self.make_service(assigned_to=None, accepted_at=None)
+
+        response = self.patch(ticket.ticketNumber, status="IN_PROGRESS")
+
+        self.assertEqual(response.status_code, 409)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.status, "OPEN")
+
+    def test_a_started_ticket_without_an_assignee_can_still_be_updated(self):
+        incident = self.make_incident(
+            assigned_to=None, accepted_at=None, status="IN_PROGRESS"
+        )
+
+        response = self.patch(
+            incident.ticket_number,
+            status="PENDING_PARTS",
+            hold_reason="Waiting for a part.",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        incident.refresh_from_db()
+        self.assertEqual(incident.status, "PENDING_PARTS")
+
+    def test_service_request_pending_parts_pauses_the_sla_clock(self):
+        ticket = self.make_service(
+            status="IN_PROGRESS",
+            urgency="CRITICAL",
+            sla_due_at=timezone.now() + timedelta(days=3),
+            sla_target_minutes=240,
+        )
+
+        response = self.patch(
+            ticket.ticketNumber,
+            status="PENDING_PARTS",
+            hold_reason="Waiting for parts",
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        ticket.refresh_from_db()
+        self.assertIsNotNone(ticket.sla_paused_at)
+        self.assertIsNotNone(ticket.sla_remaining_seconds)
+
+    def test_service_request_leaving_pending_parts_resumes_the_clock(self):
+        ticket = self.make_service(
+            status="PENDING_PARTS",
+            urgency="CRITICAL",
+            sla_due_at=timezone.now() - timedelta(days=1),
+            sla_target_minutes=240,
+            sla_paused_at=timezone.now(),
+            sla_remaining_seconds=3600,
+        )
+
+        response = self.patch(ticket.ticketNumber, status="IN_PROGRESS")
+
+        self.assertEqual(response.status_code, 200, response.content)
+        ticket.refresh_from_db()
+        self.assertIsNone(ticket.sla_paused_at)
+        self.assertIsNone(ticket.sla_remaining_seconds)
+        self.assertGreater(ticket.sla_due_at, timezone.now())

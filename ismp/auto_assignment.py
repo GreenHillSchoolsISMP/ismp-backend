@@ -1,0 +1,333 @@
+"""Auto-assignment of new tickets to an officer in the ticket's campus.
+
+Runs right after a ticket is saved, once DH-02 routing has settled its
+campus. Tickets are handled per campus and per department, so the pool is
+the active Campus Action Officers whose profile has the ticket's campus and
+department (set by the authentication team).
+
+Within the pool, officers who marked themselves unavailable, and officers at
+their ticket cap, are skipped. Of the rest, the officer with the fewest
+active tickets is tagged; ties go to the earliest account. Tagging does not
+lock the ticket: it stays unaccepted with ``auto_assigned`` set, so any
+officer in the pool can still take it over.
+
+If the pool has officers but none can take the ticket, it stays Open and
+unassigned and is suggested for the whole pool. If the pool is empty, it
+stays in the DH-02 default queue.
+"""
+
+import logging
+
+from django.db import transaction
+from django.db.models import Count, F
+from django.utils import timezone
+
+from ismp.audit import record_audit
+from ismp.campus_queue import ROLE_OFFICER
+from ismp.models import (
+    Incident,
+    Notification,
+    ResolverAvailability,
+    ServiceRequest,
+    TicketAuditEntry,
+    UserProfile,
+)
+from ismp.suggestions import set_suggested
+from ismp.ticket_assignment import ACTIVE_WORKLOAD_STATUSES
+from ismp.ticket_status import KIND_INCIDENT, KIND_SERVICE, UPDATED_FIELD
+
+logger = logging.getLogger(__name__)
+
+NO_RESOLVER_REASON = (
+    "No active Campus Action Officer is set for this campus and department. "
+    "The ticket stays in the department queue."
+)
+
+
+def model_for(kind):
+    return Incident if kind == KIND_INCIDENT else ServiceRequest
+
+
+def ticket_title(kind, ticket):
+    if kind == KIND_INCIDENT:
+        return ticket.title
+    return ticket.title or ticket.category
+
+
+def ticket_number(kind, ticket):
+    return (
+        ticket.ticket_number if kind == KIND_INCIDENT else ticket.ticketNumber
+    )
+
+
+def pool_profiles(ticket):
+    """Active officers of the ticket's campus and department."""
+    if not ticket.campus_id or not ticket.department_id:
+        return UserProfile.objects.none()
+    return (
+        UserProfile.objects.filter(
+            role=ROLE_OFFICER,
+            campus_id=ticket.campus_id,
+            department_id=ticket.department_id,
+            user__is_active=True,
+        )
+        .select_related("user")
+        .order_by("user_id")
+    )
+
+
+def active_ticket_counts(user_ids):
+    """Active ticket count per officer, incidents and service requests."""
+    incident_counts = dict(
+        Incident.objects.filter(
+            assigned_to_id__in=user_ids,
+            status__in=ACTIVE_WORKLOAD_STATUSES[KIND_INCIDENT],
+            deleted_at__isnull=True,
+        )
+        .values("assigned_to_id")
+        .annotate(total=Count("pk"))
+        .values_list("assigned_to_id", "total")
+    )
+    service_counts = dict(
+        ServiceRequest.objects.filter(
+            assigned_to_id__in=user_ids,
+            ticket_type="SERVICE",
+            status__in=ACTIVE_WORKLOAD_STATUSES[KIND_SERVICE],
+            deleted_at__isnull=True,
+        )
+        .values("assigned_to_id")
+        .annotate(total=Count("pk"))
+        .values_list("assigned_to_id", "total")
+    )
+    return {
+        user_id: incident_counts.get(user_id, 0)
+        + service_counts.get(user_id, 0)
+        for user_id in user_ids
+    }
+
+
+def _can_take(user_id, load, settings_by_user):
+    """An officer with no settings row is available with no cap."""
+    row = settings_by_user.get(user_id)
+    if row is None:
+        return True
+    if not row.is_available:
+        return False
+    return row.ticket_cap is None or load < row.ticket_cap
+
+
+def pick_officer(ticket, pool):
+    """Return (officer, active_tickets, eligible, skipped), or None."""
+    if not pool:
+        return None
+
+    user_ids = [profile.user_id for profile in pool]
+    loads = active_ticket_counts(user_ids)
+    settings_by_user = {
+        row.user_id: row
+        for row in ResolverAvailability.objects.filter(user_id__in=user_ids)
+    }
+    eligible = [
+        profile
+        for profile in pool
+        if _can_take(profile.user_id, loads[profile.user_id], settings_by_user)
+    ]
+    if not eligible:
+        return None
+
+    chosen = min(
+        eligible, key=lambda profile: (loads[profile.user_id], profile.user_id)
+    )
+    return (
+        chosen.user,
+        loads[chosen.user_id],
+        len(eligible),
+        len(pool) - len(eligible),
+    )
+
+
+def _reason(ticket, load, eligible, skipped):
+    place = f"{ticket.campus.name}, {ticket.department.name}"
+    if eligible == 1 and not skipped:
+        text = f"Auto-assigned to the only active officer at {place}."
+    elif eligible == 1:
+        text = f"Auto-assigned to the only officer who can take it at {place}."
+    else:
+        text = (
+            "Auto-assigned to the officer with the fewest active tickets "
+            f"({load}) among {eligible} officers at {place}."
+        )
+    if skipped:
+        plural = "s" if skipped != 1 else ""
+        text += (
+            f" {skipped} other officer{plural} skipped "
+            "(unavailable or at their ticket cap)."
+        )
+    return text
+
+def _waiting_reason(ticket, pool_size):
+    place = f"{ticket.campus.name}, {ticket.department.name}"
+    plural = "s" if pool_size != 1 else ""
+    return (
+        f"No officer at {place} can take this ticket right now "
+        "(unavailable or at their ticket cap). "
+        f"It is suggested for {pool_size} officer{plural} there."
+    )
+
+
+def notify_suggested(kind, ticket, profiles, why):
+    """Tell the suggested officers a ticket is waiting for someone."""
+    if not profiles:
+        return
+    number = ticket_number(kind, ticket)
+    title = ticket_title(kind, ticket)
+    Notification.objects.bulk_create(
+        [
+            Notification(
+                user_id=profile.user_id,
+                kind="ticket",
+                title=f"Ticket {number} is waiting for someone to pick it up",
+                message=f'"{title}" {why} It is suggested for you.',
+                ticket_number=number,
+            )
+            for profile in profiles
+        ]
+    )
+
+
+def _notify_tagged(kind, ticket, officer, pool):
+    number = ticket_number(kind, ticket)
+    title = ticket_title(kind, ticket)
+    profile = getattr(officer, "profile", None)
+    officer_name = (
+        profile.full_name if profile is not None else ""
+    ) or officer.get_username()
+
+    Notification.objects.create(
+        user=officer,
+        kind="ticket",
+        title=f"Ticket {number} was assigned to you",
+        message=(
+            f'"{title}" was automatically assigned to you. '
+            "Open it and accept it to start work."
+        ),
+        ticket_number=number,
+    )
+
+    # The rest of the pool is told, so someone else can pick the ticket up
+    # if the officer is not available.
+    Notification.objects.bulk_create(
+        [
+            Notification(
+                user_id=teammate.user_id,
+                kind="ticket",
+                title=f"Ticket {number} was tagged to {officer_name}",
+                message=(
+                    f'"{title}" was automatically assigned to '
+                    f"{officer_name}. It is still open if you can pick "
+                    "it up."
+                ),
+                ticket_number=number,
+            )
+            for teammate in pool
+            if teammate.user_id != officer.pk
+        ]
+    )
+
+
+def _leave_unassigned(kind, ticket, pool):
+    """Nobody in the pool can take the ticket: keep it open and suggest it."""
+    reason = _waiting_reason(ticket, len(pool))
+    with transaction.atomic():
+        updated = model_for(kind).objects.filter(
+            pk=ticket.pk, assigned_to__isnull=True
+        ).update(routing_reason=reason)
+        if not updated:
+            return
+        ticket.routing_reason = reason
+        set_suggested(ticket, [profile.user_id for profile in pool])
+        notify_suggested(
+            kind,
+            ticket,
+            pool,
+            "could not be assigned automatically because no officer can "
+            "take it right now.",
+        )
+
+
+def _auto_assign(kind, ticket):
+    # Legacy INCIDENT rows in ServiceRequest are copies of Incident tickets.
+    if kind == KIND_SERVICE and ticket.ticket_type != "SERVICE":
+        return None
+    if ticket.assigned_to_id:
+        return None
+
+    model = model_for(kind)
+    pool = list(pool_profiles(ticket))
+
+    if not pool:
+        model.objects.filter(pk=ticket.pk, assigned_to__isnull=True).update(
+            routing_reason=NO_RESOLVER_REASON
+        )
+        ticket.routing_reason = NO_RESOLVER_REASON
+        return None
+
+    picked = pick_officer(ticket, pool)
+    if picked is None:
+        _leave_unassigned(kind, ticket, pool)
+        return None
+
+    officer, load, eligible, skipped = picked
+    reason = _reason(ticket, load, eligible, skipped)
+    now = timezone.now()
+
+    with transaction.atomic():
+        updated = model.objects.filter(
+            pk=ticket.pk, assigned_to__isnull=True
+        ).update(
+            assigned_to=officer,
+            auto_assigned=True,
+            routing_reason=reason,
+            accepted_at=None,
+            **(
+                {
+                    "unpicked_since": now,
+                    "unpicked_episode": F("unpicked_episode") + 1,
+                }
+                if kind == KIND_INCIDENT
+                else {}
+            ),
+            **{UPDATED_FIELD[kind]: now},
+        )
+        if not updated:
+            return None
+
+        ticket.refresh_from_db()
+        record_audit(
+            kind,
+            ticket,
+            None,
+            TicketAuditEntry.ACTION_AUTO_ASSIGNED,
+            field="assigned_to",
+            new_value=officer.get_username(),
+            reason=reason,
+        )
+        _notify_tagged(kind, ticket, officer, pool)
+
+    return officer
+
+
+def auto_assign(kind, ticket):
+    """Tag the least-loaded available officer on a new ticket.
+
+    Returns the officer, or None when the ticket stays unassigned. Never
+    raises: a failure here must not stop a ticket from being created, so it
+    is logged and the ticket is left as it was.
+    """
+    try:
+        return _auto_assign(kind, ticket)
+    except Exception:
+        logger.exception(
+            "Auto-assignment failed for %s ticket %s", kind, ticket.pk
+        )
+        return None

@@ -11,6 +11,7 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp.oidc_auth import ISMPBearerRequired
 from ismp.audit import record_audit
 from ismp.campus_queue import ROLE_SUPERVISOR, get_queue_scope
 from ismp.models import Incident, IncidentSlaEscalation, TicketAuditEntry
@@ -49,6 +50,10 @@ class SlaEscalationSerializer(serializers.ModelSerializer):
         read_only=True,
     )
     acknowledged = serializers.SerializerMethodField()
+    reason = serializers.CharField(
+        source="get_event_type_display",
+        read_only=True,
+    )
     acknowledged_by_id = serializers.IntegerField(
         read_only=True,
         allow_null=True,
@@ -61,8 +66,11 @@ class SlaEscalationSerializer(serializers.ModelSerializer):
             "incident_ticket_number",
             "incident_title",
             "event_type",
+            "reason",
+            "tier",
             "episode",
             "created_at",
+            "notifications_sent_at",
             "sla_due_at",
             "incident_status",
             "acknowledged",
@@ -86,13 +94,15 @@ class SlaEscalationAcknowledgeResponseSerializer(serializers.Serializer):
     event_type = serializers.ChoiceField(
         choices=IncidentSlaEscalation.EVENT_CHOICES,
     )
+    reason = serializers.CharField()
+    tier = serializers.IntegerField()
     acknowledged = serializers.BooleanField()
     acknowledged_at = serializers.DateTimeField()
     acknowledged_by_id = serializers.IntegerField()
 
 
 class SlaEscalationQueueView(APIView):
-    permission_classes = [CanManageSlaEscalations]
+    permission_classes = [ISMPBearerRequired, CanManageSlaEscalations]
 
     @extend_schema(
         tags=["SLA Escalations"],
@@ -120,7 +130,7 @@ class SlaEscalationQueueView(APIView):
 
 
 class SlaEscalationAcknowledgeView(APIView):
-    permission_classes = [CanManageSlaEscalations]
+    permission_classes = [ISMPBearerRequired, CanManageSlaEscalations]
 
     @extend_schema(
         tags=["SLA Escalations"],
@@ -189,6 +199,8 @@ class SlaEscalationAcknowledgeView(APIView):
                 "id": escalation.pk,
                 "incident_ticket_number": escalation.incident.ticket_number,
                 "event_type": escalation.event_type,
+                "reason": escalation.get_event_type_display(),
+                "tier": escalation.tier,
                 "acknowledged": True,
                 "acknowledged_at": now,
                 "acknowledged_by_id": request.user.pk,

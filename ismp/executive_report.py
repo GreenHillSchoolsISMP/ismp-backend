@@ -25,6 +25,7 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp.oidc_auth import ISMPBearerRequired
 from ismp.campus_queue import ROLE_ADMINISTRATOR, ROLE_DEPARTMENT_HEAD
 from ismp.models import Campus, Incident, ServiceRequest
 
@@ -149,11 +150,13 @@ def sla_by_campus(start, end, **extra):
         deleted_at__isnull=True,
         **extra,
         **period_filter("created_at", start, end),
-    ).values_list("campus_id", "sla_due_at", "resolved_at", "status")
+    ).values_list(
+        "campus_id", "sla_due_at", "resolved_at", "status", "sla_paused_at"
+    )
 
     now = timezone.now()
     counts = {}
-    for campus_id, due, resolved, state in rows:
+    for campus_id, due, resolved, state, paused in rows:
         entry = counts.setdefault(
             campus_id,
             {"met": 0, "breached": 0, "pending": 0, "not_measured": 0},
@@ -164,6 +167,8 @@ def sla_by_campus(start, end, **extra):
             entry["met" if resolved <= due else "breached"] += 1
         elif state in ("RESOLVED", "CLOSED"):
             entry["not_measured"] += 1
+        elif paused is not None:
+            entry["pending"] += 1
         elif now > due:
             entry["breached"] += 1
         else:
@@ -379,7 +384,7 @@ def report_csv(blocks, totals, start, end):
 
 
 class ExecutiveReportView(APIView):
-    permission_classes = [CanViewExecutiveReport]
+    permission_classes = [ISMPBearerRequired, CanViewExecutiveReport]
 
     @extend_schema(
         tags=["Executive Reports"],

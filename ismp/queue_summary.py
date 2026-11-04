@@ -4,6 +4,10 @@ GET /technician/queue/summary/ returns how many tickets are Open, In Progress,
 Resolved and Closed inside the signed-in user's queue scope. It uses the same
 scope and the same ``assigned`` filter as the queue, so the numbers always
 match the list the user sees.
+
+It also returns ``suggested_for_me``: how many tickets are waiting for the
+signed-in officer to pick up. This is the number for a "Suggested for you"
+badge, and it matches the ``count`` of ``/technician/queue/?suggested=me``.
 """
 
 from django.db.models import Count
@@ -18,6 +22,7 @@ from rest_framework import serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp.oidc_auth import ISMPBearerRequired
 from ismp.campus_queue import (
     CanViewCampusQueue,
     _apply_assignment,
@@ -28,17 +33,22 @@ from ismp.models import Incident, ServiceRequest
 from ismp.ticket_state import STATE_LABELS, STATE_ORDER, get_state
 
 
-def count_by_state(scope, params):
-    """Return ``{state: count}`` for incidents and service requests in scope."""
+def _scoped_querysets(scope):
+    """Incidents and service requests inside the signed-in user's scope."""
 
-    totals = {state: 0 for state in STATE_ORDER}
-    querysets = (
+    return (
         Incident.objects.filter(deleted_at__isnull=True, **scope),
         ServiceRequest.objects.filter(
             ticket_type="SERVICE", deleted_at__isnull=True, **scope
         ),
     )
-    for queryset in querysets:
+
+
+def count_by_state(scope, params):
+    """Return ``{state: count}`` for incidents and service requests in scope."""
+
+    totals = {state: 0 for state in STATE_ORDER}
+    for queryset in _scoped_querysets(scope):
         queryset = _apply_assignment(queryset, params)
         rows = queryset.order_by().values("status").annotate(total=Count("pk"))
         for row in rows:
@@ -48,10 +58,23 @@ def count_by_state(scope, params):
     return totals
 
 
+def count_suggested_for_me(scope, params):
+    """How many tickets in scope are suggested for the signed-in user."""
+
+    total = 0
+    for queryset in _scoped_querysets(scope):
+        queryset = _apply_assignment(queryset, params)
+        total += queryset.filter(
+            suggested_resolvers__resolver=params["user"]
+        ).count()
+    return total
+
+
 QueueSummarySerializer = inline_serializer(
     name="QueueStateSummary",
     fields={
         "total": serializers.IntegerField(),
+        "suggested_for_me": serializers.IntegerField(),
         "states": inline_serializer(
             name="QueueStateCount",
             many=True,
@@ -68,11 +91,15 @@ QueueSummarySerializer = inline_serializer(
 
 
 class QueueSummaryView(APIView):
-    permission_classes = [CanViewCampusQueue]
+    permission_classes = [ISMPBearerRequired, CanViewCampusQueue]
 
     @extend_schema(
         tags=["Tickets"],
         summary="Ticket counts per state for the campus queue",
+        description=(
+            "Also returns suggested_for_me, the number of tickets waiting "
+            "for the signed-in officer to pick up, for a badge."
+        ),
         parameters=[
             OpenApiParameter(
                 "assigned",
@@ -100,6 +127,7 @@ class QueueSummaryView(APIView):
         return Response(
             {
                 "total": sum(totals.values()),
+                "suggested_for_me": count_suggested_for_me(scope, params),
                 "states": [
                     {
                         "state": state,

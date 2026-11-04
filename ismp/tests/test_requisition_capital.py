@@ -94,6 +94,7 @@ def raise_requisition(world, cost, **extra):
         "quantity": 1,
         "estimated_cost": cost,
         "justification": "Needed urgently",
+        "hold_reason": "The required item is out of stock.",
     }
     payload.update(extra)
     response = officer_client(world).post(

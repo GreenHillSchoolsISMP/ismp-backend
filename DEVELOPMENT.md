@@ -115,24 +115,72 @@ daemon. Run the full backend test suite with the commands above.
 
 ## Incident SLA escalations
 
-The backend tracks SLA escalation events for Incidents with a configured
-`sla_due_at`. Run the check manually with:
+The existing `check_sla_escalations` evaluator handles DS-04 At-Risk and
+Breached events and the later escalation tiers. Run it manually with:
 
 ```bash
 python manage.py check_sla_escalations
 ```
 
-The check creates one `AT_RISK` event when an active Incident's deadline is
-within 60 minutes and one `BREACHED` event when its deadline has passed.
-Repeated checks are safe; an alert is created once per supervisor and event.
-If a supervisor notification cannot be created, the event remains pending
-notification and a later check retries it.
+The existing DS-04 events remain unchanged: `AT_RISK` is created when an
+active Incident's deadline enters its at-risk window and `BREACHED` when the
+deadline passes. The at-risk window is configurable per category and priority
+through `at_risk_minutes` on the active `SLATarget` (`POST`/`PATCH
+/api/v1/sla-targets/`). Null keeps the historical 60-minute default. It must
+be positive and less than `target_minutes`.
+
+The same `SLATarget` API accepts three additional nullable, positive,
+minute-based waits:
+
+| Field | Meaning |
+| --- | --- |
+| `tier2_wait_minutes` | Wait after the recorded DS-04 `BREACHED` event before a Tier 2 overdue escalation. |
+| `tier3_wait_minutes` | Wait after the recorded Tier 2 overdue event before Tier 3. It can only be set when `tier2_wait_minutes` is set. |
+| `unpicked_wait_minutes` | Wait from the current `unpicked_since` timestamp before an unpicked Tier 2 escalation. |
+
+Null disables that escalation path; no default wait is substituted. Tier 2
+and Tier 3 waits are sequential: Tier 3 time starts at the actual Tier 2 event
+`created_at`, not at the original SLA breach or due time. Changing a configured
+wait affects future evaluator decisions but does not rewrite recorded events.
+
+An unpicked Incident has either no assigned technician or an assigned
+technician whose `accepted_at` is null. Its timer starts on incident creation,
+resets when auto/manual assignment or transfer starts a new unpicked period,
+and is cleared on acceptance or self-assignment. `updated_at` is not used as a
+timer. Reassignment advances the SLA episode so pending notifications and
+future overdue events from the previous chain are stopped; it does not change
+`sla_due_at`. Transfer continues to recalculate the SLA deadline only when its
+existing category/subcategory behavior does so. Resolution and closure stop
+both escalation flows. Reopening advances the existing SLA episode and keeps
+earlier event records as history.
+
+Role mapping and recipients:
+
+* Tier 2 overdue and unpicked events notify active `Department Supervisor`
+  profile users for the Incident's campus and department (Campus Leads).
+* Tier 3 overdue events notify active users with the existing `Administrator`
+  profile role. Django `is_staff` and `is_superuser` do not determine these
+  recipients.
+* Existing DS-04 events continue notifying scoped active Department
+  Supervisors, the assigned resolver, and suggested resolvers.
+* Recipients are deduplicated. In-app notifications are unique per event and
+  recipient. If there are no eligible recipients or delivery fails, the event
+  remains pending for a later evaluator run. Events from resolved, closed,
+  reassigned, or superseded unpicked episodes are not delivered later.
+
+Historical unpicked assignment timestamps cannot be reconstructed for existing
+Incidents because the former schema did not record assignment time. The
+migration leaves `unpicked_since` null for existing rows; those rows do not
+start an unpicked countdown until an assignment/transfer transition records a
+known timer. New incidents and subsequent state transitions maintain it.
 
 Run this command periodically from the deployment platform's scheduler,
 using the same application image and database environment as the web process.
-A five-minute interval is recommended so the 60-minute at-risk window is
-checked regularly. The current Docker Compose and CI configurations do not
-configure a recurring scheduler; production deployment must provide one.
+A five-minute interval is recommended; escalation occurs on the first run at
+or after the configured wait expires, so actual delivery can lag by up to one
+scheduler interval plus job runtime. The current Docker Compose and CI
+configurations do not configure a recurring scheduler; production deployment
+must provide one.
 
 If the platform has no scheduler, run the evaluator as a long-lived process
 instead. It runs `check_sla_escalations` every five minutes by default and keeps
@@ -151,6 +199,127 @@ Department Supervisors can list active escalation events with
 `POST /api/v1/technician/sla-escalations/<id>/acknowledge/`. Reassign tickets
 through the existing `POST /api/v1/technician/tickets/<ticket_number>/reassign/`
 endpoint.
+
+### Frontend escalation integration contract
+
+Use the authenticated, role/campus/department-scoped
+`GET /api/v1/technician/queue/` response as the source of ticket escalation
+status and history. Incident queue records now include:
+
+```json
+{
+  "current_escalation_tier": 2,
+  "escalation_history": [
+    {
+      "id": 123,
+      "event_type": "BREACHED",
+      "reason": "Breached",
+      "tier": 1,
+      "episode": 1,
+      "created_at": "2026-11-03T08:00:00Z"
+    },
+    {
+      "id": 124,
+      "event_type": "TIER2_OVERDUE",
+      "reason": "Tier 2 overdue",
+      "tier": 2,
+      "episode": 1,
+      "created_at": "2026-11-03T08:30:00Z"
+    }
+  ]
+}
+```
+
+`current_escalation_tier` is the highest recorded tier in the current
+`sla_escalation_episode`, or null when the current episode has no escalation.
+`escalation_history` is chronological and includes earlier episodes, with
+`event_type`, display `reason`, tier, episode, timestamp, and event id. Service
+queue items return null and an empty array for these Incident-only fields.
+`GET /api/v1/technician/sla-escalations/` also returns `reason`, `tier`, and
+`notifications_sent_at` for active queue events. The frontend should render
+these backend values directly rather than recalculating escalation status or
+storing an authoritative tier/history in local storage.
+
+## Ticket progress timeline
+
+The authenticated requester-owned endpoint
+`GET /api/v1/tickets/<ticket_number>/progress/` returns the existing ticket
+details together with `current_stage`, ordered `stages`, a chronological
+`timeline`, `current_stage_timestamp`, and `history_complete`. Both Incidents
+and Service Requests are supported. The public
+`/api/v1/tickets/track/<ticket_number>/` endpoint is separate and unchanged.
+
+The tracker stages are Reported, In Progress, On Hold, and Resolved. Incident
+statuses `PENDING` and `PENDING_PARTS`, and Service Request status
+`PENDING_PARTS`, map to On Hold. Service Request statuses `SUBMITTED`,
+`PENDING_APPROVAL`, and `OPEN` map to Reported. Incident `CLOSED` maps to
+Resolved. Each transition that changes tracker stage is kept as a timeline
+visit; repeated visits, such as In Progress to On Hold to In Progress, remain
+separate. Raw status transitions within one stage are audited but do not add a
+duplicate tracker-stage visit.
+
+`current_stage` is nullable for an unrecognized status. Each `stages` entry
+contains the stage name and whether it has ever been reached; the current stage
+is considered reached even when its historical timestamp is unavailable.
+`timeline` contains the Reported event and known stage-entry visits, with the
+raw status and timestamp for each event. A legacy Reported event may have a
+null status because its initial status was not recorded. `current_stage_timestamp`
+is the latest known entry time for the current stage, or null when it is
+unknown. `history_complete` is true only when the ticket has a creation marker
+and its recorded raw status transitions form a complete chain to the current
+status.
+
+Newly created tickets start status-history tracking in the existing audit
+table. Their initial Reported timestamp uses the stored ticket creation time;
+subsequent stage timestamps use recorded status-transition times. Tickets
+created before tracking was introduced can expose any existing status audit
+events, but return `history_complete: false`. Missing historical transitions
+are not reconstructed from `updated_at` or `resolved_at`; an unknown current
+stage has a null `current_stage`. A stage can be marked reached from the
+current status even when its historical entry timestamp is unknown.
+
+Example tracker fields:
+
+```json
+{
+  "current_stage": "On Hold",
+  "stages": [
+    {"stage": "Reported", "reached": true},
+    {"stage": "In Progress", "reached": true},
+    {"stage": "On Hold", "reached": true},
+    {"stage": "Resolved", "reached": false}
+  ],
+  "timeline": [
+    {"stage": "Reported", "status": "OPEN", "timestamp": "2026-02-01T10:00:00Z"},
+    {"stage": "In Progress", "status": "IN_PROGRESS", "timestamp": "2026-02-01T10:30:00Z"},
+    {"stage": "On Hold", "status": "PENDING_PARTS", "timestamp": "2026-02-01T11:00:00Z"}
+  ],
+  "current_stage_timestamp": "2026-02-01T11:00:00Z",
+  "history_complete": true
+}
+```
+
+## Ticket updates
+
+Authenticated requesters can list and add public messages for their own
+incidents and service requests at
+`GET` and `POST /api/v1/tickets/<ticket_number>/updates/`. Requests for
+missing, deleted, or another user's ticket return the same `404`.
+
+The response `timeline` combines recorded status transitions and explicit
+public messages, newest first. Each item contains `at`, `label`, `note`, and
+`type` (`status_change` or `public_message`). Status-history completeness is
+reported separately as `status_history_complete`. Events that predate recorded
+history are not reconstructed. Internal `WorkNote` records are never included;
+they remain available only through the staff-scoped technician notes endpoint.
+
+Post a requester-visible message with `{"message": "..."}`. Public messages
+are stored separately from internal work notes and are attributed to the
+authenticated requester. Every transition into `PENDING_PARTS` requires a
+nonblank `hold_reason`. The status-update and purchase-requisition APIs accept
+this field, and Django Admin requires it when changing an Incident into that
+status. The value is stored in the existing audit reason field and included
+only in that hold transition. No reason is inferred for older hold events.
 
 ## Branch workflow
 

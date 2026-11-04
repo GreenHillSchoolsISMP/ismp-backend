@@ -7,6 +7,7 @@ from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from ismp.audit import record_status_history_started
 from ismp.filevalidation import (
     validate_attachment_count,
     validate_file,
@@ -30,16 +31,19 @@ from ismp.models import (
     Notification,
     PopularDepartment,
     RoutingRule,
-    SLATarget,
     Service,
     ServiceCategory,
-    ServiceRequestAttachment,
-    Subcategory,
     ServiceRequest,
+    ServiceRequestAttachment,
+    SLATarget,
+    Subcategory,
     UserProfile,
     UserSession,
 )
 from ismp.serviceformvalidation import collect_service_detail_errors
+from ismp.sla_config import load_calendar
+from ismp.sla_display import requester_sla_fields, sla_display_fields
+from ismp.sla_service import start_service_clock
 
 logger = logging.getLogger(__name__)
 
@@ -106,13 +110,15 @@ class ServiceSerializer(serializers.ModelSerializer):
         department = attrs.get("department") or (
             self.instance.department if self.instance else None
         )
-        if department and not attrs.get("category"):
-
-            if not (self.instance and self.instance.category_id):
-                category, _ = ServiceCategory.objects.get_or_create(
-                    name=department.name
-                )
-                attrs["category"] = category
+        if (
+            department
+            and not attrs.get("category")
+            and not (self.instance and self.instance.category_id)
+        ):
+            category, _ = ServiceCategory.objects.get_or_create(
+                name=department.name
+            )
+            attrs["category"] = category
         return attrs
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -216,6 +222,12 @@ class IncidentSerializer(serializers.ModelSerializer):
         source="attachments.count",
         read_only=True,
     )
+    website = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        write_only=True,
+        help_text="Spam trap. Leave empty.",
+    )
 
     class Meta:
         model = Incident
@@ -232,6 +244,13 @@ class IncidentSerializer(serializers.ModelSerializer):
             "reporter_name",
             "reporter_email",
             "reporter_phone",
+            "is_anonymous",
+            "reporter_role",
+            "consent_given",
+            "consent_at",
+            "latitude",
+            "longitude",
+            "source",
             "title",
             "location",
             "required_by",
@@ -244,6 +263,7 @@ class IncidentSerializer(serializers.ModelSerializer):
             "created_at",
             "attachments",
             "attachment_count",
+            "website",
         ]
         read_only_fields = [
                         "department_name",
@@ -257,7 +277,14 @@ class IncidentSerializer(serializers.ModelSerializer):
             "status",
             "created_at",
             "attachment_count",
+            "consent_at",
+            "source",
         ]
+
+        extra_kwargs = {
+            "latitude": {"min_value": -90, "max_value": 90},
+            "longitude": {"min_value": -180, "max_value": 180},
+        }
 
     def validate_attachments(self, files):
         try:
@@ -283,6 +310,62 @@ class IncidentSerializer(serializers.ModelSerializer):
 
         return files
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not self.context.get("include_sla"):
+            data.update(requester_sla_fields(instance))
+            return data
+        if "sla_calendar" not in self.context:
+            self.context["sla_calendar"] = load_calendar()
+        data["sla_due_at"] = instance.sla_due_at
+        data.update(
+            sla_display_fields(
+                instance, timezone.now(), self.context["sla_calendar"]
+            )
+        )
+        return data
+
+    def validate(self, attrs):
+        # An anonymous report keeps no contact details, even if the
+        # client sent some by mistake.
+                # Honeypot: real people never see this field, bots fill it in.
+        honeypot = attrs.pop("website", "")
+        is_public = bool(self.context.get("public_mode"))
+        if honeypot and is_public:
+            raise serializers.ValidationError(
+                "Unable to submit this report."
+            )
+        
+        if attrs.get("is_anonymous"):
+            attrs["reporter_name"] = ""
+            attrs["reporter_email"] = ""
+            attrs["reporter_phone"] = ""
+            attrs["consent_given"] = False
+
+        
+        has_contact = any(
+            attrs.get(field)
+            for field in ("reporter_name", "reporter_email", "reporter_phone")
+        )
+        if is_public and has_contact and not attrs.get("consent_given"):
+            raise serializers.ValidationError(
+                {
+                    "consent_given": (
+                        "Please agree to be contacted, "
+                        "or choose to report anonymously."
+                    )
+                }
+            )
+        # A map pin needs both numbers, or neither.
+        latitude = attrs.get("latitude")
+        longitude = attrs.get("longitude")
+        if (latitude is None) != (longitude is None):
+            raise serializers.ValidationError(
+                {"latitude": "Send both latitude and longitude, or neither."}
+            )
+
+        return attrs
+    
     def create(self, validated_data):
         uploaded_files = validated_data.pop("attachments", [])
         stored_files = []
@@ -290,6 +373,7 @@ class IncidentSerializer(serializers.ModelSerializer):
         try:
             with transaction.atomic():
                 incident = Incident.objects.create(**validated_data)
+                record_status_history_started("incident", incident)
 
                 for uploaded_file in uploaded_files:
                     original_name = (
@@ -449,6 +533,21 @@ class TicketSerializer(serializers.ModelSerializer):
 
         return files
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not self.context.get("include_sla"):
+            data.update(requester_sla_fields(instance))
+            return data
+        if "sla_calendar" not in self.context:
+            self.context["sla_calendar"] = load_calendar()
+        data["sla_due_at"] = instance.sla_due_at
+        data.update(
+            sla_display_fields(
+                instance, timezone.now(), self.context["sla_calendar"]
+            )
+        )
+        return data
+
     def create(self, validated_data):
         uploaded_files = validated_data.pop("attachments", [])
 
@@ -486,12 +585,18 @@ class TicketSerializer(serializers.ModelSerializer):
                 "status",
                 "PENDING_APPROVAL" if needs_approval else "SUBMITTED",
             )
+            validated_data.update(
+                start_service_clock(
+                    validated_data.get("urgency", ""), timezone.now()
+                )
+            )
 
         stored_files = []
 
         try:
             with transaction.atomic():
                 ticket = ServiceRequest.objects.create(**validated_data)
+                record_status_history_started("service", ticket)
 
                 for uploaded_file in uploaded_files:
                     original_name = (
@@ -579,8 +684,10 @@ class TicketSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     {
                         "department": [
+                            (
                             "The responsible department is determined by "
                             "the selected service."
+                )
                         ]
                     }
                 )
@@ -981,6 +1088,10 @@ class SLATargetSerializer(serializers.ModelSerializer):
             "category_name",
             "priority",
             "target_minutes",
+            "at_risk_minutes",
+            "tier2_wait_minutes",
+            "tier3_wait_minutes",
+            "unpicked_wait_minutes",
             "is_active",
             "created_at",
             "updated_at",
@@ -993,3 +1104,81 @@ class SLATargetSerializer(serializers.ModelSerializer):
                 "Target minutes must be greater than zero."
             )
         return value
+
+    def validate_at_risk_minutes(self, value):
+        if value is None:
+            return value
+        if value <= 0:
+            raise serializers.ValidationError(
+                "At-risk minutes must be greater than zero."
+            )
+        return value
+
+    def _validate_positive_wait(self, value, field_name):
+        if value is not None and value <= 0:
+            raise serializers.ValidationError(
+                f"{field_name.replace('_', ' ').capitalize()} "
+                "must be greater than zero."
+            )
+        return value
+
+    def validate_tier2_wait_minutes(self, value):
+        return self._validate_positive_wait(value, "tier2_wait_minutes")
+
+    def validate_tier3_wait_minutes(self, value):
+        return self._validate_positive_wait(value, "tier3_wait_minutes")
+
+    def validate_unpicked_wait_minutes(self, value):
+        return self._validate_positive_wait(value, "unpicked_wait_minutes")
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        target_minutes = attrs.get(
+            "target_minutes",
+            getattr(self.instance, "target_minutes", None),
+        )
+        at_risk_minutes = attrs.get(
+            "at_risk_minutes",
+            getattr(self.instance, "at_risk_minutes", None),
+        )
+        if (
+            at_risk_minutes is not None
+            and target_minutes is not None
+            and at_risk_minutes >= target_minutes
+        ):
+            field = (
+                "at_risk_minutes"
+                if "at_risk_minutes" in attrs
+                else "target_minutes"
+            )
+            raise serializers.ValidationError(
+                {
+                    field: (
+                        "At-risk minutes must be less than the target "
+                        f"minutes ({target_minutes})."
+                    )
+                }
+            )
+        tier2_wait_minutes = attrs.get(
+            "tier2_wait_minutes",
+            getattr(self.instance, "tier2_wait_minutes", None),
+        )
+        tier3_wait_minutes = attrs.get(
+            "tier3_wait_minutes",
+            getattr(self.instance, "tier3_wait_minutes", None),
+        )
+        if tier3_wait_minutes is not None and tier2_wait_minutes is None:
+            raise serializers.ValidationError(
+                {
+                    "tier2_wait_minutes": (
+                        "Configure Tier 2 before enabling Tier 3; Tier 3 "
+                        "waits from the recorded Tier 2 escalation."
+                    )
+                }
+            )
+        return attrs
+
+
+class TrackVerifySerializer(serializers.Serializer):
+    ticket_number = serializers.CharField(max_length=30)
+    proof = serializers.CharField(max_length=254)

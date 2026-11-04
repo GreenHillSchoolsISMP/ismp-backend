@@ -1,12 +1,17 @@
 
 import pytest
 from django.contrib.auth.models import User
+from django.utils import timezone
 from rest_framework.test import APIClient
 
-from ismp.models import Campus, Category, Subcategory, Incident
-from django.utils import timezone
-
-from ismp.models import  Department,  ServiceRequest
+from ismp.models import (
+    Campus,
+    Category,
+    Department,
+    Incident,
+    ServiceRequest,
+    Subcategory,
+)
 
 
 @pytest.fixture
@@ -344,4 +349,72 @@ def test_track_ticket_shows_assignee_name_to_queue_staff(assigned_incident):
         assigned_incident.assigned_to
     )
     assert response.data["assigned_to_name"]
+
+PROGRESS_KEYS = ("stage_dates", "handler", "updates")
+
+
+@pytest.mark.django_db
+def test_track_ticket_gives_visitors_no_progress_fields(assigned_incident):
+    response = _track(assigned_incident)
+
+    assert response.status_code == 200
+    for key in PROGRESS_KEYS:
+        assert key not in response.data
+
+
+@pytest.mark.django_db
+def test_track_ticket_gives_other_users_no_progress_fields(assigned_incident):
+    stranger = User.objects.create_user(
+        username="progressstranger", password="testpassword"
+    )
+
+    response = _track(assigned_incident, user=stranger)
+
+    for key in PROGRESS_KEYS:
+        assert key not in response.data
+
+
+@pytest.mark.django_db
+def test_track_ticket_gives_the_requester_the_progress_fields(
+    assigned_incident,
+):
+    response = _track(assigned_incident, user=assigned_incident.requester)
+
+    for key in PROGRESS_KEYS:
+        assert key in response.data
+    assert response.data["updates"][-1]["label"] == "Received"
+    assert response.data["stage_dates"]["open"] is not None
+
+
+@pytest.mark.django_db
+def test_track_ticket_gives_queue_staff_the_progress_fields(assigned_incident):
+    from ismp.campus_queue import ROLE_OFFICER
+    from ismp.models import UserProfile
+
+    department = Department.objects.create(name="Progress Test Department")
+    staff = User.objects.create_user(
+        username="progressstaff", password="testpassword"
+    )
+    UserProfile.objects.update_or_create(
+        user=staff,
+        defaults={
+            "role": ROLE_OFFICER,
+            "campus": assigned_incident.campus,
+            "department": department,
+        },
+    )
+
+    response = _track(assigned_incident, user=staff)
+
+    for key in PROGRESS_KEYS:
+        assert key in response.data
+
+
+@pytest.mark.django_db
+def test_track_ticket_keeps_the_full_title_for_the_requester(
+    assigned_incident,
+):
+    response = _track(assigned_incident, user=assigned_incident.requester)
+
+    assert response.data["title"] == assigned_incident.title
 
