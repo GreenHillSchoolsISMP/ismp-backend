@@ -7,14 +7,14 @@ from ismp.models import ServiceRequest
 
 
 def make_service(**overrides):
-    fields = dict(
-        ticket_type="SERVICE",
-        category="Transport",
-        description="Book a bus",
-        reportedBy="Pat",
-        urgency="HIGH",
-        status="IN_PROGRESS",
-    )
+    fields = {
+        "ticket_type": "SERVICE",
+        "category": "Transport",
+        "description": "Book a bus",
+        "reportedBy": "Pat",
+        "urgency": "HIGH",
+        "status": "IN_PROGRESS",
+    }
     fields.update(overrides)
     return ServiceRequest.objects.create(**fields)
 
