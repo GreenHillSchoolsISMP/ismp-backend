@@ -337,7 +337,7 @@ class PendingRequisitionQueueView(APIView):
 def configured_approval_limit(requisition):
     """Return the configured limit, or None until management sets policy."""
 
-    return None
+    return None # noqa: RET501
 
 
 class RequisitionDecisionView(APIView):

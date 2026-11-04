@@ -110,13 +110,15 @@ class ServiceSerializer(serializers.ModelSerializer):
         department = attrs.get("department") or (
             self.instance.department if self.instance else None
         )
-        if department and not attrs.get("category"):
-
-            if not (self.instance and self.instance.category_id):
-                category, _ = ServiceCategory.objects.get_or_create(
-                    name=department.name
-                )
-                attrs["category"] = category
+        if (
+            department
+            and not attrs.get("category")
+            and not (self.instance and self.instance.category_id)
+        ):
+            category, _ = ServiceCategory.objects.get_or_create(
+                name=department.name
+            )
+            attrs["category"] = category
         return attrs
 
 class CategorySerializer(serializers.ModelSerializer):
