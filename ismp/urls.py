@@ -1,6 +1,5 @@
 
 from django.urls import path
-from ismp.sso_exchange import SsoTokenExchangeView
 
 from ismp.availability import ResolverAvailabilityView
 from ismp.campus_queue import CampusQueueView
@@ -31,6 +30,7 @@ from ismp.sla_escalations import (
     SlaEscalationAcknowledgeView,
     SlaEscalationQueueView,
 )
+from ismp.sso_exchange import SsoTokenExchangeView
 from ismp.ticket_assignment import (
     AcceptTicketView,
     EligibleTechniciansView,
@@ -114,6 +114,11 @@ urlpatterns = [
         "incidents/",
         IncidentSubmissionView.as_view(),
         name="incident-submit",
+    ),
+    path(
+        "public/incidents/",
+        views.PublicIncidentSubmissionView.as_view(),
+        name="public-incident-submission",
     ),
     path(
         "incidents/history/",

@@ -1,3 +1,4 @@
+import re
 from decimal import Decimal
 
 import pytest
@@ -7,9 +8,9 @@ from rest_framework.test import APIClient
 
 from ismp.models import Campus, Category, Department, Incident, Subcategory
 from ismp.throttles import PublicIncidentThrottle
-import re
 
-URL = "/api/v1/incidents/"
+URL = "/api/v1/public/incidents/"
+OLD_URL = "/api/v1/incidents/"
 
 
 @pytest.fixture
@@ -161,7 +162,7 @@ def test_logged_in_user_needs_no_consent(payload, django_user_model):
     client.force_authenticate(user)
     payload.update(reporter_email="jane@example.com")
 
-    response = client.post(URL, payload, format="json")
+    response = client.post(OLD_URL, payload, format="json")
 
     assert response.status_code == 201
     incident = Incident.objects.get(ticket_number=response.data["ticket_number"])
@@ -193,7 +194,7 @@ def test_logged_in_user_is_not_blocked_by_the_honeypot(
     client.force_authenticate(user)
     payload["website"] = "autofilled by the browser"
 
-    response = client.post(URL, payload, format="json")
+    response = client.post(OLD_URL, payload, format="json")
 
     assert response.status_code == 201
 
@@ -237,7 +238,7 @@ def test_logged_in_users_are_not_rate_limited(
     client.force_authenticate(user)
 
     for _ in range(3):
-        assert client.post(URL, payload, format="json").status_code == 201
+        assert client.post(OLD_URL, payload, format="json").status_code == 201
 
 def test_anonymous_report_returns_a_tracking_code(payload):
     payload["is_anonymous"] = True
@@ -285,7 +286,47 @@ def test_logged_in_report_gets_no_tracking_code(payload, django_user_model):
     )
     client = APIClient()
     client.force_authenticate(user)
-    response = client.post(URL, payload, format="json")
+    response = client.post(OLD_URL, payload, format="json")
 
     assert response.status_code == 201
     assert "tracking_code" not in response.data
+
+def test_old_route_needs_no_consent_for_contact_details(payload):
+    payload.update(reporter_email="jane@example.com")
+    response = APIClient().post(OLD_URL, payload, format="json")
+
+    assert response.status_code == 201
+    assert "tracking_code" not in response.data
+    incident = Incident.objects.get(ticket_number=response.data["ticket_number"])
+    assert incident.source == "portal"
+    assert incident.tracking_code is None
+
+
+def test_old_route_ignores_the_honeypot(payload):
+    payload["website"] = "autofilled"
+    response = APIClient().post(OLD_URL, payload, format="json")
+
+    assert response.status_code == 201
+
+
+def test_old_route_is_not_rate_limited(payload, monkeypatch):
+    monkeypatch.setattr(
+        PublicIncidentThrottle, "THROTTLE_RATES", {"public_incident": "1/hour"}
+    )
+    client = APIClient()
+
+    for _ in range(3):
+        assert client.post(OLD_URL, payload, format="json").status_code == 201
+
+
+def test_tickets_from_the_old_route_stay_open_to_tracking_by_number(payload):
+    response = APIClient().post(OLD_URL, payload, format="json")
+    number = response.data["ticket_number"]
+
+    tracked = APIClient().get(f"/api/v1/tickets/track/{number}/")
+
+    assert tracked.status_code == 200
+
+
+def test_public_route_only_accepts_post(db):
+    assert APIClient().get(URL).status_code == 405

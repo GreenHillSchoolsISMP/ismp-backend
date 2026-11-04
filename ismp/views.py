@@ -684,7 +684,8 @@ It handles both authenticated and unauthenticated users, validates the submitted
 class IncidentSubmissionView(APIView):
     permission_classes: ClassVar[list] = [AllowAny]
     parser_classes: ClassVar[list] = [JSONParser, FormParser, MultiPartParser]
-    throttle_classes: ClassVar[list] = [PublicIncidentThrottle]
+    throttle_classes: ClassVar[list] = []
+    public_mode = False
 
     @extend_schema(
         tags=["Incidents"],
@@ -694,7 +695,7 @@ class IncidentSubmissionView(APIView):
     def post(self, request):
         serializer = IncidentSerializer(
             data=request.data,
-            context={"request": request},
+            context={"request": request, "public_mode": self.public_mode},
         )
         serializer.is_valid(raise_exception=True)
         subcategory = serializer.validated_data["subcategory"]
@@ -755,7 +756,7 @@ class IncidentSubmissionView(APIView):
             campus=source_campus,
             category=category,
         )
-        is_public = not request.user.is_authenticated
+        is_public = self.public_mode
         consent_given = serializer.validated_data.get("consent_given", False)
         has_contact_proof = bool(
             serializer.validated_data.get("reporter_email")
@@ -825,7 +826,19 @@ class IncidentSubmissionView(APIView):
 
         return Response(IncidentSerializer(incidents, many=True).data)
 
+class PublicIncidentSubmissionView(IncidentSubmissionView):
+    """Incident reports from people who are not signed in.
 
+    Same form as the signed-in route, plus the public rules: consent,
+    honeypot, rate limit, tracking code, and verified tracking.
+    """
+
+    public_mode = True
+    throttle_classes: ClassVar[list] = [PublicIncidentThrottle]
+    http_method_names: ClassVar[list] = ["post", "options"]
+
+    def get_permissions(self):
+        return [AllowAny()]
 
 INCIDENT_PROGRESS = {
     "OPEN": "Your incident has been received and is awaiting action.",
@@ -980,9 +993,9 @@ def _public_ticket_needs_verification(ticket_number, viewer):
     ).exists()
     if not is_public:
         return False
-    if viewer.is_authenticated and get_queue_scope(viewer) is not None:
-        return False
-    return True
+    return not (
+        viewer.is_authenticated and get_queue_scope(viewer) is not None
+    )
 
 @extend_schema(
     operation_id="track_ticket",

@@ -330,8 +330,7 @@ class IncidentSerializer(serializers.ModelSerializer):
         # client sent some by mistake.
                 # Honeypot: real people never see this field, bots fill it in.
         honeypot = attrs.pop("website", "")
-        request = self.context.get("request")
-        is_public = request is not None and not request.user.is_authenticated
+        is_public = bool(self.context.get("public_mode"))
         if honeypot and is_public:
             raise serializers.ValidationError(
                 "Unable to submit this report."
@@ -343,8 +342,7 @@ class IncidentSerializer(serializers.ModelSerializer):
             attrs["reporter_phone"] = ""
             attrs["consent_given"] = False
 
-        request = self.context.get("request")
-        is_public = request is not None and not request.user.is_authenticated
+        
         has_contact = any(
             attrs.get(field)
             for field in ("reporter_name", "reporter_email", "reporter_phone")
