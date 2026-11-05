@@ -25,7 +25,14 @@ from ismp.audit import (
     record_status_change,
 )
 from ismp.campus_queue import ROLE_OFFICER, get_queue_scope
-from ismp.models import Incident, ServiceRequest, SLATarget, UserProfile
+from ismp.models import (
+    Incident,
+    Notification,
+    ServiceRequest,
+    SLATarget,
+    TicketAuditEntry,
+    UserProfile,
+)
 
 # Widen this set if supervisors or administrators should update tickets too.
 STATUS_UPDATE_ROLES = {ROLE_OFFICER}
@@ -147,7 +154,7 @@ def find_ticket(ticket_number, scope):
     return None
 
 
-def notify_requester(kind, ticket, new_status, summary):
+def notify_requester(kind, ticket, new_status, summary, transition_at=None):
     """Send the requester an in-app notification about the new status."""
 
     # Anonymous submissions belong to the shared demo account, matching how
@@ -167,12 +174,42 @@ def notify_requester(kind, ticket, new_status, summary):
     else:
         number, title = ticket.ticketNumber, ticket.title or ticket.category
 
+    if transition_at is None:
+        transition = (
+            ticket.audit_entries.filter(
+                action=TicketAuditEntry.ACTION_STATUS_CHANGED,
+                new_value=new_status,
+            )
+            .order_by("-created_at", "-pk")
+            .first()
+        )
+        transition_at = transition.created_at if transition else timezone.now()
+
+    status_label = STATUS_LABELS.get(
+        new_status,
+        ticket.get_status_display(),
+    )
+    notification_title = f"Ticket {number} is now {status_label}"
+    notification_message = f'"{title}" is now {status_label}.'
+    if new_status == RESOLVED and summary:
+        notification_message += f" Resolution: {summary}"
+    if Notification.objects.filter(
+        user=owner,
+        kind="ticket",
+        ticket_number=number or "",
+        title=notification_title,
+        message=notification_message,
+        created_at=transition_at,
+    ).exists():
+        return
+
     create_status_notification(
         user=owner,
         ticket_number=number,
         title=title,
-        status_label=STATUS_LABELS[new_status],
+        status_label=status_label,
         resolution_summary=summary if new_status == RESOLVED else "",
+        transition_at=transition_at,
     )
 
 class TicketStatusUpdateView(APIView):
@@ -318,7 +355,13 @@ class TicketStatusUpdateView(APIView):
                     hold_reason if new_status == "PENDING_PARTS" else ""
                 ),
             )
-            notify_requester(kind, ticket, new_status, summary)
+            notify_requester(
+                kind,
+                ticket,
+                new_status,
+                summary,
+                transition_at=transitioned_at,
+            )
 
         return Response(
             {
