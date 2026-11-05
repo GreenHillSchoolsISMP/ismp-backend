@@ -1,13 +1,14 @@
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
+from ismp.incident_title_defaults import INCIDENT_TITLE_DEFAULTS
 from ismp.models import (
     Campus,
     Category,
     Department,
+    IncidentTitleOption,
     Subcategory,
 )
-
 
 # Subcategory names follow the Incident Types & Priority Matrix document.
 INITIAL_CONFIGURATION = {
@@ -346,6 +347,22 @@ class Command(BaseCommand):
                 renamed += 1
 
         return renamed
+    
+    def seed_title_options(self):
+        created = 0
+        for name, titles in INCIDENT_TITLE_DEFAULTS.items():
+            for subcategory in Subcategory.objects.filter(name=name):
+                for order, title in enumerate(titles, start=1):
+                    _, was_created = (
+                        IncidentTitleOption.objects.get_or_create(
+                            subcategory=subcategory,
+                            title=title,
+                            defaults={"sort_order": order},
+                        )
+                    )
+                    created += was_created
+        return created
+
 
     def handle(self, *args, **options):
         total_renamed = 0
@@ -419,11 +436,13 @@ class Command(BaseCommand):
                         "location": campus_data["location"],
                     },
                 )
+            titles_created = self.seed_title_options()
 
         self.stdout.write(
             self.style.SUCCESS(
                 "Initial departments, categories, subcategories, "
                 "and campuses are configured. "
-                f"Subcategories renamed: {total_renamed}."
+                f"Subcategories renamed: {total_renamed}. "
+                f"Title options created: {titles_created}."
             )
         )
