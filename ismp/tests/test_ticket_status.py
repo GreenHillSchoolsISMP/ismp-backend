@@ -1,10 +1,15 @@
 from datetime import timedelta
+from types import SimpleNamespace
 
+from django.contrib import admin
 from django.contrib.auth import get_user_model
+from django.test import RequestFactory
 from django.urls import reverse
 from rest_framework.test import APITestCase
 from django.utils import timezone
 from ismp.accounts import DEMO_USERNAME
+from ismp.audit import record_status_change
+from ismp.ticket_status import KIND_INCIDENT, notify_requester
 
 from ismp.models import (
     Campus,
@@ -359,6 +364,61 @@ class TicketStatusUpdateTests(APITestCase):
                 ticket_number=incident.ticket_number,
             ).exists()
         )
+
+    def test_repeated_notification_call_for_one_transition_is_idempotent(self):
+        incident = self.make_incident(status="IN_PROGRESS")
+        transition_at = timezone.now()
+        record_status_change(
+            KIND_INCIDENT,
+            incident,
+            self.officer,
+            "OPEN",
+            "IN_PROGRESS",
+            transition_at,
+        )
+
+        notify_requester(
+            KIND_INCIDENT,
+            incident,
+            "IN_PROGRESS",
+            "",
+            transition_at=transition_at,
+        )
+        notify_requester(
+            KIND_INCIDENT,
+            incident,
+            "IN_PROGRESS",
+            "",
+            transition_at=transition_at,
+        )
+
+        self.assertEqual(
+            Notification.objects.filter(
+                user=self.requester,
+                ticket_number=incident.ticket_number,
+            ).count(),
+            1,
+        )
+
+    def test_incident_admin_status_change_notifies_requester(self):
+        incident = self.make_incident()
+        incident.status = "CLOSED"
+        request = RequestFactory().post("/admin/ismp/incident/")
+        request.user = self.officer
+        form = SimpleNamespace(cleaned_data={"hold_reason": ""})
+
+        admin.site._registry[Incident].save_model(
+            request,
+            incident,
+            form,
+            change=True,
+        )
+
+        notification = Notification.objects.get(
+            user=self.requester,
+            ticket_number=incident.ticket_number,
+        )
+        self.assertIn("Closed", notification.title)
 
     def test_tracking_shows_the_pending_parts_message(self):
         incident = self.make_incident()
