@@ -254,7 +254,12 @@ def create_ticket_notification(user, ticket_number, title, category_name):
     return notification
 
 def create_status_notification(
-    user, ticket_number, title, status_label, resolution_summary=""
+    user,
+    ticket_number,
+    title,
+    status_label,
+    resolution_summary="",
+    transition_at=None,
 ):
     """Tell a requester that their ticket moved to a new status."""
 
@@ -262,13 +267,19 @@ def create_status_notification(
     if resolution_summary:
         message += f" Resolution: {resolution_summary}"
 
-    return Notification.objects.create(
+    notification = Notification.objects.create(
         user=user,
         kind="ticket",
         title=f"Ticket {ticket_number} is now {status_label}",
         message=message,
         ticket_number=ticket_number or "",
     )
+    if transition_at is not None:
+        Notification.objects.filter(pk=notification.pk).update(
+            created_at=transition_at
+        )
+        notification.created_at = transition_at
+    return notification
 
 
 def create_sla_escalation_notification(user, escalation):
