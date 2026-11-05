@@ -582,7 +582,16 @@ class TicketRequisitionView(APIView):
                         getattr(ticket, UPDATED_FIELD[kind]),
                         requester_visible_reason=hold_reason,
                     )
-                    notify_requester(kind, ticket, PENDING_PARTS, "")
+                    notify_requester(
+                        kind,
+                        ticket,
+                        PENDING_PARTS,
+                        "",
+                        transition_at=getattr(
+                            ticket,
+                            UPDATED_FIELD[kind],
+                        ),
+                    )
                 requisition = serializer.save(
                     requested_by=request.user,
                     is_capital=is_capital(
