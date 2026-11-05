@@ -301,25 +301,36 @@ Example tracker fields:
 
 ## Ticket updates
 
-Authenticated requesters can list and add public messages for their own
-incidents and service requests at
+The requester and the ticket's currently assigned Campus Action Officer can
+list and add public messages for incidents and service requests at
 `GET` and `POST /api/v1/tickets/<ticket_number>/updates/`. Requests for
-missing, deleted, or another user's ticket return the same `404`.
+missing, deleted, or inaccessible tickets return the same `404`. Supervisors,
+Department Heads, administrators, other queue-visible staff, and former
+assignees do not gain access through their roles. Reassignment changes staff
+conversation access immediately; the new assignee can see the existing
+conversation.
 
 The response `timeline` combines recorded status transitions and explicit
 public messages, newest first. Each item contains `at`, `label`, `note`, and
-`type` (`status_change` or `public_message`). Status-history completeness is
-reported separately as `status_history_complete`. Events that predate recorded
-history are not reconstructed. Internal `WorkNote` records are never included;
-they remain available only through the staff-scoped technician notes endpoint.
+`type` (`status_change` or `public_message`). Public-message items also contain
+`sender` (`requester` or `technician`) and `sender_name` (or `null` when no
+reliable display name is available). Status-history completeness is reported
+separately as `status_history_complete`. Events that predate recorded history
+are not reconstructed. Internal `WorkNote` records are never included; they
+remain available only through the staff-scoped technician notes endpoint.
 
-Post a requester-visible message with `{"message": "..."}`. Public messages
-are stored separately from internal work notes and are attributed to the
-authenticated requester. Every transition into `PENDING_PARTS` requires a
-nonblank `hold_reason`. The status-update and purchase-requisition APIs accept
-this field, and Django Admin requires it when changing an Incident into that
-status. The value is stored in the existing audit reason field and included
-only in that hold transition. No reason is inferred for older hold events.
+Post a requester-visible message with `{"message": "..."}`. The sender is
+derived from the authenticated user and ticket relationship; client-supplied
+sender or author fields are rejected. Each message and its `PUBLIC_MESSAGE_SENT`
+audit entry are saved atomically. The other participant is notified in-app when
+their `notify_ticket_updates` preference is enabled; notifications contain no
+message body. Messages are allowed regardless of ticket status.
+
+Every transition into `PENDING_PARTS` requires a nonblank `hold_reason`. The
+status-update and purchase-requisition APIs accept this field, and Django
+Admin requires it when changing an Incident into that status. The value is
+stored in the existing audit reason field and included only in that hold
+transition. No reason is inferred for older hold events.
 
 ## Branch workflow
 
