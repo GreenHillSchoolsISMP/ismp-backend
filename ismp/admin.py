@@ -1,35 +1,40 @@
 from datetime import timedelta
 
-from django.contrib import admin
 from django import forms
+from django.contrib import admin
+from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import format_html
-from django.urls import reverse
+
 from ismp.audit import (
     PENDING_PARTS,
-    validate_status_transition_reason,
     record_status_change,
     record_status_history_started,
+    validate_status_transition_reason,
 )
-from ismp.models import ResolverAvailability, SLATarget
+from ismp.campus_queue import ROLE_OFFICER
 from ismp.models import (
     AppInfo,
+    Campus,
     Category,
     Department,
     GeneralFaq,
+    Incident,
+    IncidentAttachment,
+    IncidentTitleOption,
     LegalLink,
     Notification,
     PopularDepartment,
-    Subcategory,
-    Campus,
-    Incident,
-    ServiceCategory,
-    ServiceSubcategory,
+    ResolverAvailability,
     Service,
-    IncidentAttachment,
-    ServiceRequestAttachment,
+    ServiceCategory,
     ServiceRequest,
+    ServiceRequestAttachment,
+    ServiceSubcategory,
+    SLATarget,
+    Subcategory,
     UserProfile,
     UserSession,
 )
@@ -517,12 +522,17 @@ class ResolverAvailabilityAdmin(admin.ModelAdmin):
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         # Only Campus Action Officers can be given availability settings.
         if db_field.name == "user":
-            from django.contrib.auth import get_user_model
-            from ismp.campus_queue import ROLE_OFFICER
-
+         
             kwargs["queryset"] = get_user_model().objects.filter(
                 profile__role=ROLE_OFFICER,
                 is_active=True,
             )
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+@admin.register(IncidentTitleOption)
+class IncidentTitleOptionAdmin(admin.ModelAdmin):
+    list_display = ("title", "subcategory", "sort_order", "is_active")
+    list_filter = ("subcategory__category__department", "is_active")
+    search_fields = ("title", "subcategory__name")
+    list_editable = ("sort_order", "is_active")
 

@@ -366,7 +366,27 @@ class Incident(models.Model):
 
     def __str__(self):
         return self.ticket_number
+class IncidentTitleOption(models.Model):
+    subcategory = models.ForeignKey(
+        Subcategory,
+        on_delete=models.CASCADE,
+        related_name="title_options",
+    )
+    title = models.CharField(max_length=200)
+    sort_order = models.PositiveSmallIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
 
+    class Meta:
+        ordering = ["sort_order", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["subcategory", "title"],
+                name="unique_title_option_per_subcategory",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.subcategory.name}: {self.title}"
 
 class IncidentSlaEscalation(models.Model):
     EVENT_AT_RISK = "AT_RISK"
