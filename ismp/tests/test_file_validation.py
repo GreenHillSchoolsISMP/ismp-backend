@@ -9,6 +9,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from ismp.filevalidation import (
     ALLOWED_FILE_TYPES,
     MAX_ATTACHMENTS,
+    MAX_ATTACHMENT_SIZE,
     MAX_TOTAL_ATTACHMENT_SIZE,
     attachment_rules,
     validate_attachment_count,
@@ -164,15 +165,38 @@ def test_empty_file_is_rejected():
         validate_file(uploaded_file)
 
 
-def test_file_larger_than_old_10_mb_limit_is_allowed():
-    content = b"%PDF-" + b"x" * (11 * 1024 * 1024)
+def test_file_below_10_mb_is_allowed():
+    content = b"%PDF-" + b"x" * (MAX_ATTACHMENT_SIZE - 6)
     uploaded_file = SimpleUploadedFile(
-        "large.pdf",
+        "below-limit.pdf",
         content,
         content_type="application/pdf",
     )
 
     assert validate_file(uploaded_file) is True
+
+
+def test_file_at_10_mb_is_allowed():
+    content = b"%PDF-" + b"x" * (MAX_ATTACHMENT_SIZE - 5)
+    uploaded_file = SimpleUploadedFile(
+        "at-limit.pdf",
+        content,
+        content_type="application/pdf",
+    )
+
+    assert validate_file(uploaded_file) is True
+
+
+def test_file_above_10_mb_is_rejected():
+    content = b"%PDF-" + b"x" * (MAX_ATTACHMENT_SIZE - 4)
+    uploaded_file = SimpleUploadedFile(
+        "above-limit.pdf",
+        content,
+        content_type="application/pdf",
+    )
+
+    with pytest.raises(ValidationError, match="cannot exceed 10 MB"):
+        validate_file(uploaded_file)
 
 
 def test_maximum_attachment_count_is_allowed():
@@ -215,6 +239,7 @@ def test_attachment_rules_match_the_validator():
     assert ".exe" not in rules["extensions"]
     assert "application/pdf" in rules["mime_types"]
     assert rules["max_attachments"] == MAX_ATTACHMENTS
+    assert rules["max_file_size_bytes"] == MAX_ATTACHMENT_SIZE
     assert rules["max_total_size_bytes"] == MAX_TOTAL_ATTACHMENT_SIZE
 
 
