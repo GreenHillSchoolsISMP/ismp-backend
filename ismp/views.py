@@ -7,7 +7,6 @@ from ismp.filevalidation import attachment_rules
 from django.contrib.auth import get_user_model
 from django.db import DatabaseError, IntegrityError
 from django.db.models import ProtectedError, Q, Count
-from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
@@ -43,6 +42,7 @@ from ismp.idempotency import (
     request_fingerprint,
 )
 from ismp.malware_scanning import MalwareScannerUnavailable
+from ismp.ticket_attachments import download_attachment_for_current_user
 from ismp.services import (
     determine_priority_and_sla,
     generate_ticket_number,
@@ -969,17 +969,10 @@ It retrieves the attachment by its ID and returns it as a file response for down
     responses={200: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT},
 )
 @api_view(["GET"])
-@permission_classes([IsAdminUser])
+@permission_classes([IsAuthenticated])
 def download_incident_attachment(request, attachment_id):
     attachment = get_object_or_404(IncidentAttachment, pk=attachment_id)
-    response = FileResponse(
-        attachment.file.open("rb"),
-        as_attachment=True,
-        filename=attachment.original_name,
-        content_type="application/octet-stream",
-    )
-    response["X-Content-Type-Options"] = "nosniff"
-    return response
+    return download_attachment_for_current_user(request, attachment)
 
 
 @extend_schema(
@@ -987,18 +980,11 @@ def download_incident_attachment(request, attachment_id):
     responses={200: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT},
 )
 @api_view(["GET"])
-@permission_classes([IsAdminUser])
+@permission_classes([IsAuthenticated])
 def download_service_request_attachment(request, attachment_id):
-    """Allow administrators to download supporting service-request files."""
+    """Download a service-request attachment after checking current access."""
     attachment = get_object_or_404(ServiceRequestAttachment, pk=attachment_id)
-    response = FileResponse(
-        attachment.file.open("rb"),
-        as_attachment=True,
-        filename=attachment.original_name,
-        content_type="application/octet-stream",
-    )
-    response["X-Content-Type-Options"] = "nosniff"
-    return response
+    return download_attachment_for_current_user(request, attachment)
 
 @extend_schema(
     tags=["Tickets"],
