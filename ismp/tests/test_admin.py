@@ -79,6 +79,24 @@ def _save_incident_in_admin(incident, **updates):
     return obj
 
 
+def _save_new_incident_in_admin(form):
+    incident = form.save(commit=False)
+    suffix = next(_admin_test_users)
+    user = get_user_model().objects.create_user(
+        username=f"admin-create-{suffix}",
+        password="test-password",
+    )
+    request = RequestFactory().post("/")
+    request.user = user
+    admin.site._registry[Incident].save_model(
+        request,
+        incident,
+        form,
+        change=False,
+    )
+    return incident
+
+
 @pytest.mark.django_db
 def test_incident_configuration_models_are_registered_in_admin():
 
@@ -292,6 +310,8 @@ def test_incident_admin_requires_reason_when_created_on_hold():
         form,
         change=False,
     )
+    assert incident.pk is not None
+    assert Incident.objects.filter(pk=incident.pk).exists()
 
     marker = TicketAuditEntry.objects.get(
         incident=incident,
@@ -305,6 +325,49 @@ def test_incident_admin_requires_reason_when_created_on_hold():
     assert transition.old_value == "OPEN"
     assert transition.new_value == "PENDING_PARTS"
     assert transition.reason == "A replacement part is needed."
+
+
+@pytest.mark.django_db
+def test_incident_admin_creation_records_initial_status_history():
+    existing = _make_admin_incident()
+    data = model_to_dict(existing)
+    data.update(
+        ticket_number=f"INC-ADMIN-CREATE-{next(_admin_test_users):04d}",
+        title="New ordinary incident",
+        status="OPEN",
+    )
+    form = IncidentAdminForm(data=data, instance=Incident())
+    assert form.is_valid(), form.errors
+
+    incident = _save_new_incident_in_admin(form)
+
+    assert Incident.objects.filter(pk=incident.pk).exists()
+    marker = TicketAuditEntry.objects.get(
+        incident=incident,
+        action=TicketAuditEntry.ACTION_STATUS_HISTORY_STARTED,
+    )
+    assert marker.new_value == "OPEN"
+    assert not TicketAuditEntry.objects.filter(
+        incident=incident,
+        action=TicketAuditEntry.ACTION_STATUS_CHANGED,
+    ).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("reason", (None, "", "   "))
+def test_incident_admin_rejects_creation_on_hold_without_reason(reason):
+    existing = _make_admin_incident()
+    data = model_to_dict(existing)
+    data.update(
+        ticket_number=f"INC-ADMIN-CREATE-{next(_admin_test_users):04d}",
+        status="PENDING_PARTS",
+    )
+    if reason is not None:
+        data["hold_reason"] = reason
+    form = IncidentAdminForm(data=data, instance=Incident())
+
+    assert not form.is_valid()
+    assert "hold_reason" in form.errors
 
 
 @pytest.mark.django_db
