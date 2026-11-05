@@ -174,81 +174,49 @@ class IncidentAdmin(admin.ModelAdmin):
 
     def save_model(self, request, obj, form, change):
         with transaction.atomic():
-            old_status = None
+            previous = None
             if change:
-                old_status = (
-                    Incident.objects.select_for_update()
-                    .filter(pk=obj.pk)
-                    .values_list("status", flat=True)
-                    .first()
-                )
-        previous = None
-        if change:
-            previous = Incident.objects.get(pk=obj.pk)
+                previous = Incident.objects.select_for_update().get(pk=obj.pk)
 
-        now = timezone.now()
-        if previous is not None:
-            assignment_changed = (
-                obj.assigned_to_id != previous.assigned_to_id
-            )
-            acceptance_changed = obj.accepted_at != previous.accepted_at
-            status_changed = obj.status != previous.status
-            sla_changed = (
-                obj.category_id != previous.category_id
-                or obj.priority != previous.priority
-                or obj.sla_due_at != previous.sla_due_at
-            )
+            now = timezone.now()
+            if previous is not None:
+                assignment_changed = (
+                    obj.assigned_to_id != previous.assigned_to_id
+                )
+                acceptance_changed = obj.accepted_at != previous.accepted_at
+                status_changed = obj.status != previous.status
+                sla_changed = (
+                    obj.category_id != previous.category_id
+                    or obj.priority != previous.priority
+                    or obj.sla_due_at != previous.sla_due_at
+                )
 
-            if assignment_changed:
-                obj.accepted_at = None
-                obj.unpicked_since = now
-                obj.unpicked_episode = previous.unpicked_episode + 1
-                obj.sla_escalation_episode = (
-                    previous.sla_escalation_episode + 1
-                )
-            elif acceptance_changed:
-                obj.unpicked_since = (
-                    None if obj.accepted_at is not None else now
-                )
-                obj.unpicked_episode = previous.unpicked_episode + 1
-
-            if obj.status in {"RESOLVED", "CLOSED"} and status_changed:
-                obj.unpicked_since = None
-                obj.unpicked_episode = max(
-                    obj.unpicked_episode,
-                    previous.unpicked_episode + 1,
-                )
-                if obj.status == "RESOLVED":
-                    obj.resolved_at = now
-            elif previous.status in {"RESOLVED", "CLOSED"} and status_changed:
-                obj.resolved_at = None
-                target = SLATarget.objects.filter(
-                    category_id=obj.category_id,
-                    priority=obj.priority,
-                    is_active=True,
-                ).first()
-                obj.sla_due_at = (
-                    now + timedelta(minutes=target.target_minutes)
-                    if target is not None
-                    else None
-                )
-                obj.sla_breach_at = None
-                obj.sla_escalation_episode = max(
-                    obj.sla_escalation_episode,
-                    previous.sla_escalation_episode + 1,
-                )
-                if obj.assigned_to_id is None or obj.accepted_at is None:
+                if assignment_changed:
+                    obj.accepted_at = None
                     obj.unpicked_since = now
+                    obj.unpicked_episode = previous.unpicked_episode + 1
+                    obj.sla_escalation_episode = (
+                        previous.sla_escalation_episode + 1
+                    )
+                elif acceptance_changed:
+                    obj.unpicked_since = (
+                        None if obj.accepted_at is not None else now
+                    )
+                    obj.unpicked_episode = previous.unpicked_episode + 1
+
+                if obj.status in {"RESOLVED", "CLOSED"} and status_changed:
+                    obj.unpicked_since = None
                     obj.unpicked_episode = max(
                         obj.unpicked_episode,
                         previous.unpicked_episode + 1,
                     )
-
-            if sla_changed:
-                if (
-                    obj.category_id != previous.category_id
-                    or obj.priority != previous.priority
+                    if obj.status == "RESOLVED":
+                        obj.resolved_at = now
+                elif (
+                    previous.status in {"RESOLVED", "CLOSED"}
+                    and status_changed
                 ):
+                    obj.resolved_at = None
                     target = SLATarget.objects.filter(
                         category_id=obj.category_id,
                         priority=obj.priority,
@@ -259,11 +227,38 @@ class IncidentAdmin(admin.ModelAdmin):
                         if target is not None
                         else None
                     )
-                obj.sla_breach_at = None
-                obj.sla_escalation_episode = max(
-                    obj.sla_escalation_episode,
-                    previous.sla_escalation_episode + 1,
-                )
+                    obj.sla_breach_at = None
+                    obj.sla_escalation_episode = max(
+                        obj.sla_escalation_episode,
+                        previous.sla_escalation_episode + 1,
+                    )
+                    if obj.assigned_to_id is None or obj.accepted_at is None:
+                        obj.unpicked_since = now
+                        obj.unpicked_episode = max(
+                            obj.unpicked_episode,
+                            previous.unpicked_episode + 1,
+                        )
+
+                if sla_changed:
+                    if (
+                        obj.category_id != previous.category_id
+                        or obj.priority != previous.priority
+                    ):
+                        target = SLATarget.objects.filter(
+                            category_id=obj.category_id,
+                            priority=obj.priority,
+                            is_active=True,
+                        ).first()
+                        obj.sla_due_at = (
+                            now + timedelta(minutes=target.target_minutes)
+                            if target is not None
+                            else None
+                        )
+                    obj.sla_breach_at = None
+                    obj.sla_escalation_episode = max(
+                        obj.sla_escalation_episode,
+                        previous.sla_escalation_episode + 1,
+                    )
 
             super().save_model(request, obj, form, change)
             if not change:
@@ -296,7 +291,7 @@ class IncidentAdmin(admin.ModelAdmin):
                     )
                 else:
                     record_status_history_started("incident", obj)
-            elif previous is not None and previous.status != obj.status:
+            elif previous.status != obj.status:
                 record_status_change(
                     "incident",
                     obj,
@@ -562,4 +557,3 @@ class IncidentTitleOptionAdmin(admin.ModelAdmin):
     list_filter = ("subcategory__category__department", "is_active")
     search_fields = ("title", "subcategory__name")
     list_editable = ("sort_order", "is_active")
-
