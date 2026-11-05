@@ -2,7 +2,6 @@
 import pytest
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import override_settings
 from rest_framework.test import APIClient
 
 from ismp.models import (
@@ -17,6 +16,12 @@ from ismp.models import (
 SCANNER_DISABLED = pytest.mark.skip(
     reason="Malware scanning temporarily disabled; re-enable with the scanner."
 )
+
+
+@pytest.fixture(autouse=True)
+def temporary_media_root(settings, tmp_path):
+    settings.MEDIA_ROOT = str(tmp_path)
+
 
 VALID_REQUEST_FORM = {
     "title": "New staff hardware request",
@@ -61,16 +66,8 @@ def create_service_and_campus():
 
     return service, campus
 
-@SCANNER_DISABLED
 @pytest.mark.django_db
-@override_settings(MEDIA_ROOT="test-media/service-requests")
-def test_service_request_upload_stores_attachment(monkeypatch):
-    # Simulate a successful antivirus scan for this test only.
-    monkeypatch.setattr(
-        "ismp.serializers.scan_uploaded_file",
-        lambda uploaded_file: None,
-    )
-
+def test_service_request_upload_stores_attachment():
     service, campus = create_service_and_campus()
     client = APIClient()
 
@@ -172,13 +169,8 @@ def test_service_request_rejects_upload_when_scanner_unavailable(monkeypatch):
     assert ServiceRequestAttachment.objects.count() == 0
 
 
-def create_service_attachment(monkeypatch):
+def create_service_attachment():
     """Create a service request with one safe test attachment."""
-    monkeypatch.setattr(
-        "ismp.serializers.scan_uploaded_file",
-        lambda uploaded_file: None,
-    )
-
     # Create the service and campus before using their IDs.
     service, campus = create_service_and_campus()
 
@@ -205,11 +197,9 @@ def create_service_attachment(monkeypatch):
     return ServiceRequestAttachment.objects.get(ticket=ticket)
 
 
-@SCANNER_DISABLED
 @pytest.mark.django_db
-@override_settings(MEDIA_ROOT="test-media/service-requests")
-def test_anonymous_user_cannot_download_service_attachment(monkeypatch):
-    attachment = create_service_attachment(monkeypatch)
+def test_anonymous_user_cannot_download_service_attachment():
+    attachment = create_service_attachment()
 
     response = APIClient().get(
         f"/api/v1/service-request-attachments/{attachment.pk}/download/"
@@ -217,11 +207,9 @@ def test_anonymous_user_cannot_download_service_attachment(monkeypatch):
 
     assert response.status_code in (401, 403)
 
-@SCANNER_DISABLED
 @pytest.mark.django_db
-@override_settings(MEDIA_ROOT="test-media/service-requests")
-def test_regular_user_cannot_download_service_attachment(monkeypatch):
-    attachment = create_service_attachment(monkeypatch)
+def test_regular_user_cannot_download_service_attachment():
+    attachment = create_service_attachment()
 
     user_model = get_user_model()
 
@@ -237,13 +225,11 @@ def test_regular_user_cannot_download_service_attachment(monkeypatch):
         f"/api/v1/service-request-attachments/{attachment.pk}/download/"
     )
 
-    assert response.status_code == 403
+    assert response.status_code == 404
 
-@SCANNER_DISABLED
 @pytest.mark.django_db
-@override_settings(MEDIA_ROOT="test-media/service-requests")
-def test_admin_can_download_service_attachment(monkeypatch):
-    attachment = create_service_attachment(monkeypatch)
+def test_admin_can_download_service_attachment():
+    attachment = create_service_attachment()
 
     user_model = get_user_model()
 

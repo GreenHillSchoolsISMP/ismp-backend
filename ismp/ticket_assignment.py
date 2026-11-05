@@ -160,7 +160,13 @@ def _start_work(kind, ticket, actor, now):
 
     ticket.refresh_from_db()
     record_status_change(kind, ticket, actor, old_status, STARTED_STATUS, now)
-    notify_requester(kind, ticket, STARTED_STATUS, "")
+    notify_requester(
+        kind,
+        ticket,
+        STARTED_STATUS,
+        "",
+        transition_at=now,
+    )
     return True
 
 class TicketAssignmentBaseView(APIView):

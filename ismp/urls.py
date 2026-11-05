@@ -64,6 +64,11 @@ from ismp.views import (
 from ismp.work_notes import TicketWorkNoteView
 
 from . import views
+from ismp.ticket_attachments import (
+    TicketAttachmentDownloadLinkView,
+    TicketAttachmentDownloadView,
+    TicketAttachmentListUploadView,
+)
 
 urlpatterns = [
     path(
@@ -170,6 +175,21 @@ urlpatterns = [
         "tickets/<str:ticket_number>/updates/",
         TicketUpdatesView.as_view(),
         name="ticket-updates",
+    ),
+    path(
+        "tickets/<str:ticket_number>/attachments/",
+        TicketAttachmentListUploadView.as_view(),
+        name="ticket-attachments",
+    ),
+    path(
+        "tickets/<str:ticket_number>/attachments/<int:attachment_id>/download-link/",
+        TicketAttachmentDownloadLinkView.as_view(),
+        name="ticket-attachment-download-link",
+    ),
+    path(
+        "ticket-attachments/download/<str:token>/",
+        TicketAttachmentDownloadView.as_view(),
+        name="ticket-attachment-download",
     ),
     path(
         "services/",

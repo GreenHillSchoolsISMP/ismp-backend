@@ -68,33 +68,81 @@ The information-icon content is maintained in `INFO_CONTENT`. Use `get_info_cont
 
 When adding or updating help content, update the tests in `ismp/tests/test_help_content.py` to verify the content and expected endpoint responses.
 
-## Incident evidence uploads
+## Ticket attachments
 
-Incident submissions accept multipart form data with up to five `attachments`.
-Each file must be a non-empty PDF, JPEG, or PNG no larger than 10 MB; the
-combined attachment limit is 50 MB. The backend checks the extension, declared
-MIME type, and file signature, then requires a successful ClamAV scan before
-storing anything. If the scanner is unavailable, the request fails closed with
-HTTP 503.
+Incident and Service Request submissions accept multipart `attachments`.
+The shared backend validator accepts non-empty JPEG, PNG, PDF, and supported
+legacy and Open XML Office files. Each file is limited to 10 MiB, at most five
+files may be attached to a ticket in total, and the existing 100 MiB aggregate
+request limit remains in place. The extension, declared MIME type, file
+signature, and supported Office ZIP structure are checked server-side.
 
-Docker Compose starts a ClamAV daemon for local development. For deployment,
-provide a reachable private `CLAMD_HOST` and `CLAMD_PORT`. To store evidence in
-AWS, set `AWS_STORAGE_BUCKET_NAME` and `AWS_S3_REGION_NAME`, and give the
-application an IAM role or equivalent AWS credentials scoped to that bucket.
-Evidence objects are stored under a private prefix with server-side encryption.
-Enable S3 Block Public Access and least-privilege IAM; do not enable public
-bucket access. With `DJANGO_DEBUG=0`, the backend requires S3 and a configured
-scanner host. Locally, files use Django's private local storage unless a bucket
-is configured.
+The existing ClamAV scanner helper is not currently invoked by the submission
+or follow-up upload paths. Configure and validate scanner availability before
+re-enabling scanning; uploads must not be described as malware-scanned until
+that integration is active. Locally, files use Django's configured storage.
+When S3 is configured, objects use the private `private` prefix, authenticated
+storage URLs, and server-side encryption. Keep S3 Block Public Access enabled
+and use least-privilege IAM.
 
-The incident API accepts JSON as before and also accepts `multipart/form-data`.
-`GET /api/v1/campuses/` provides the campus choices used by the reporting form.
-Evidence metadata is linked to its incident in the database; file URLs are not
-returned by the API. Only staff users can download evidence via
-`GET /api/v1/incident-attachments/<id>/download/`; responses use
-`Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`.
-Configure the reverse proxy or ingress to reject request bodies above 55 MB so
-oversized requests are stopped before Django receives them.
+Authenticated requesters may manage attachments on their own tickets.
+Currently assigned Campus Action Officers may manage attachments only on
+tickets assigned to them, and administrators retain access. Supervisors and
+former assignees are not granted access solely by role.
+
+| Method and endpoint | Purpose |
+| --- | --- |
+| `GET /api/v1/tickets/<ticket_number>/attachments/` | List attachment metadata and a link endpoint for each file. |
+| `POST /api/v1/tickets/<ticket_number>/attachments/` | Upload one or more files as multipart `attachments`. |
+| `GET /api/v1/tickets/<ticket_number>/attachments/<id>/download-link/` | Issue a user-bound download URL valid for five minutes. |
+| `GET /api/v1/ticket-attachments/download/<token>/` | Download through the authenticated API; current ticket access is checked again. |
+
+The list response contains `id`, `original_name`, `content_type`, `size`,
+`created_at`, and `download_link_url`; it never includes a storage URL. The
+download-link response is:
+
+```json
+{
+  "url": "https://api.example/api/v1/ticket-attachments/download/<token>/",
+  "expires_in_seconds": 300
+}
+```
+
+The signed URL is bound to the authenticated user. The download endpoint also
+rechecks the user's current ticket access, so reassignment immediately
+invalidates a former assignee's access even if they still possess a link.
+Downloads are streamed as attachments with `X-Content-Type-Options: nosniff`
+and `Cache-Control: private, no-store`. The existing
+`/api/v1/incident-attachments/<id>/download/` and
+`/api/v1/service-request-attachments/<id>/download/` endpoints remain available
+for authenticated users with current ticket access.
+
+Rejected uploads return HTTP 400 with a message under `attachments`. Errors
+include unsupported or mismatched file types, empty files, files above 10 MiB,
+and attempts to exceed five total files. `GET /api/v1/attachments/rules/`
+publishes the accepted extensions, MIME types, per-file byte limit, attachment
+count, and aggregate-size limit for client-side display; the backend enforces
+the same rules regardless of the client.
+
+Post-submission uploads lock the ticket row while recounting and storing files.
+Databases that support row-level `SELECT FOR UPDATE` serialize concurrent
+uploads for a ticket. SQLite does not provide that locking guarantee and is
+intended for local development, not concurrent production writes.
+
+## Status-change notifications
+
+Genuine status transitions for Incidents and Service Requests create one
+requester notification through the existing notification model. The requester
+preference `notify_ticket_updates` is respected. The status write, audit entry,
+and notification are kept in the same transaction on application transition
+paths, including the Incident admin status editor.
+
+The existing notification APIs remain unchanged:
+`GET /api/v1/notifications/` retrieves notifications,
+`POST /api/v1/notifications/<id>/read/` marks one as read, and
+`POST /api/v1/notifications/read-all/` marks the user's notifications read.
+The frontend notification bell calculates unread count from the returned
+`read` fields; no separate unread-count endpoint is needed.
 
 ## Quality checks
 
