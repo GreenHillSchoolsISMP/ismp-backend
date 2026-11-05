@@ -1,6 +1,7 @@
 from django.contrib import admin
 from django import forms
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.utils.html import format_html
 from django.urls import reverse
 
@@ -10,6 +11,7 @@ from ismp.audit import (
     record_status_change,
     record_status_history_started,
 )
+from ismp.ticket_status import KIND_INCIDENT, notify_requester
 from ismp.models import (
     AppInfo,
     Category,
@@ -163,48 +165,66 @@ class IncidentAdmin(admin.ModelAdmin):
     )
 
     def save_model(self, request, obj, form, change):
-        old_status = None
-        if change:
-            old_status = (
-                Incident.objects.filter(pk=obj.pk)
-                .values_list("status", flat=True)
-                .first()
-            )
-
-        super().save_model(request, obj, form, change)
-        if not change:
-            if obj.status == PENDING_PARTS:
-                initial_status = Incident._meta.get_field(
-                    "status"
-                ).get_default()
-                record_status_history_started(
-                    "incident",
-                    obj,
-                    initial_status=initial_status,
+        with transaction.atomic():
+            old_status = None
+            if change:
+                old_status = (
+                    Incident.objects.select_for_update()
+                    .filter(pk=obj.pk)
+                    .values_list("status", flat=True)
+                    .first()
                 )
+
+            super().save_model(request, obj, form, change)
+            if not change:
+                if obj.status == PENDING_PARTS:
+                    initial_status = Incident._meta.get_field(
+                        "status"
+                    ).get_default()
+                    record_status_history_started(
+                        "incident",
+                        obj,
+                        initial_status=initial_status,
+                    )
+                    record_status_change(
+                        "incident",
+                        obj,
+                        request.user,
+                        initial_status,
+                        obj.status,
+                        obj.created_at,
+                        requester_visible_reason=form.cleaned_data[
+                            "hold_reason"
+                        ],
+                    )
+                    notify_requester(
+                        KIND_INCIDENT,
+                        obj,
+                        obj.status,
+                        obj.resolution_summary,
+                        transition_at=obj.created_at,
+                    )
+                else:
+                    record_status_history_started("incident", obj)
+            elif old_status is not None and old_status != obj.status:
                 record_status_change(
                     "incident",
                     obj,
                     request.user,
-                    initial_status,
+                    old_status,
                     obj.status,
-                    obj.created_at,
-                    requester_visible_reason=form.cleaned_data["hold_reason"],
+                    obj.updated_at,
+                    requester_visible_reason=form.cleaned_data.get(
+                        "hold_reason", ""
+                    ),
                 )
-            else:
-                record_status_history_started("incident", obj)
-        elif old_status is not None and old_status != obj.status:
-            record_status_change(
-                "incident",
-                obj,
-                request.user,
-                old_status,
-                obj.status,
-                obj.updated_at,
-                requester_visible_reason=form.cleaned_data.get(
-                    "hold_reason", ""
-                ),
-            )
+                notify_requester(
+                    KIND_INCIDENT,
+                    obj,
+                    obj.status,
+                    obj.resolution_summary,
+                    transition_at=obj.updated_at,
+                )
 
 
 class ServiceRequestAttachmentInline(admin.TabularInline):
