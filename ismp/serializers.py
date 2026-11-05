@@ -28,6 +28,7 @@ from ismp.models import (
     GeneralFaq,
     Incident,
     IncidentAttachment,
+    IncidentTitleOption,
     Notification,
     PopularDepartment,
     RoutingRule,
@@ -409,7 +410,11 @@ class IncidentSerializer(serializers.ModelSerializer):
 
         return incident
 
-
+class IncidentTitleOptionSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = IncidentTitleOption
+        fields = ["id", "title"]
+        
 class ServiceRequestHistorySerializer(serializers.ModelSerializer):
     service_name = serializers.CharField(
         source="service.name",

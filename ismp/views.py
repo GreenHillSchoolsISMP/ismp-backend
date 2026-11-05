@@ -3,6 +3,7 @@ import logging
 from datetime import timedelta
 from typing import ClassVar
 
+
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import DatabaseError, IntegrityError, transaction
@@ -12,7 +13,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rest_framework import serializers, status
+from rest_framework import generics, serializers, status
 from rest_framework.authentication import BasicAuthentication, SessionAuthentication
 from rest_framework.decorators import (
     api_view,
@@ -20,6 +21,7 @@ from rest_framework.decorators import (
     permission_classes,
     throttle_classes,
 )
+from rest_framework.exceptions import ValidationError
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -47,6 +49,7 @@ from ismp.idempotency import (
     request_fingerprint,
 )
 from ismp.malware_scanning import MalwareScannerUnavailable
+from ismp.models import IncidentTitleOption
 from ismp.oidc_auth import (
     ConditionalGreenHillTokenAuthentication,
     ISMPAdminRequired,
@@ -54,6 +57,7 @@ from ismp.oidc_auth import (
     ISMPStaffWriteRequired,
 )
 from ismp.public_tracking import public_progress, public_title
+from ismp.serializers import IncidentTitleOptionSerializer
 from ismp.services import (
     determine_priority_and_sla,
     generate_ticket_number,
@@ -826,6 +830,35 @@ class IncidentSubmissionView(APIView):
 
         return Response(IncidentSerializer(incidents, many=True).data)
 
+@extend_schema(
+    tags=["Incident Subcategories"],
+    parameters=[
+        OpenApiParameter(
+            "subcategory",
+            int,
+            required=True,
+            description="Id of the subcategory to list title options for.",
+        )
+    ],
+    responses=IncidentTitleOptionSerializer(many=True),
+)
+
+class IncidentTitleOptionListView(generics.ListAPIView):
+    serializer_class = IncidentTitleOptionSerializer
+    permission_classes = [AllowAny]  # public report page needs it
+    pagination_class = None
+
+    def get_queryset(self):
+        raw = self.request.query_params.get("subcategory")
+        try:
+            subcategory_id = int(raw)
+        except (TypeError, ValueError):
+            raise ValidationError(
+                {"subcategory": "A numeric subcategory id is required."}
+            )
+        return IncidentTitleOption.objects.filter(
+            subcategory_id=subcategory_id, is_active=True
+        )
 class PublicIncidentSubmissionView(IncidentSubmissionView):
     """Incident reports from people who are not signed in.
 

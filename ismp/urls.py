@@ -52,6 +52,7 @@ from ismp.views import (
     DepartmentListView,
     IncidentHistoryView,
     IncidentSubmissionView,
+    IncidentTitleOptionListView,
     ServiceCategoryDetailView,
     ServiceCategoryListView,
     SubcategoryDetailView,
@@ -120,6 +121,11 @@ urlpatterns = [
         views.PublicIncidentSubmissionView.as_view(),
         name="public-incident-submission",
     ),
+    path(
+    "incident-title-options/",
+    IncidentTitleOptionListView.as_view(),
+    name="incident-title-options",
+),
     path(
         "incidents/history/",
         IncidentHistoryView.as_view(),
