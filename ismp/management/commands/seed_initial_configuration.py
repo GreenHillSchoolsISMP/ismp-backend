@@ -9,208 +9,199 @@ from ismp.models import (
 )
 
 
+# Subcategory names follow the Incident Types & Priority Matrix document.
 INITIAL_CONFIGURATION = {
     "ICT": {
         "Network & Connectivity": [
-            ("Internet or network down across campus", "P1", "2–4 hours"),
+            ("Campus Outage", "P1", "2–4 hours"),
         ],
         "Classroom Technology": [
-            (
-                "Projector, screen or classroom device not working",
-                "P2",
-                "4–8 hours",
-            ),
+            ("Classroom Tech Failure", "P2", "4–8 hours"),
         ],
         "Hardware & Devices": [
-            ("My laptop, computer or printer has a problem", "P3", "24 hours"),
+            ("Individual Hardware", "P3", "24 hours"),
         ],
         "Accounts & Software": [
-            ("I need an account, access or software", "P4", "48 hours"),
+            ("Access/Software Provisioning", "P4", "48 hours"),
         ],
     },
 
     "Facilities Management": {
         "Utilities": [
-            ("No power, water or other essential service", "P1", "2–4 hours"),
+            ("Critical Utility Breakdown", "P1", "2–4 hours"),
         ],
         "Health & Safety": [
-            ("Unsafe building or health hazard", "P2", "6–8 hours"),
+            ("Health & Structural Hazard", "P2", "6–8 hours"),
         ],
         "Maintenance & Repairs": [
-            ("Something needs fixing", "P3", "24–48 hours"),
+            ("Routine Maintenance/Repair", "P3", "24–48 hours"),
         ],
         "Appearance & Improvements": [
-            ("Painting, decor or small improvements", "P4", "3–5 days"),
+            ("Minor Aesthetic Requests", "P4", "3–5 days"),
         ],
     },
 
     "Security": {
         "Safety & Emergencies": [
-            (
-                "Emergency: someone is in danger or has broken in",
-                "P1",
-                "Immediate (< 1 hour)",
-            ),
-            ("Theft or crime to report", "P3", "24 hours"),
+            ("Active Safety Breach", "P1", "Immediate (< 1 hour)"),
+            ("Crime Scene Management", "P3", "24 hours"),
         ],
         "Access Control": [
-            ("Door, gate or access card not working", "P2", "2–4 hours"),
+            ("Electronic Access Failure", "P2", "2–4 hours"),
         ],
         "Parking & Traffic": [
-            ("Parking problem", "P2", "2–4 hours"),
+            ("Parking Management", "P2", "2–4 hours"),
         ],
     },
 
     "Transport": {
         "Transport Operations": [
-            ("Bus has broken down on the road", "P1", "Immediate (< 1 hour)"),
-            ("Bus did not turn up for a planned trip", "P2", "2–4 hours"),
+            ("Active Transit Breakdown", "P1", "Immediate (< 1 hour)"),
+            ("Scheduled Run Unavailability", "P2", "2–4 hours"),
         ],
         "Fleet Maintenance": [
-            ("Bus needs repair or servicing", "P3", "2–3 days"),
+            ("Fleet Maintenance/Repair", "P3", "2–3 days"),
         ],
         "Routes & Scheduling": [
-            ("Request to change a route or timetable", "P4", "3–5 days"),
+            ("Route & Schedule Changes", "P4", "3–5 days"),
         ],
     },
 
     "Student Affairs": {
         "Health & Emergencies": [
-            (
-                "Student is sick, hurt or in crisis",
-                "P1",
-                "Immediate (< 1 hour)",
-            ),
+            ("Student Health/Crisis", "P1", "Immediate (< 1 hour)"),
         ],
         "Discipline & Conduct": [
-            ("Student behaviour or discipline concern", "P3", "24–48 hours"),
+            ("Disciplinary & Behaviour Case", "P3", "24–48 hours"),
         ],
         "Student Support": [
-            ("Student support question or request", "P4", "3–5 days"),
+            ("Welfare Inquiries & Requests", "P4", "3–5 days"),
         ],
     },
 
     "Administration": {
         "Academic Operations": [
-            ("Problem stopping exams or lessons", "P1", "2–4 hours"),
+            ("Core Exam/Academic Blocker", "P1", "2–4 hours"),
         ],
         "Meetings & Events": [
-            ("Set up a leadership meeting", "P2", "4 hours"),
+            ("Executive Meeting Logistics", "P2", "4 hours"),
         ],
         "Records & Documentation": [
-            ("Documents, letters or records request", "P3", "24–48 hours"),
+            ("Document Processing & Records", "P3", "24–48 hours"),
         ],
         "Office Supplies": [
-            ("Request for office supplies", "P4", "3–5 days"),
+            ("General Office Supplies", "P4", "3–5 days"),
         ],
     },
 
     "HR": {
         "Payroll & Contracts": [
-            ("Salary or contract problem", "P1", "2–4 hours"),
+            ("Payroll/Contract Blocker", "P1", "2–4 hours"),
         ],
         "Workplace Safety": [
-            ("Fight or physical conflict between staff", "P1", "2–4 hours"),
-            ("Accident or injury (at school or away)", "P1", "2–4 hours"),
+            ("Physical altercation", "P1", "2–4 hours"),
+            ("Accidents (on/off campus)", "P1", "2–4 hours"),
         ],
         "Recruitment & Onboarding": [
-            ("New staff setup or cover for absent staff", "P4", "8 hours"),
+            ("Onboarding/Covering", "P4", "8 hours"),
         ],
         "Employee Relations": [
-            ("Staff complaint or rule-breaking", "P3", "3–5 days"),
+            (
+                "Staff Disciplinary/Grievance/Lack of compliance",
+                "P3",
+                "3–5 days",
+            ),
         ],
         "HR Records & Support": [
-            ("General HR question or record request", "P4", "5 days"),
+            ("Routine Inquiries & Records", "P4", "5 days"),
         ],
     },
 
     "Marketing & Communication": {
         "Brand & Public Relations": [
-            ("Serious issue harming the school's image", "P1", "1–2 hours"),
+            ("Severe Brand/PR Emergency", "P1", "1–2 hours"),
         ],
         "Parent Communications": [
-            ("Upset parent needs urgent attention", "P2", "4–8 hours"),
+            ("Escalated Parent Relations", "P2", "4–8 hours"),
         ],
         "Digital Platforms": [
-            ("Website or social media not working", "P2", "4 hours"),
+            ("Digital Platform Outage", "P2", "4 hours"),
         ],
     },
 
     "Boarding & Pastoral": {
         "Residential Safety & Facilities": [
-            ("Emergency in the dormitory", "P1", "Immediate (< 30 min)"),
-            (
-                "Dormitory not livable (water, power, beds)",
-                "P1",
-                "2–4 hours",
-            ),
+            ("Residential Emergency", "P1", "Immediate (< 30 min)"),
+            ("Living Condition Failure", "P1", "2–4 hours"),
         ],
         "Pastoral Care": [
-            ("Matron or care concern", "P2", "8–12 hours"),
+            ("Pastoral & Matron Care Issue", "P2", "8–12 hours"),
         ],
         "Boarder Welfare": [
-            ("Boarder wellbeing or conflict", "P3", "24–48 hours"),
+            ("Boarder Welfare/Conflict", "P3", "24–48 hours"),
         ],
     },
 }
 
 
-# Old technical name -> new plain-language name.
+# Plain-language name -> original technical name.
 # Used to rename EXISTING rows in place, so their IDs, tickets, priorities
 # and SLAs stay exactly as they are. Safe to leave here permanently:
-# once the old names are gone, these entries simply do nothing.
+# once the plain-language names are gone, these entries simply do nothing.
 SUBCATEGORY_RENAMES = {
     # ICT
-    "Campus Outage": "Internet or network down across campus",
-    "Classroom Tech Failure": (
-        "Projector, screen or classroom device not working"
+    "Internet or network down across campus": "Campus Outage",
+    "Projector, screen or classroom device not working": (
+        "Classroom Tech Failure"
     ),
-    "Individual Hardware": "My laptop, computer or printer has a problem",
-    "Access/Software Provisioning": "I need an account, access or software",
+    "My laptop, computer or printer has a problem": "Individual Hardware",
+    "I need an account, access or software": "Access/Software Provisioning",
     # Facilities Management
-    "Critical Utility Breakdown": "No power, water or other essential service",
-    "Health & Structural Hazard": "Unsafe building or health hazard",
-    "Routine Maintenance/Repair": "Something needs fixing",
-    "Minor Aesthetic Requests": "Painting, decor or small improvements",
+    "No power, water or other essential service": (
+        "Critical Utility Breakdown"
+    ),
+    "Unsafe building or health hazard": "Health & Structural Hazard",
+    "Something needs fixing": "Routine Maintenance/Repair",
+    "Painting, decor or small improvements": "Minor Aesthetic Requests",
     # Security
-    "Active Safety Breach": (
-        "Emergency: someone is in danger or has broken in"
+    "Emergency: someone is in danger or has broken in": (
+        "Active Safety Breach"
     ),
-    "Crime Scene Management": "Theft or crime to report",
-    "Electronic Access Failure": "Door, gate or access card not working",
-    "Parking Management": "Parking problem",
+    "Theft or crime to report": "Crime Scene Management",
+    "Door, gate or access card not working": "Electronic Access Failure",
+    "Parking problem": "Parking Management",
     # Transport
-    "Active Transit Breakdown": "Bus has broken down on the road",
-    "Scheduled Run Unavailability": "Bus did not turn up for a planned trip",
-    "Fleet Maintenance/Repair": "Bus needs repair or servicing",
-    "Route & Schedule Changes": "Request to change a route or timetable",
+    "Bus has broken down on the road": "Active Transit Breakdown",
+    "Bus did not turn up for a planned trip": "Scheduled Run Unavailability",
+    "Bus needs repair or servicing": "Fleet Maintenance/Repair",
+    "Request to change a route or timetable": "Route & Schedule Changes",
     # Student Affairs
-    "Student Health/Crisis": "Student is sick, hurt or in crisis",
-    "Disciplinary & Behaviour Case": "Student behaviour or discipline concern",
-    "Welfare Inquiries & Requests": "Student support question or request",
+    "Student is sick, hurt or in crisis": "Student Health/Crisis",
+    "Student behaviour or discipline concern": "Disciplinary & Behaviour Case",
+    "Student support question or request": "Welfare Inquiries & Requests",
     # Administration
-    "Core Exam/Academic Blocker": "Problem stopping exams or lessons",
-    "Executive Meeting Logistics": "Set up a leadership meeting",
-    "Document Processing & Records": "Documents, letters or records request",
-    "General Office Supplies": "Request for office supplies",
+    "Problem stopping exams or lessons": "Core Exam/Academic Blocker",
+    "Set up a leadership meeting": "Executive Meeting Logistics",
+    "Documents, letters or records request": "Document Processing & Records",
+    "Request for office supplies": "General Office Supplies",
     # HR
-    "Payroll/Contract Blocker": "Salary or contract problem",
-    "Physical altercation": "Fight or physical conflict between staff",
-    "Accidents (on/off campus)": "Accident or injury (at school or away)",
-    "Onboarding/Covering": "New staff setup or cover for absent staff",
-    "Staff Disciplinary/Grievance/Lack of compliance": (
-        "Staff complaint or rule-breaking"
+    "Salary or contract problem": "Payroll/Contract Blocker",
+    "Fight or physical conflict between staff": "Physical altercation",
+    "Accident or injury (at school or away)": "Accidents (on/off campus)",
+    "New staff setup or cover for absent staff": "Onboarding/Covering",
+    "Staff complaint or rule-breaking": (
+        "Staff Disciplinary/Grievance/Lack of compliance"
     ),
-    "Routine Inquiries & Records": "General HR question or record request",
+    "General HR question or record request": "Routine Inquiries & Records",
     # Marketing & Communication
-    "Severe Brand/PR Emergency": "Serious issue harming the school's image",
-    "Escalated Parent Relations": "Upset parent needs urgent attention",
-    "Digital Platform Outage": "Website or social media not working",
+    "Serious issue harming the school's image": "Severe Brand/PR Emergency",
+    "Upset parent needs urgent attention": "Escalated Parent Relations",
+    "Website or social media not working": "Digital Platform Outage",
     # Boarding & Pastoral
-    "Residential Emergency": "Emergency in the dormitory",
-    "Living Condition Failure": "Dormitory not livable (water, power, beds)",
-    "Pastoral & Matron Care Issue": "Matron or care concern",
-    "Boarder Welfare/Conflict": "Boarder wellbeing or conflict",
+    "Emergency in the dormitory": "Residential Emergency",
+    "Dormitory not livable (water, power, beds)": "Living Condition Failure",
+    "Matron or care concern": "Pastoral & Matron Care Issue",
+    "Boarder wellbeing or conflict": "Boarder Welfare/Conflict",
 }
 
 
@@ -312,18 +303,19 @@ DEPARTMENT_PRESENTATION = {
 class Command(BaseCommand):
     help = (
         "Seed initial Greenhill departments, categories, "
-        "subcategories, and campuses. Existing subcategories with the old "
-        "technical names are renamed in place to plain-language names."
+        "subcategories, and campuses. Existing subcategories with the "
+        "plain-language names are renamed in place back to the original "
+        "technical names."
     )
 
     def rename_existing_subcategories(self, department):
         """
-        Rename old-named subcategories of this department in place.
+        Rename plain-language subcategories of this department in place.
 
         Only the name changes: the row keeps its ID, tickets, priority and
-        SLA. If a row with the new name already exists in the same category,
-        the old row is left untouched (and a warning is shown) so that no
-        duplicate or unique-constraint clash can happen.
+        SLA. If a row with the target name already exists in the same
+        category, the row is left untouched (and a warning is shown) so that
+        no duplicate or unique-constraint clash can happen.
         """
         renamed = 0
 
@@ -387,8 +379,8 @@ class Command(BaseCommand):
                 )
 
                 # Step 2: create any subcategory that is still missing.
-                # The old grouping labels are only configuration
-                # organization. Each detail is a direct Subcategory.
+                # The grouping labels are only configuration organization.
+                # Each detail is a direct Subcategory.
                 # The lookup covers the whole department so a row that sits
                 # in another category of the same department is never
                 # duplicated.
