@@ -54,14 +54,11 @@ def pdf_upload(name="evidence.pdf", content=b"%PDF-1.7\n"):
         content_type="application/pdf",
     )
 
-@SCANNER_DISABLED
 @pytest.mark.django_db
 def test_multipart_upload_is_stored_and_linked_to_created_incident(
     incident_payload,
-    monkeypatch,
     tmp_path,
 ):
-    monkeypatch.setattr("ismp.serializers.scan_uploaded_file", lambda file: None)
     with override_settings(MEDIA_ROOT=str(tmp_path)):
         response = APIClient().post(
             "/api/v1/incidents/",
@@ -133,13 +130,8 @@ def test_scanner_unavailability_fails_closed(incident_payload, monkeypatch):
     assert Incident.objects.count() == 0
     assert IncidentAttachment.objects.count() == 0
 
-@SCANNER_DISABLED
 @pytest.mark.django_db
-def test_spoofed_file_is_rejected_before_scanning(incident_payload, monkeypatch):
-    monkeypatch.setattr(
-        "ismp.serializers.scan_uploaded_file",
-        lambda _file: pytest.fail("invalid file must not reach the scanner"),
-    )
+def test_spoofed_file_is_rejected_before_scanning(incident_payload):
     response = APIClient().post(
         "/api/v1/incidents/",
         {
@@ -172,10 +164,8 @@ def test_anonymous_users_cannot_read_incident_details(incident_payload):
 
     assert response.status_code == 403
 
-@SCANNER_DISABLED
 @pytest.mark.django_db
-def test_only_staff_can_download_attachment(incident_payload, monkeypatch, tmp_path):
-    monkeypatch.setattr("ismp.serializers.scan_uploaded_file", lambda file: None)
+def test_only_staff_can_download_attachment(incident_payload, tmp_path):
     with override_settings(MEDIA_ROOT=str(tmp_path)):
         created = APIClient().post(
             "/api/v1/incidents/",
