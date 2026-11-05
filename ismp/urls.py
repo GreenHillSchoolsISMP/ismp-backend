@@ -51,6 +51,11 @@ from ismp.ticket_assignment import (
 from ismp.ticket_priority import TicketPriorityChangeView
 from ismp.ticket_progress import TicketProgressDetailsView
 from ismp.ticket_updates import TicketUpdatesView
+from ismp.ticket_attachments import (
+    TicketAttachmentDownloadLinkView,
+    TicketAttachmentDownloadView,
+    TicketAttachmentListUploadView,
+)
 
 urlpatterns = [
     path(
@@ -142,6 +147,21 @@ urlpatterns = [
         "tickets/<str:ticket_number>/updates/",
         TicketUpdatesView.as_view(),
         name="ticket-updates",
+    ),
+    path(
+        "tickets/<str:ticket_number>/attachments/",
+        TicketAttachmentListUploadView.as_view(),
+        name="ticket-attachments",
+    ),
+    path(
+        "tickets/<str:ticket_number>/attachments/<int:attachment_id>/download-link/",
+        TicketAttachmentDownloadLinkView.as_view(),
+        name="ticket-attachment-download-link",
+    ),
+    path(
+        "ticket-attachments/download/<str:token>/",
+        TicketAttachmentDownloadView.as_view(),
+        name="ticket-attachment-download",
     ),
     path(
         "services/",
