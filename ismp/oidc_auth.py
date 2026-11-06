@@ -74,6 +74,11 @@ class ConditionalGreenHillTokenAuthentication(authentication.BaseAuthentication)
             return None
         return GreenHillTokenAuthentication().authenticate(request)
 
+    def authenticate_header(self, request):
+        if settings.ISMP_AUTH_ENFORCED:
+            return "Bearer"
+        return None
+
 
 def _linked_ismp_user(claims, email):
     authorized_systems = claims.get("authorized_systems")

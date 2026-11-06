@@ -28,6 +28,7 @@ from ismp.models import (
     ServiceRequestAttachment,
     UserProfile,
 )
+from ismp.oidc_auth import ISMPBearerRequired
 
 logger = logging.getLogger(__name__)
 
@@ -179,7 +180,7 @@ def _store_files(kind, ticket, attachment_model, foreign_key, user, files):
 
 
 class TicketAttachmentListUploadView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ISMPBearerRequired, IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser]
 
     @extend_schema(
@@ -274,7 +275,7 @@ class TicketAttachmentListUploadView(APIView):
 
 
 class TicketAttachmentDownloadLinkView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ISMPBearerRequired, IsAuthenticated]
 
     @extend_schema(
         tags=["Tickets"],
@@ -323,7 +324,7 @@ class TicketAttachmentDownloadLinkView(APIView):
 
 
 class TicketAttachmentDownloadView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ISMPBearerRequired, IsAuthenticated]
 
     @extend_schema(
         tags=["Tickets"],

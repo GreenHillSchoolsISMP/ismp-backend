@@ -1174,8 +1174,7 @@ It retrieves the attachment by its ID and returns it as a file response for down
     responses={200: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT},
 )
 @api_view(["GET"])
-@permission_classes([IsAuthenticated])
-@permission_classes([ISMPBearerRequired, ISMPAdminRequired])
+@permission_classes([ISMPBearerRequired, IsAuthenticated])
 def download_incident_attachment(request, attachment_id):
     attachment = get_object_or_404(IncidentAttachment, pk=attachment_id)
     return download_attachment_for_current_user(request, attachment)
@@ -1186,8 +1185,7 @@ def download_incident_attachment(request, attachment_id):
     responses={200: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT},
 )
 @api_view(["GET"])
-@permission_classes([IsAuthenticated])
-@permission_classes([ISMPBearerRequired, ISMPAdminRequired])
+@permission_classes([ISMPBearerRequired, IsAuthenticated])
 def download_service_request_attachment(request, attachment_id):
     """Download a service-request attachment after checking current access."""
     attachment = get_object_or_404(ServiceRequestAttachment, pk=attachment_id)
@@ -1488,6 +1486,7 @@ def service_request_history_details(request, ticket_number):
     responses={200: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT},
 )
 @api_view(["GET"])
+@permission_classes([AllowAny])
 def help_info(request, key):
     """Return one help/information entry by its content key."""
     content = get_info_content(key)
@@ -1505,6 +1504,7 @@ def help_info(request, key):
     responses={200: OpenApiTypes.OBJECT},
 )
 @api_view(["GET"])
+@permission_classes([AllowAny])
 def help_content_list(request):
     """Return every help/information entry keyed by its content key."""
     return Response(get_info_content())
@@ -1518,6 +1518,7 @@ def help_content_list(request):
     responses={200: OpenApiTypes.OBJECT},
 )
 @api_view(["GET"])
+@permission_classes([AllowAny])
 def department_faqs(request):
     """Return all department FAQs keyed by department name."""
     return Response(get_department_faqs())
@@ -1776,6 +1777,7 @@ This view allows users to retrieve application information, including version,
 build number, and other relevant details.
 '''
 class AppInfoView(APIView):
+    permission_classes = [AllowAny]
 
     @extend_schema(tags=["Settings"], responses=AppInfoSerializer)
     def get(self, request):
@@ -1789,6 +1791,7 @@ This view allows users to retrieve a list of general FAQs that are not tied to a
 It provides information on common questions and answers that are relevant to all users.
 '''
 class GeneralFaqListView(APIView):
+    permission_classes = [AllowAny]
 
     @extend_schema(
         tags=["FAQs"],
@@ -1834,6 +1837,8 @@ class PopularDepartmentListView(APIView):
 
 class DepartmentSubcategoryListView(APIView):
     """Every subcategory that belongs to a department."""
+
+    permission_classes = [AllowAny]
 
     @extend_schema(
         tags=["Incident Subcategories"],

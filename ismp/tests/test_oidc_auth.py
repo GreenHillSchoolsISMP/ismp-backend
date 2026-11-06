@@ -217,7 +217,7 @@ class AuthenticationSwitchTests(TestCase):
     def test_enforced_mode_blocks_unauthenticated_staff_endpoint(self):
         response = APIClient().get("/api/v1/incidents/history/")
 
-        self.assertIn(response.status_code, {401, 403})
+        self.assertEqual(response.status_code, 401)
 
     @override_settings(ISMP_AUTH_ENFORCED=True)
     def test_admin_permission_uses_the_ismp_profile_role(self):
