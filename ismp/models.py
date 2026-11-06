@@ -11,11 +11,23 @@ from django.utils import timezone
 
 
 class Department(models.Model):
+    ASSIGNMENT_METHOD_LEAST_LOADED = "LEAST_LOADED"
+    ASSIGNMENT_METHOD_ROUND_ROBIN = "ROUND_ROBIN"
+    ASSIGNMENT_METHOD_CHOICES = (
+        (ASSIGNMENT_METHOD_LEAST_LOADED, "Least loaded"),
+        (ASSIGNMENT_METHOD_ROUND_ROBIN, "Round robin"),
+    )
+
     name = models.CharField(max_length=150, unique=True)
     description = models.TextField(blank=True)
     short_name = models.CharField(max_length=50, blank=True)
     tagline = models.CharField(max_length=200, blank=True)
     about = models.TextField(blank=True)
+    assignment_method = models.CharField(
+        max_length=20,
+        choices=ASSIGNMENT_METHOD_CHOICES,
+        default=ASSIGNMENT_METHOD_LEAST_LOADED,
+    )
 
     class Meta:
         verbose_name = "Department"
@@ -1149,6 +1161,37 @@ class ResolverAvailability(models.Model):
     def __str__(self):
         state = "available" if self.is_available else "unavailable"
         return f"{self.user.get_username()} ({state})"
+
+
+class DepartmentAssignmentRotation(models.Model):
+    """Last resolver selected for a department and campus round-robin."""
+
+    department = models.ForeignKey(
+        Department,
+        on_delete=models.CASCADE,
+        related_name="assignment_rotations",
+    )
+    campus = models.ForeignKey(
+        Campus,
+        on_delete=models.CASCADE,
+        related_name="department_assignment_rotations",
+    )
+    last_resolver = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        null=True,
+        blank=True,
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["department", "campus"],
+                name="unique_department_campus_assignment_rotation",
+            )
+        ]
 
 
 class SuggestedResolver(models.Model):

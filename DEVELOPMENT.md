@@ -144,6 +144,31 @@ The existing notification APIs remain unchanged:
 The frontend notification bell calculates unread count from the returned
 `read` fields; no separate unread-count endpoint is needed.
 
+## Automatic resolver assignment
+
+Each Department uses `LEAST_LOADED` by default, preserving the existing
+workload-based selection. Administrators can change `assignment_method` in
+Django Admin or through the department configuration API.
+
+Department Supervisors can view or update their own department's method with:
+
+```text
+GET   /api/v1/departments/<department_id>/assignment-method/
+PATCH /api/v1/departments/<department_id>/assignment-method/
+```
+
+Send `{"assignment_method": "ROUND_ROBIN"}` or
+`{"assignment_method": "LEAST_LOADED"}` for PATCH. Supervisors must have a
+valid campus and department profile scope, and may only update their
+profile's department. Administrators can configure any department.
+
+Round-robin rotation is tracked independently for each department and campus.
+Only active Campus Action Officers who pass the existing availability and
+ticket-cap checks are considered. The cursor advances only when ticket
+assignment and its audit/notification work commit successfully. PostgreSQL
+row locks serialize assignments sharing the same department/campus cursor;
+SQLite does not provide equivalent concurrency guarantees.
+
 ## Quality checks
 
 Run the following commands before committing changes:
