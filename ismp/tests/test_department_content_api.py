@@ -1,4 +1,5 @@
 import pytest
+from django.contrib import admin
 from django.core.management import call_command
 from django.contrib.auth.models import User
 from rest_framework.test import APIClient
@@ -37,6 +38,7 @@ def test_departments_endpoint_returns_presentation_content(
     assert ict["short_name"] == "ICT"
     assert ict["tagline"] == "Devices, network and classroom technology"
     assert "ICT team" in ict["about"]
+    assert ict["allow_anonymous"] is False
 
     # Every seeded department carries its presentation content.
     for department in departments.values():
@@ -65,6 +67,27 @@ def test_department_detail_returns_a_single_department(seeded_configuration):
     assert data["id"] == ict.id
     assert data["name"] == "ICT"
     assert data["short_name"] == "ICT"
+    assert data["allow_anonymous"] is False
+
+
+@pytest.mark.django_db
+def test_department_anonymous_setting_is_read_only(admin_client):
+    department = Department.objects.create(name="Read-only anonymous setting")
+
+    response = admin_client.patch(
+        f"/api/v1/departments/{department.pk}/",
+        {"allow_anonymous": True},
+        format="json",
+    )
+
+    assert response.status_code == 200
+    department.refresh_from_db()
+    assert department.allow_anonymous is False
+
+
+@pytest.mark.django_db
+def test_department_anonymous_setting_is_editable_in_admin():
+    assert "allow_anonymous" in admin.site._registry[Department].list_editable
 
 
 @pytest.mark.django_db

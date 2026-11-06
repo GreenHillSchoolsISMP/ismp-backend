@@ -15,7 +15,10 @@ OLD_URL = "/api/v1/incidents/"
 
 @pytest.fixture
 def payload(db):
-    department = Department.objects.create(name="ICT Department")
+    department = Department.objects.create(
+        name="ICT Department",
+        allow_anonymous=True,
+    )
     campus = Campus.objects.create(name="Main Campus")
     category = Category.objects.create(name="ICT", department=department)
     subcategory = Subcategory.objects.create(
@@ -47,6 +50,34 @@ def test_anonymous_report_discards_contact_details(payload):
     assert incident.reporter_name == ""
     assert incident.reporter_email == ""
     assert incident.reporter_phone == ""
+
+
+def test_anonymous_report_is_rejected_when_department_disallows_it(payload):
+    payload["is_anonymous"] = True
+    department = Department.objects.get(pk=payload["department"])
+    department.allow_anonymous = False
+    department.save(update_fields=["allow_anonymous"])
+
+    response = APIClient().post(URL, payload, format="json")
+
+    assert response.status_code == 400
+    assert response.data["is_anonymous"] == [
+        "Anonymous reports aren't available for this department."
+    ]
+    assert Incident.objects.count() == 0
+
+
+def test_anonymous_report_is_allowed_when_department_allows_it(payload):
+    response = APIClient().post(
+        URL,
+        {**payload, "is_anonymous": True},
+        format="json",
+    )
+
+    assert response.status_code == 201
+    assert Incident.objects.get(
+        ticket_number=response.data["ticket_number"]
+    ).is_anonymous
 
 
 def test_report_with_contact_details_keeps_them(payload):

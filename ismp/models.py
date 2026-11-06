@@ -16,6 +16,13 @@ class Department(models.Model):
     short_name = models.CharField(max_length=50, blank=True)
     tagline = models.CharField(max_length=200, blank=True)
     about = models.TextField(blank=True)
+    allow_anonymous = models.BooleanField(
+        default=False,
+        help_text=(
+            "Whether public reports for this department may be submitted "
+            "anonymously."
+        ),
+    )
 
     class Meta:
         verbose_name = "Department"

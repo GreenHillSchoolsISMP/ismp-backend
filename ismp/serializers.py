@@ -59,7 +59,9 @@ class DepartmentSerializer(serializers.ModelSerializer):
             "tagline",
             "description",
             "about",
+            "allow_anonymous",
         ]
+        read_only_fields = ["allow_anonymous"]
 
 
 class ServiceCategorySerializer(serializers.ModelSerializer):
@@ -353,6 +355,24 @@ class IncidentSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 "Unable to submit this report."
             )
+
+        if is_public and attrs.get("is_anonymous"):
+            department = attrs.get("department")
+            category = attrs.get("category")
+            subcategory = attrs.get("subcategory")
+            if category is None and subcategory is not None:
+                category = subcategory.category
+            if department is None and category is not None:
+                department = category.department
+            if department is None or not department.allow_anonymous:
+                raise serializers.ValidationError(
+                    {
+                        "is_anonymous": (
+                            "Anonymous reports aren't available for this "
+                            "department."
+                        )
+                    }
+                )
         
         if attrs.get("is_anonymous"):
             attrs["reporter_name"] = ""

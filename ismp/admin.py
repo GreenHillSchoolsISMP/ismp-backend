@@ -97,7 +97,10 @@ class DepartmentAdmin(admin.ModelAdmin):
         "name",
         "short_name",
         "tagline",
+        "allow_anonymous",
     )
+    list_editable = ("allow_anonymous",)
+    list_filter = ("allow_anonymous",)
 
     search_fields = (
         "name",
