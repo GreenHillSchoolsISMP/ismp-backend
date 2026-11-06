@@ -58,14 +58,6 @@ if RENDER_EXTERNAL_HOSTNAME:
     ALLOWED_HOSTS.append(RENDER_EXTERNAL_HOSTNAME)
 
 
-# 2. CORS: Which frontends (PCs or Render) are allowed to fetch data from this backend
-CORS_ALLOWED_ORIGINS = [
-    "http://localhost:5173",              # Local Vite frontend
-    "http://127.0.0.1:5173",
-    "http://localhost:3000",
-    "https://ismp-frontend.onrender.com", # Live Render frontend (must include https://)
-]
-
 INSTALLED_APPS = [
     "django.contrib.admin",
     "django.contrib.auth",
@@ -195,19 +187,21 @@ CORS_ALLOWED_ORIGINS = [
         "CORS_ALLOWED_ORIGINS",
         "http://localhost:5173,http://127.0.0.1:5173,"
         "http://localhost:5174,http://127.0.0.1:5174,"
-        "http://localhost:8080,"
-        "https://ismp-frontend-1.onrender.com,"
-        "https://ismp-frontend.onrender.com",
+        "https://ismp-frontend-1.onrender.com",
     ).split(",")
     if origin.strip()
 ]
 
-# Dev only: open CORS locally, closed when DJANGO_DEBUG=false (e.g. on Render)
-CORS_ALLOW_ALL_ORIGINS = DEBUG
+CORS_ALLOW_ALL_ORIGINS = False
 
 CSRF_TRUSTED_ORIGINS = [
     origin.strip()
-    for origin in os.environ.get("CSRF_TRUSTED_ORIGINS", "").split(",")
+    for origin in os.environ.get(
+        "CSRF_TRUSTED_ORIGINS",
+        "http://localhost:5173,http://127.0.0.1:5173,"
+        "http://localhost:5174,http://127.0.0.1:5174,"
+        "https://ismp-frontend-1.onrender.com",
+    ).split(",")
     if origin.strip()
 ]
 

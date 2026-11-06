@@ -66,7 +66,8 @@ The Django settings read these environment variables:
 | `DJANGO_SECRET_KEY` | Django signing key | Development-only placeholder; set a private value for deployment |
 | `DJANGO_DEBUG` | Enables Django debug mode when set to `1` | `0` |
 | `DJANGO_ALLOWED_HOSTS` | Comma-separated allowed host names | `localhost,127.0.0.1` |
-| `CORS_ALLOWED_ORIGINS` | Comma-separated browser origins allowed to call the API | `http://localhost:5173,http://localhost:8080` |
+| `CORS_ALLOWED_ORIGINS` | Comma-separated browser origins allowed to call the API | `http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174,https://ismp-frontend-1.onrender.com` |
+| `CSRF_TRUSTED_ORIGINS` | Comma-separated origins trusted for CSRF checks | Same five local and frontend origins as `CORS_ALLOWED_ORIGINS` |
 | `DB_HOST` | PostgreSQL host; setting it selects PostgreSQL | Unset means SQLite |
 | `DB_NAME` | PostgreSQL database name | `ismp` |
 | `DB_USER` | PostgreSQL user | `ismp` |
@@ -78,7 +79,7 @@ The Django settings read these environment variables:
 | `AWS_STORAGE_BUCKET_NAME` | Private S3 bucket for evidence | Unset uses local storage only with debug enabled |
 | `AWS_S3_REGION_NAME` | Region for the evidence bucket | Required when S3 storage is enabled |
 
-Set `CORS_ALLOWED_ORIGINS` to include the exact frontend origin used in development or deployment. Do not commit production secrets or credentials.
+Set `CORS_ALLOWED_ORIGINS` and `CSRF_TRUSTED_ORIGINS` to the exact origins used in each environment. These lists default to the four local Vite origins and `https://ismp-frontend-1.onrender.com`; setting either environment variable replaces that list. CORS never allows all origins. Do not commit production secrets or credentials.
 
 ## Tests and checks
 
