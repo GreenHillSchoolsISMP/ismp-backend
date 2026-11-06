@@ -53,8 +53,38 @@ def test_report_with_contact_details_keeps_them(payload):
     payload.update(
         reporter_name="Jane",
         reporter_email="jane@example.com",
+        reporter_phone="0700000000",
         consent_given=True,
     )
+    response = APIClient().post(URL, payload, format="json")
+
+    assert response.status_code == 201
+    assert response.data["reporter_email"] is None
+    assert response.data["reporter_phone"] is None
+
+    incident = Incident.objects.get(ticket_number=response.data["ticket_number"])
+    assert incident.reporter_email == "jane@example.com"
+    assert incident.reporter_phone == "0700000000"
+
+
+def test_authenticated_public_report_response_still_hides_contact(payload):
+    user = get_user_model().objects.create_user(
+        username="public-reporter",
+        email="jane@example.com",
+    )
+    client = APIClient()
+    client.force_authenticate(user=user)
+    payload.update(
+        reporter_email="jane@example.com",
+        reporter_phone="0700000000",
+        consent_given=True,
+    )
+
+    response = client.post(URL, payload, format="json")
+
+    assert response.status_code == 201
+    assert response.data["reporter_email"] is None
+    assert response.data["reporter_phone"] is None
 
 def test_report_can_include_a_map_pin(payload):
     payload.update(latitude="0.347596", longitude="32.582520")

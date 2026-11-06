@@ -194,8 +194,11 @@ def test_guest_can_submit_incident():
     data = response.json()
 
     assert data["reporter_name"] == "John Doe"
-    assert data["reporter_email"] == "john@example.com"
-    assert data["reporter_phone"] == "0700000000"
+    assert data["reporter_email"] is None
+    assert data["reporter_phone"] is None
+    incident = Incident.objects.get(pk=data["id"])
+    assert incident.reporter_email == "john@example.com"
+    assert incident.reporter_phone == "0700000000"
     assert data["title"] == "Broken classroom window"
     assert data["status"] == "OPEN"
     assert data["priority"] == "P3"

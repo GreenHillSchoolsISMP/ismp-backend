@@ -313,6 +313,9 @@ class IncidentSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        if not self._can_view_reporter_contact(instance):
+            data["reporter_email"] = None
+            data["reporter_phone"] = None
         if not self.context.get("include_sla"):
             data.update(requester_sla_fields(instance))
             return data
@@ -325,6 +328,20 @@ class IncidentSerializer(serializers.ModelSerializer):
             )
         )
         return data
+
+    def _can_view_reporter_contact(self, instance):
+        if self.context.get("public_mode"):
+            return False
+        if self.context.get("include_reporter_contact"):
+            return True
+
+        request = self.context.get("request")
+        viewer = getattr(request, "user", None)
+        return bool(
+            viewer
+            and viewer.is_authenticated
+            and instance.requester_id == viewer.pk
+        )
 
     def validate(self, attrs):
         # An anonymous report keeps no contact details, even if the

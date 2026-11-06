@@ -63,6 +63,7 @@ def history_data(db):
             requester=user,
             reporter_name="History User",
             reporter_email="history@example.com",
+            reporter_phone="0700000000",
             category=category,
             subcategory=subcategory,
             campus=campus,
@@ -141,6 +142,10 @@ def test_user_sees_only_their_own_incident_history(history_data):
 
     assert response.status_code == 200
     assert response.data["count"] == 12
+
+    first_result = response.data["results"][0]
+    assert first_result["reporter_email"] == "history@example.com"
+    assert first_result["reporter_phone"] == "0700000000"
 
     returned_ticket_numbers = {
         incident["ticket_number"]

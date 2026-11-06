@@ -615,7 +615,14 @@ class IncidentHistoryView(APIView):
             request,
             view=self,
         )
-        serializer = IncidentSerializer(page, many=True)
+        serializer = IncidentSerializer(
+            page,
+            many=True,
+            context={
+                "request": request,
+                "include_reporter_contact": request.user.is_superuser,
+            },
+        )
         return paginator.get_paginated_response(serializer.data)
 
 
@@ -806,7 +813,13 @@ class IncidentSubmissionView(APIView):
                 category_name=category.name,
             )
 
-        data = IncidentSerializer(incident).data
+        data = IncidentSerializer(
+            incident,
+            context={
+                "request": request,
+                "public_mode": self.public_mode,
+            },
+        ).data
         if incident.tracking_code:
             data["tracking_code"] = incident.tracking_code
         return Response(data, status=status.HTTP_201_CREATED)
@@ -828,7 +841,16 @@ class IncidentSubmissionView(APIView):
             "campus",
         ).order_by("-created_at")
 
-        return Response(IncidentSerializer(incidents, many=True).data)
+        return Response(
+            IncidentSerializer(
+                incidents,
+                many=True,
+                context={
+                    "request": request,
+                    "include_reporter_contact": True,
+                },
+            ).data
+        )
 
 @extend_schema(
     tags=["Incident Subcategories"],
@@ -1156,7 +1178,15 @@ def incident_details(request, ticket_number):
         incident = Incident.objects.select_related(
             "department", "category", "subcategory", "campus"
         ).get(ticket_number=ticket_number)
-        return Response(IncidentSerializer(incident, context={"include_sla": True}).data
+        return Response(
+            IncidentSerializer(
+                incident,
+                context={
+                    "request": request,
+                    "include_reporter_contact": True,
+                    "include_sla": True,
+                },
+            ).data
         )
     except Incident.DoesNotExist:
         return Response(
