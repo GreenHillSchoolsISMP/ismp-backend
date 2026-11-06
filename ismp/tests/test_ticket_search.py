@@ -8,6 +8,7 @@ from django.db import connection
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
+from freezegun import freeze_time
 from rest_framework.test import APIClient
 
 from ismp.models import (
@@ -492,6 +493,7 @@ class PagingAndOrderingTests(SearchTestBase):
         self.assertEqual(len(body["results"]), 25)
         self.assertEqual(body["total_pages"], 2)
 
+@freeze_time("2026-11-04 08:00:00+03:00")
 class SlaClockFieldsTests(SearchTestBase):
     def setUp(self):
         now = timezone.now()
