@@ -343,3 +343,107 @@ class ResolvedTicketClosureTests(TestCase):
         self.assertEqual(
             (entry.old_value, entry.new_value), ("RESOLVED", "CLOSED")
         )
+
+        # Closure facts and reopened indicator in the API
+
+    def test_reopened_flag_and_filter_on_the_search_endpoint(self):
+        from django.urls import reverse
+        from rest_framework.test import APIClient
+
+        from ismp.audit import record_audit
+
+        officer = User.objects.create_user("officer", password="x")
+        UserProfile.objects.create(
+            user=officer,
+            role="Campus Action Officer",
+            campus=self.campus,
+            department=self.department,
+        )
+        reopened = self.make_incident(status="IN_PROGRESS")
+        record_audit(
+            "incident", reopened, officer, "STATUS_CHANGED",
+            field="status", old_value="RESOLVED", new_value="IN_PROGRESS",
+        )
+        by_requester = self.make_service(status="IN_PROGRESS")
+        record_audit(
+            "service", by_requester, self.requester, "REQUESTER_REOPENED",
+            reason="Still broken.",
+        )
+        untouched = self.make_incident(status="IN_PROGRESS")
+
+        client = APIClient()
+        client.force_authenticate(officer)
+        url = reverse("ticket-search")
+
+        response = client.get(url, {"reopened": "true"})
+        self.assertEqual(response.status_code, 200)
+        numbers = {row["ticket_number"] for row in response.data["results"]}
+        self.assertEqual(
+            numbers, {reopened.ticket_number, by_requester.ticketNumber}
+        )
+        self.assertTrue(
+            all(row["was_reopened"] for row in response.data["results"])
+        )
+
+        response = client.get(url, {"reopened": "false"})
+        self.assertEqual(
+            [row["ticket_number"] for row in response.data["results"]],
+            [untouched.ticket_number],
+        )
+
+        response = client.get(url, {"reopened": "maybe"})
+        self.assertEqual(response.status_code, 400)
+
+    def test_closure_fields_while_awaiting_confirmation(self):
+        from ismp.ticket_closure_info import closure_fields
+
+        incident = self.make_incident(resolved_hours=30)
+        fields = closure_fields(incident)
+        self.assertEqual(
+            fields["closure_deadline_at"],
+            incident.resolved_at + timedelta(hours=48),
+        )
+        self.assertIsNone(fields["closure_reminder_sent_at"])
+        self.assertIsNone(fields["closed_at"])
+
+    def test_an_old_reminder_is_not_reported_after_a_new_resolution(self):
+        from ismp.ticket_closure_info import closure_fields
+
+        incident = self.make_incident(
+            resolved_hours=2, closure_reminder_sent_at=hours_ago(60)
+        )
+        self.assertIsNone(
+            closure_fields(incident)["closure_reminder_sent_at"]
+        )
+
+    def test_closed_by_tells_automatic_from_requester_closure(self):
+        from ismp.ticket_closure_info import closed_by
+
+        auto = self.make_incident(resolved_hours=49)
+        by_requester = self.make_incident(resolved_hours=1)
+        close_ticket(KIND_INCIDENT, auto.pk, auto=True)
+        close_ticket(
+            KIND_INCIDENT,
+            by_requester.pk,
+            actor=self.requester,
+            requester_confirmed=True,
+        )
+        auto.refresh_from_db()
+        by_requester.refresh_from_db()
+        self.assertEqual(closed_by("incident", auto), "auto")
+        self.assertEqual(closed_by("incident", by_requester), "requester")
+        self.assertTrue(
+            TicketAuditEntry.objects.filter(
+                incident=by_requester, action="REQUESTER_CONFIRMED"
+            ).exists()
+        )
+
+    def test_tracking_a_closed_service_request_has_a_message(self):
+        from ismp.views import _track_service_request
+
+        ticket = self.make_service(resolved_hours=72)
+        self.run_job()
+        payload = _track_service_request(ticket.ticketNumber)
+        self.assertEqual(payload["status"], "CLOSED")
+        self.assertIn("closed", payload["progress_message"])
+        self.assertIsNotNone(payload["closed_at"])
