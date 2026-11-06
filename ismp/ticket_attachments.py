@@ -91,6 +91,7 @@ def _attachment_data(request, attachment):
         "original_name": attachment.original_name,
         "content_type": attachment.content_type,
         "size": attachment.size,
+        "form_field_key": getattr(attachment, "form_field_key", ""),
         "created_at": attachment.created_at,
         "download_link_url": request.build_absolute_uri(
             reverse(

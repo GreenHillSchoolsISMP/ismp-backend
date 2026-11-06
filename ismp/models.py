@@ -683,6 +683,15 @@ class ServiceRequestAttachment(models.Model):
     content_type = models.CharField(max_length=100)
     size = models.PositiveBigIntegerField()
     created_at = models.DateTimeField(auto_now_add=True)
+    form_field_key = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text=(
+            "Service form field key answered by this attachment; blank for "
+            "generic or legacy attachments."
+        ),
+    )
 
     class Meta:
         verbose_name = "Service request attachment"

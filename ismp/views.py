@@ -1257,6 +1257,14 @@ It supports filtering services by search query, category, and department.
     tags=["Services"],
     methods=["POST"],
     operation_id="create_service_ticket",
+    description=(
+        "Submit a service request. Upload a file-form answer as one or more "
+        "multipart files named `field_attachments[<field_key>]`, where the "
+        "key is the file field's key in the selected service form. Generic "
+        "files may still be sent as `attachments`. During rollout, a generic "
+        "upload whose name uniquely matches a file-field answer in "
+        "`service_details` is linked to that field."
+    ),
     request=TicketSerializer,
     parameters=[
         OpenApiParameter(
@@ -1335,9 +1343,34 @@ def create_service(request):
     if existing is not None:
         return _replayed_response(existing)
 
+    field_attachments = {}
+    for multipart_key in request.FILES:
+        if not multipart_key.startswith("field_attachments"):
+            continue
+        prefix = "field_attachments["
+        if (
+            not multipart_key.startswith(prefix)
+            or not multipart_key.endswith("]")
+            or not multipart_key[len(prefix):-1].strip()
+        ):
+            return Response(
+                {
+                    "field_attachments": [
+                        "Use field_attachments[<field_key>] for file fields."
+                    ]
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        field_key = multipart_key[len(prefix):-1]
+        field_attachments[field_key] = request.FILES.getlist(multipart_key)
+
     serializer = TicketSerializer(
         data=request.data,
-        context={"ticket_type": "SERVICE", "acting_user": user},
+        context={
+            "ticket_type": "SERVICE",
+            "acting_user": user,
+            "field_attachments": field_attachments,
+        },
     )
     serializer.is_valid(raise_exception=True)
 

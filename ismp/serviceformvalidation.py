@@ -62,7 +62,7 @@ MULTI_SELECT_TYPES = {
     "checkboxes",
 }
 
-# Attachments are uploaded through the separate attachments field.
+# File answers are uploaded through `field_attachments[<field_key>]`.
 FILE_TYPES = {
     "file",
     "image",
@@ -91,6 +91,18 @@ def field_label(field, key):
         return label.strip()
 
     return key.replace("_", " ").capitalize()
+
+
+def file_field_keys(service):
+    """Return declared form keys whose answers are uploaded files."""
+    return {
+        key
+        for field in (service.form_fields or [])
+        if isinstance(field, dict)
+        and isinstance(field.get("type"), str)
+        and field["type"].strip().lower() in FILE_TYPES
+        and (key := field_key(field)) is not None
+    }
 
 
 def option_values(field):
@@ -239,7 +251,12 @@ def _validate_multi_select(field, label, value):
 
 
 def _validate_value(field, label, value):
-    field_type = (field.get("type") or "text").strip().lower()
+    raw_type = field.get("type")
+    field_type = (
+        raw_type.strip().lower()
+        if isinstance(raw_type, str)
+        else "text"
+    )
 
     if field_type in SELECT_TYPES:
         return _validate_select(field, label, value)
@@ -269,7 +286,11 @@ def _validate_value(field, label, value):
     return _validate_text(field, label, value)
 
 
-def collect_service_detail_errors(service, service_details):
+def collect_service_detail_errors(
+    service,
+    service_details,
+    uploaded_file_keys=None,
+):
     """Return ``{field_key: [messages]}`` for the submitted answers.
 
     Unknown keys are rejected only when the service declares a form, so
@@ -288,6 +309,7 @@ def collect_service_detail_errors(service, service_details):
     ]
 
     errors = {}
+    uploaded_file_keys = set(uploaded_file_keys or ())
 
     def add_error(key, message):
         errors.setdefault(key, []).append(message)
@@ -299,11 +321,24 @@ def collect_service_detail_errors(service, service_details):
             continue
 
         label = field_label(field, key)
+        field_type = (field.get("type") or "text").strip().lower()
+        is_file_field = field_type in FILE_TYPES
 
-        if field.get("required", True) and is_missing(
-            service_details.get(key)
+        has_uploaded_file = key in uploaded_file_keys
+        answer = service_details.get(key)
+        if is_file_field and not has_uploaded_file and not is_missing(answer):
+            add_error(key, f"Upload a file for {label}.")
+            continue
+
+        if (
+            field.get("required", True)
+            and not has_uploaded_file
+            and is_missing(answer)
         ):
             add_error(key, f"{label} is required.")
+            continue
+
+        if is_file_field:
             continue
 
         if key not in service_details:

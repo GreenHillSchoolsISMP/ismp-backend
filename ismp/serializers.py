@@ -1,5 +1,6 @@
 
 import logging
+from pathlib import PurePosixPath
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -41,7 +42,11 @@ from ismp.models import (
     UserProfile,
     UserSession,
 )
-from ismp.serviceformvalidation import collect_service_detail_errors
+from ismp.serviceformvalidation import (
+    collect_service_detail_errors,
+    field_key,
+    file_field_keys,
+)
 from ismp.sla_config import load_calendar
 from ismp.sla_display import requester_sla_fields, sla_display_fields
 from ismp.sla_service import start_service_clock
@@ -506,6 +511,7 @@ class TicketSerializer(serializers.ModelSerializer):
         source="attachments.count",
         read_only=True,
     )
+    attachment_details = serializers.SerializerMethodField()
 
     class Meta:
         model = ServiceRequest
@@ -531,6 +537,7 @@ class TicketSerializer(serializers.ModelSerializer):
             "service_details",
             "attachments",
             "attachment_count",
+            "attachment_details",
             "deleted_at",
             "createdAt",
             "updatedAt",
@@ -551,12 +558,6 @@ class TicketSerializer(serializers.ModelSerializer):
         ]
 
     def validate_attachments(self, files):
-        try:
-            validate_attachment_count(files)
-            validate_total_attachment_size(files)
-        except ValidationError as error:
-            raise serializers.ValidationError(error.messages) from error
-
         for uploaded_file in files:
             try:
                 validate_file(uploaded_file)
@@ -575,6 +576,19 @@ class TicketSerializer(serializers.ModelSerializer):
 
         return files
 
+    def get_attachment_details(self, ticket):
+        return [
+            {
+                "id": attachment.pk,
+                "original_name": attachment.original_name,
+                "content_type": attachment.content_type,
+                "size": attachment.size,
+                "form_field_key": attachment.form_field_key,
+                "created_at": attachment.created_at,
+            }
+            for attachment in ticket.attachments.order_by("created_at", "pk")
+        ]
+
     def to_representation(self, instance):
         data = super().to_representation(instance)
         if not self.context.get("include_sla"):
@@ -591,7 +605,23 @@ class TicketSerializer(serializers.ModelSerializer):
         return data
 
     def create(self, validated_data):
-        uploaded_files = validated_data.pop("attachments", [])
+        validated_data.pop("attachments", [])
+        generic_files = self.context.get(
+            "generic_attachments",
+            [],
+        )
+        field_attachments = self.context.get(
+            "resolved_field_attachments",
+            {},
+        )
+        uploaded_files = [
+            (uploaded_file, "")
+            for uploaded_file in generic_files
+        ] + [
+            (uploaded_file, key)
+            for key, files in field_attachments.items()
+            for uploaded_file in files
+        ]
 
         # Supporting documents are only accepted for service requests.
         ticket_type = validated_data.get("ticket_type")
@@ -640,7 +670,7 @@ class TicketSerializer(serializers.ModelSerializer):
                 ticket = ServiceRequest.objects.create(**validated_data)
                 record_status_history_started("service", ticket)
 
-                for uploaded_file in uploaded_files:
+                for uploaded_file, form_field_key_value in uploaded_files:
                     original_name = (
                         uploaded_file.name.replace("\\", "/").rsplit("/", 1)[-1]
                     )[:255]
@@ -650,6 +680,7 @@ class TicketSerializer(serializers.ModelSerializer):
                         original_name=original_name,
                         content_type=uploaded_file.content_type,
                         size=uploaded_file.size,
+                        form_field_key=form_field_key_value,
                     )
                     attachment.file.save(
                         uploaded_file.name,
@@ -734,9 +765,142 @@ class TicketSerializer(serializers.ModelSerializer):
                     }
                 )
 
+            service_details = attrs.get("service_details")
+            if service_details is None:
+                service_details = {}
+            if not isinstance(service_details, dict):
+                raise serializers.ValidationError(
+                    {
+                        "service_details": {
+                            "detail": [
+                                "Send the service details as an object."
+                            ]
+                        }
+                    }
+                )
+            field_attachments = self.context.get("field_attachments") or {}
+            declared_fields = [
+                field
+                for field in (service.form_fields or [])
+                if isinstance(field, dict)
+            ]
+            declared_keys = {
+                key
+                for field in declared_fields
+                if (key := field_key(field)) is not None
+            }
+            valid_file_keys = file_field_keys(service)
+            attachment_errors = {}
+            resolved_field_attachments = {}
+
+            for key, files in field_attachments.items():
+                if key not in declared_keys:
+                    attachment_errors[key] = [
+                        "This field is not part of the selected service form."
+                    ]
+                elif key not in valid_file_keys:
+                    attachment_errors[key] = [
+                        "This service form field does not accept files."
+                    ]
+                else:
+                    resolved_field_attachments[key] = list(files)
+
+            if attachment_errors:
+                raise serializers.ValidationError(
+                    {"field_attachments": attachment_errors}
+                )
+
+            for key, files in resolved_field_attachments.items():
+                for uploaded_file in files:
+                    try:
+                        validate_file(uploaded_file)
+                    except ValidationError as error:
+                        attachment_errors.setdefault(key, []).extend(
+                            error.messages
+                        )
+
+            generic_files = list(attrs.get("attachments") or [])
+            file_fields = {
+                field_key(field): field
+                for field in declared_fields
+                if field_key(field) in valid_file_keys
+            }
+            legacy_claims = {}
+            generic_by_name = {}
+
+            def basename(value):
+                return PurePosixPath(
+                    str(value or "").replace("\\", "/")
+                ).name.casefold()
+
+            for uploaded_file in generic_files:
+                generic_by_name.setdefault(
+                    basename(uploaded_file.name),
+                    [],
+                ).append(uploaded_file)
+
+            for key, field in file_fields.items():
+                answer = service_details.get(key)
+                if (
+                    key not in resolved_field_attachments
+                    and isinstance(answer, str)
+                    and answer.strip()
+                ):
+                    legacy_claims.setdefault(
+                        basename(answer),
+                        [],
+                    ).append(key)
+
+            matched_generic_ids = set()
+            for name, keys in legacy_claims.items():
+                matching_files = generic_by_name.get(name, [])
+                if len(keys) == 1 and len(matching_files) == 1:
+                    key = keys[0]
+                    resolved_field_attachments.setdefault(key, []).append(
+                        matching_files[0]
+                    )
+                    matched_generic_ids.add(id(matching_files[0]))
+
+            unmatched_generic_files = [
+                uploaded_file
+                for uploaded_file in generic_files
+                if id(uploaded_file) not in matched_generic_ids
+            ]
+            all_files = unmatched_generic_files + [
+                uploaded_file
+                for files in resolved_field_attachments.values()
+                for uploaded_file in files
+            ]
+            try:
+                validate_attachment_count(all_files)
+                validate_total_attachment_size(all_files)
+            except ValidationError as error:
+                attachment_errors.setdefault("attachments", []).extend(
+                    error.messages
+                )
+
+            if attachment_errors:
+                raise serializers.ValidationError(
+                    {"field_attachments": attachment_errors}
+                )
+
+            for key, files in resolved_field_attachments.items():
+                field = file_fields[key]
+                answer = service_details.get(key)
+                if not answer:
+                    names = [uploaded_file.name for uploaded_file in files]
+                    service_details[key] = names[0] if len(names) == 1 else names
+
+            attrs["service_details"] = service_details
+            self.context["resolved_field_attachments"] = (
+                resolved_field_attachments
+            )
+            self.context["generic_attachments"] = unmatched_generic_files
+
             detail_errors = collect_service_detail_errors(
                 service,
-                attrs.get("service_details") or {},
+                service_details,
+                uploaded_file_keys=resolved_field_attachments.keys(),
             )
             if detail_errors:
                 raise serializers.ValidationError(
