@@ -37,6 +37,11 @@ from ismp.ticket_assignment import (
     ReassignTicketView,
     SelfAssignTicketView,
 )
+from ismp.ticket_attachments import (
+    TicketAttachmentDownloadLinkView,
+    TicketAttachmentDownloadView,
+    TicketAttachmentListUploadView,
+)
 from ismp.ticket_export import TicketExportView
 from ismp.ticket_priority import TicketPriorityChangeView
 from ismp.ticket_progress import TicketProgressDetailsView
@@ -64,11 +69,6 @@ from ismp.views import (
 from ismp.work_notes import TicketWorkNoteView
 
 from . import views
-from ismp.ticket_attachments import (
-    TicketAttachmentDownloadLinkView,
-    TicketAttachmentDownloadView,
-    TicketAttachmentListUploadView,
-)
 
 urlpatterns = [
     path(

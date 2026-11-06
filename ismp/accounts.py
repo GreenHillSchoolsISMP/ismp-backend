@@ -7,8 +7,8 @@ notifications. Everything the profile, settings, notifications and bin screens
 need therefore has a real backend row to read back.
 """
 
-from django.contrib.auth import get_user_model
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import NotAuthenticated

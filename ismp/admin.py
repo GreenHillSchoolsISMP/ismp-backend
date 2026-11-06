@@ -15,7 +15,6 @@ from ismp.audit import (
     record_status_history_started,
     validate_status_transition_reason,
 )
-from ismp.ticket_status import KIND_INCIDENT, notify_requester
 from ismp.campus_queue import ROLE_OFFICER
 from ismp.models import (
     AppInfo,
@@ -40,6 +39,7 @@ from ismp.models import (
     UserProfile,
     UserSession,
 )
+from ismp.ticket_status import KIND_INCIDENT, notify_requester
 
 
 class IncidentAdminForm(forms.ModelForm):

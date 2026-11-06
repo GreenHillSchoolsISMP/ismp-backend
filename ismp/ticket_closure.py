@@ -10,7 +10,6 @@ caller gets there second does nothing.
 """
 
 import logging
-from datetime import timedelta
 
 from django.conf import settings
 from django.db import transaction
@@ -32,7 +31,7 @@ from ismp.ticket_closure_info import (
     RESOLVED,
     closure_deadline,
 )
-from ismp.ticket_status import KIND_INCIDENT, KIND_SERVICE, UPDATED_FIELD
+from ismp.ticket_status import KIND_INCIDENT, UPDATED_FIELD
 
 logger = logging.getLogger(__name__)
 
