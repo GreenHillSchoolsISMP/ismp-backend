@@ -50,6 +50,11 @@ logger = logging.getLogger(__name__)
 
 
 class DepartmentSerializer(serializers.ModelSerializer):
+    assignment_method = serializers.ChoiceField(
+        choices=Department.ASSIGNMENT_METHOD_CHOICES,
+        read_only=True,
+    )
+
     class Meta:
         model = Department
         fields = [
@@ -59,7 +64,16 @@ class DepartmentSerializer(serializers.ModelSerializer):
             "tagline",
             "description",
             "about",
+            "assignment_method",
         ]
+
+
+class DepartmentAssignmentMethodSerializer(serializers.Serializer):
+    department_id = serializers.IntegerField(read_only=True)
+    department_name = serializers.CharField(read_only=True)
+    assignment_method = serializers.ChoiceField(
+        choices=Department.ASSIGNMENT_METHOD_CHOICES,
+    )
 
 
 class ServiceCategorySerializer(serializers.ModelSerializer):
