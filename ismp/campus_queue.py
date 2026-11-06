@@ -37,6 +37,7 @@ from ismp.models import (
 from ismp.oidc_auth import ISMPBearerRequired
 from ismp.sla_config import load_calendar
 from ismp.sla_display import sla_display_fields
+from ismp.ticket_closure_info import annotate_reopened, closure_fields
 from ismp.ticket_state import (
     STATE_ORDER,
     get_state,
@@ -255,6 +256,16 @@ def _parse_suggested(params):
         )
     return value
 
+def _parse_reopened(params):
+    raw = (params.get("reopened") or "").strip().lower()
+    if not raw:
+        return None
+    if raw not in {"true", "false"}:
+        raise ValidationError(
+            {"reopened": ["Unsupported value. Allowed: true, false."]}
+        )
+    return raw == "true"
+
 def _parse_statuses(params):
     """Combine the raw ``status`` filter with the display ``state`` filter."""
 
@@ -268,7 +279,7 @@ def _parse_statuses(params):
         return from_states
     return statuses & from_states
 
-def parse_queue_params(query_params, user=None):
+def parse_queue_params(query_params, user=None,):
     """Validate the query string. Unknown parameters are ignored."""
 
     return {
@@ -278,6 +289,7 @@ def parse_queue_params(query_params, user=None):
         "ordering": _parse_ordering(query_params),
         "assigned": _parse_assigned(query_params),
         "suggested": _parse_suggested(query_params),
+        "reopened": _parse_reopened(query_params),
         "user": user,
     }
 
@@ -323,6 +335,9 @@ def _incident_queryset(scope, params, now):
             ),
         )
     ).filter(deleted_at__isnull=True, **scope)
+    queryset = annotate_reopened(queryset, "incident")
+    if params.get("reopened") is not None:
+        queryset = queryset.filter(was_reopened=params["reopened"])
     queryset = _apply_assignment(queryset, params)
 
     if params["statuses"] is not None:
@@ -347,6 +362,9 @@ def _service_queryset(scope, params, now):
     queryset = ServiceRequest.objects.select_related(
         "service", "department", "campus", "requester", "assigned_to__profile"
     ).filter(ticket_type="SERVICE", deleted_at__isnull=True, **scope)
+    queryset = annotate_reopened(queryset, "service")
+    if params.get("reopened") is not None:
+        queryset = queryset.filter(was_reopened=params["reopened"])
     queryset = _apply_assignment(queryset, params)
 
     # Service requests have no priority, so a priority filter excludes them.
@@ -459,6 +477,8 @@ def _serialize_incident(incident, now, viewer_id=None):
         "auto_assigned": incident.auto_assigned,
         "routing_reason": incident.routing_reason,
         **_suggestion_fields(incident, viewer_id),
+        **closure_fields(incident),         
+        "was_reopened": getattr(incident, "was_reopened", False),
         "created_at": incident.created_at,
         "age_days": _age_days(incident.created_at, now),
         "current_escalation_tier": current_tier,
@@ -503,6 +523,8 @@ def _serialize_service(ticket, now, viewer_id=None):
         "auto_assigned": ticket.auto_assigned,
         "routing_reason": ticket.routing_reason,
         **_suggestion_fields(ticket, viewer_id),
+        **closure_fields(ticket),
+        "was_reopened": getattr(ticket, "was_reopened", False),
         "created_at": ticket.createdAt,
         "age_days": _age_days(ticket.createdAt, now),
         "current_escalation_tier": None,

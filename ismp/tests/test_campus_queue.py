@@ -9,7 +9,6 @@ fields, adjust the make_* helpers; nothing below depends on them.
 import itertools
 from datetime import timedelta
 from types import SimpleNamespace
-from ismp.models import SuggestedResolver
 
 import pytest
 from django.contrib.auth import get_user_model
@@ -26,6 +25,7 @@ from ismp.models import (
     Service,
     ServiceRequest,
     Subcategory,
+    SuggestedResolver,
     UserProfile,
 )
 
@@ -376,6 +376,10 @@ def test_incident_and_service_results_share_one_shape(world, officer_client):
         "sla_percent_elapsed",
         "sla_clock",
         "sla_paused",
+        "closure_deadline_at",
+        "closure_reminder_sent_at",
+        "closed_at",
+        "was_reopened",
         "current_escalation_tier",
         "escalation_history",
     }
@@ -986,14 +990,16 @@ def test_unassigned_filter_includes_tickets_that_are_only_tagged(
     resolver = make_user("Campus Action Officer", world.campus_a, world.ict)
     plain = make_incident(world)
     tagged = make_incident(world, assigned_to=resolver, auto_assigned=True)
-    accepted = make_incident(
+    make_incident(
         world,
         assigned_to=resolver,
         auto_assigned=True,
         accepted_at=timezone.now(),
     )
-    claimed = make_incident(
-        world, assigned_to=resolver, accepted_at=timezone.now()
+    make_incident(
+        world,
+        assigned_to=resolver,
+        accepted_at=timezone.now(),
     )
 
     result = numbers(get_queue(officer_client, assigned="unassigned"))

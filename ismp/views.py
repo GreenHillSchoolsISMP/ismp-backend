@@ -3,7 +3,6 @@ import logging
 from datetime import timedelta
 from typing import ClassVar
 
-
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import DatabaseError, IntegrityError, transaction
@@ -48,7 +47,6 @@ from ismp.idempotency import (
     request_fingerprint,
 )
 from ismp.malware_scanning import MalwareScannerUnavailable
-from ismp.ticket_attachments import download_attachment_for_current_user
 from ismp.models import IncidentTitleOption
 from ismp.oidc_auth import (
     ConditionalGreenHillTokenAuthentication,
@@ -67,6 +65,8 @@ from ismp.services import (
 from ismp.sla_clock import start_clock
 from ismp.sla_display import requester_sla_fields
 from ismp.throttles import PublicIncidentThrottle, TrackVerifyThrottle
+from ismp.ticket_attachments import download_attachment_for_current_user
+from ismp.ticket_closure_info import closure_fields
 from ismp.ticket_state import get_state, get_state_label
 from ismp.ticket_status import KIND_INCIDENT, KIND_SERVICE
 from ismp.tracking import generate_tracking_code, proof_matches
@@ -913,6 +913,7 @@ SERVICE_PROGRESS = {
     "IN_PROGRESS": "Your request is being worked on by the service team.",
     "PENDING_PARTS": "Your request is on hold while parts are being sourced.",
     "RESOLVED": "Your request has been fulfilled.",
+    "CLOSED": "Your request has been closed.",
 }
 
 DEFAULT_PROGRESS = "Please contact the service team for an update."
@@ -985,6 +986,7 @@ def _track_incident(ticket_number, viewer = None):
         "priority": incident.priority,
         "sla": incident.sla,
         **requester_sla_fields(incident),
+        **closure_fields(incident),
         "department_name": (
             incident.department.name if incident.department else None
         ),
@@ -1025,6 +1027,7 @@ def _track_service_request(ticket_number, viewer=None):
         "priority": None,
         "sla": None,
         **requester_sla_fields(service_request),
+        **closure_fields(service_request),
         "department_name": (
             service_request.department.name
             if service_request.department
@@ -2041,6 +2044,7 @@ def serialize_bin_incident(incident):
     return {
         "id": incident.ticket_number,
         **requester_sla_fields(incident),
+        **closure_fields(incident),
         "kind": "incident",
         "categoryId": str(incident.department_id or incident.category_id or ""),
         "categoryName": incident.category.name if incident.category_id else "",
@@ -2063,6 +2067,7 @@ def serialize_bin_ticket(ticket):
     return {
         "id": ticket.ticketNumber,
         **requester_sla_fields(ticket),
+        **closure_fields(ticket),
         "kind": "service",
         "categoryId": str(ticket.service.department_id) if ticket.service_id else "",
         "categoryName": ticket.category,

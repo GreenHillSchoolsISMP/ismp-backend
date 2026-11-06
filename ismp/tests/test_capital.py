@@ -14,13 +14,13 @@ def test_nothing_is_capital_without_a_usable_threshold(settings, value):
     settings.CAPITAL_PROCUREMENT_THRESHOLD = value
 
     assert capital_threshold() is None
-    assert is_capital(Decimal("999999999")) is False
+    assert is_capital(Decimal("999999999")) is False # noqa: FURB157
 
 
 def test_the_threshold_is_read_as_a_decimal(settings):
     settings.CAPITAL_PROCUREMENT_THRESHOLD = " 5000000 "
 
-    assert capital_threshold() == Decimal("5000000")
+    assert capital_threshold() == Decimal("5000000") # noqa: FURB157
 
 
 @pytest.mark.parametrize(

@@ -33,7 +33,6 @@ from ismp.models import (
     Incident,
     Notification,
     ServiceRequest,
-   
     TicketAuditEntry,
     UserProfile,
 )

@@ -5,6 +5,7 @@ from ismp.availability import ResolverAvailabilityView
 from ismp.campus_queue import CampusQueueView
 from ismp.capital_approvals import CapitalRequisitionListView
 from ismp.department_report import DepartmentReportView
+from ismp.department_assignment import DepartmentAssignmentMethodView
 from ismp.executive_report import ExecutiveReportView
 from ismp.queue_summary import QueueSummaryView
 from ismp.rca import (
@@ -37,6 +38,11 @@ from ismp.ticket_assignment import (
     ReassignTicketView,
     SelfAssignTicketView,
 )
+from ismp.ticket_attachments import (
+    TicketAttachmentDownloadLinkView,
+    TicketAttachmentDownloadView,
+    TicketAttachmentListUploadView,
+)
 from ismp.ticket_export import TicketExportView
 from ismp.ticket_priority import TicketPriorityChangeView
 from ismp.ticket_progress import TicketProgressDetailsView
@@ -64,11 +70,6 @@ from ismp.views import (
 from ismp.work_notes import TicketWorkNoteView
 
 from . import views
-from ismp.ticket_attachments import (
-    TicketAttachmentDownloadLinkView,
-    TicketAttachmentDownloadView,
-    TicketAttachmentListUploadView,
-)
 
 urlpatterns = [
     path(
@@ -80,6 +81,11 @@ urlpatterns = [
         "departments/<int:pk>/",
         DepartmentDetailView.as_view(),
         name="department-detail",
+    ),
+    path(
+        "departments/<int:pk>/assignment-method/",
+        DepartmentAssignmentMethodView.as_view(),
+        name="department-assignment-method",
     ),
     path(
         "service-categories/",

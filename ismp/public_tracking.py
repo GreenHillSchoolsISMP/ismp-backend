@@ -98,6 +98,8 @@ def public_stage_dates(incident):
 
     if dates["resolved"] is None and incident.resolved_at:
         dates["resolved"] = incident.resolved_at
+    if dates["closed"] is None and incident.closed_at:
+        dates["closed"] = incident.closed_at
     return dates
 
 TITLE_LIMIT = 40

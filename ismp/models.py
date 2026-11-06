@@ -11,6 +11,13 @@ from django.utils import timezone
 
 
 class Department(models.Model):
+    ASSIGNMENT_METHOD_LEAST_LOADED = "LEAST_LOADED"
+    ASSIGNMENT_METHOD_ROUND_ROBIN = "ROUND_ROBIN"
+    ASSIGNMENT_METHOD_CHOICES = (
+        (ASSIGNMENT_METHOD_LEAST_LOADED, "Least loaded"),
+        (ASSIGNMENT_METHOD_ROUND_ROBIN, "Round robin"),
+    )
+
     name = models.CharField(max_length=150, unique=True)
     description = models.TextField(blank=True)
     short_name = models.CharField(max_length=50, blank=True)
@@ -22,6 +29,11 @@ class Department(models.Model):
             "Whether public reports for this department may be submitted "
             "anonymously."
         ),
+    )
+    assignment_method = models.CharField(
+        max_length=20,
+        choices=ASSIGNMENT_METHOD_CHOICES,
+        default=ASSIGNMENT_METHOD_LEAST_LOADED,
     )
 
     class Meta:
@@ -337,6 +349,8 @@ class Incident(models.Model):
     # Set by the ticket status update endpoint (CA-03).
     resolution_summary = models.TextField(blank=True, default="")
     resolved_at = models.DateTimeField(null=True, blank=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+    closure_reminder_sent_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     assigned_to = models.ForeignKey(
@@ -517,6 +531,7 @@ class ServiceRequest(models.Model):
         ("IN_PROGRESS", "In Progress"),
         ("PENDING_PARTS", "Pending Parts"),
         ("RESOLVED", "Resolved"),
+        ("CLOSED", "Closed"),
     )
 
     URGENCY_CHOICES = (
@@ -619,6 +634,8 @@ class ServiceRequest(models.Model):
     # Set by the ticket status update endpoint (CA-03).
     resolution_summary = models.TextField(blank=True, default="")
     resolved_at = models.DateTimeField(null=True, blank=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+    closure_reminder_sent_at = models.DateTimeField(null=True, blank=True)
     createdAt = models.DateTimeField(auto_now_add=True)
     updatedAt = models.DateTimeField(auto_now=True)
     assigned_to = models.ForeignKey(
@@ -983,6 +1000,7 @@ class TicketAuditEntry(models.Model):
     ACTION_PUBLIC_MESSAGE_SENT = "PUBLIC_MESSAGE_SENT"
     ACTION_SLA_ESCALATION_ACKNOWLEDGED = "SLA_ESCALATION_ACKNOWLEDGED"
     ACTION_AUTO_ASSIGNED = "AUTO_ASSIGNED"
+    ACTION_AUTO_CLOSED = "AUTO_CLOSED"
     ACTION_RETURNED_TO_QUEUE = "RETURNED_TO_QUEUE"
     ACTION_TRANSFERRED = "TRANSFERRED"
 
@@ -1159,6 +1177,37 @@ class ResolverAvailability(models.Model):
     def __str__(self):
         state = "available" if self.is_available else "unavailable"
         return f"{self.user.get_username()} ({state})"
+
+
+class DepartmentAssignmentRotation(models.Model):
+    """Last resolver selected for a department and campus round-robin."""
+
+    department = models.ForeignKey(
+        Department,
+        on_delete=models.CASCADE,
+        related_name="assignment_rotations",
+    )
+    campus = models.ForeignKey(
+        Campus,
+        on_delete=models.CASCADE,
+        related_name="department_assignment_rotations",
+    )
+    last_resolver = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        null=True,
+        blank=True,
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["department", "campus"],
+                name="unique_department_campus_assignment_rotation",
+            )
+        ]
 
 
 class SuggestedResolver(models.Model):
