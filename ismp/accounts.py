@@ -298,6 +298,42 @@ def create_status_notification(
         notification.created_at = transition_at
     return notification
 
+def create_closure_reminder_notification(
+    user, ticket_number, title, deadline
+):
+    """Remind a requester that a resolved ticket is about to close."""
+
+    when = timezone.localtime(deadline).strftime("%d %b %Y, %H:%M")
+    return Notification.objects.create(
+        user=user,
+        kind="reminder",
+        title=f"Ticket {ticket_number} will close soon",
+        message=(
+            f'"{title}" was resolved and is waiting for your confirmation. '
+            f"If we do not hear from you it will close automatically on "
+            f"{when}. Reopen it if the problem is not fixed."
+        ),
+        ticket_number=ticket_number or "",
+    )
+
+
+def create_closure_notification(user, ticket_number, title, auto=False):
+    """Tell a requester that their ticket has been closed."""
+
+    if auto:
+        message = (
+            f'"{title}" was closed automatically because we did not hear '
+            "back within 48 hours of it being resolved."
+        )
+    else:
+        message = f'"{title}" is now Closed.'
+    return Notification.objects.create(
+        user=user,
+        kind="ticket",
+        title=f"Ticket {ticket_number} is now Closed",
+        message=message,
+        ticket_number=ticket_number or "",
+    )
 
 def create_sla_escalation_notification(user, escalation):
     """Create one in-app alert per recipient and SLA escalation event."""
