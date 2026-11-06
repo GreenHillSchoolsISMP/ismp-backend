@@ -97,6 +97,7 @@ class DepartmentAdmin(admin.ModelAdmin):
         "name",
         "short_name",
         "tagline",
+        "assignment_method",
     )
 
     search_fields = (
