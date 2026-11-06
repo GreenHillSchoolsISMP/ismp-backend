@@ -6,10 +6,11 @@ the active Campus Action Officers whose profile has the ticket's campus and
 department (set by the authentication team).
 
 Within the pool, officers who marked themselves unavailable, and officers at
-their ticket cap, are skipped. Of the rest, the officer with the fewest
-active tickets is tagged; ties go to the earliest account. Tagging does not
-lock the ticket: it stays unaccepted with ``auto_assigned`` set, so any
-officer in the pool can still take it over.
+their ticket cap, are skipped. The department's configured method chooses
+among the rest: either the least-loaded officer (ties go to the earliest
+account) or the next officer in that campus's persisted rotation. Tagging
+does not lock the ticket: it stays unaccepted with ``auto_assigned`` set, so
+any officer in the pool can still take it over.
 
 If the pool has officers but none can take the ticket, it stays Open and
 unassigned and is suggested for the whole pool. If the pool is empty, it
@@ -18,13 +19,15 @@ stays in the DH-02 default queue.
 
 import logging
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Count, F
 from django.utils import timezone
 
 from ismp.audit import record_audit
 from ismp.campus_queue import ROLE_OFFICER
 from ismp.models import (
+    Department,
+    DepartmentAssignmentRotation,
     Incident,
     Notification,
     ResolverAvailability,
@@ -116,10 +119,10 @@ def _can_take(user_id, load, settings_by_user):
     return row.ticket_cap is None or load < row.ticket_cap
 
 
-def pick_officer(ticket, pool):
-    """Return (officer, active_tickets, eligible, skipped), or None."""
+def eligible_officers(pool):
+    """Return eligible profiles, their workloads, and skipped count."""
     if not pool:
-        return None
+        return [], {}, 0
 
     user_ids = [profile.user_id for profile in pool]
     loads = active_ticket_counts(user_ids)
@@ -132,17 +135,38 @@ def pick_officer(ticket, pool):
         for profile in pool
         if _can_take(profile.user_id, loads[profile.user_id], settings_by_user)
     ]
+    return eligible, loads, len(pool) - len(eligible)
+
+
+def pick_officer(ticket, pool):
+    """Return (officer, active_tickets, eligible, skipped), or None."""
+    eligible, loads, skipped = eligible_officers(pool)
     if not eligible:
         return None
 
     chosen = min(
-        eligible, key=lambda profile: (loads[profile.user_id], profile.user_id)
+        eligible,
+        key=lambda profile: (loads[profile.user_id], profile.user_id),
     )
     return (
         chosen.user,
         loads[chosen.user_id],
         len(eligible),
-        len(pool) - len(eligible),
+        skipped,
+    )
+
+
+def pick_next_officer(pool, last_resolver_id, loads):
+    """Return the next eligible profile after the persisted resolver ID."""
+    if not pool:
+        return None
+    return next(
+        (
+            profile
+            for profile in pool
+            if profile.user_id > (last_resolver_id or 0)
+        ),
+        pool[0],
     )
 
 
@@ -164,6 +188,28 @@ def _reason(ticket, load, eligible, skipped):
             "(unavailable or at their ticket cap)."
         )
     return text
+
+
+def _round_robin_reason(ticket, load, eligible, skipped):
+    place = f"{ticket.campus.name}, {ticket.department.name}"
+    if eligible == 1 and not skipped:
+        text = f"Auto-assigned to the only active officer at {place}."
+    elif eligible == 1:
+        text = f"Auto-assigned to the only officer who can take it at {place}."
+    else:
+        text = (
+            "Auto-assigned in round-robin order "
+            f"({load} active tickets) among {eligible} eligible officers "
+            f"at {place}."
+        )
+    if skipped:
+        plural = "s" if skipped != 1 else ""
+        text += (
+            f" {skipped} other officer{plural} skipped "
+            "(unavailable or at their ticket cap)."
+        )
+    return text
+
 
 def _waiting_reason(ticket, pool_size):
     place = f"{ticket.campus.name}, {ticket.department.name}"
@@ -235,6 +281,64 @@ def _notify_tagged(kind, ticket, officer, pool):
     )
 
 
+def _get_locked_rotation(department_id, campus_id):
+    lookup = {
+        "department_id": department_id,
+        "campus_id": campus_id,
+    }
+    rotation_model = DepartmentAssignmentRotation
+    try:
+        return rotation_model.objects.select_for_update().get(**lookup)
+    except rotation_model.DoesNotExist:
+        try:
+            with transaction.atomic():
+                rotation_model.objects.create(**lookup)
+        except IntegrityError as error:
+            try:
+                return rotation_model.objects.select_for_update().get(
+                    **lookup
+                )
+            except rotation_model.DoesNotExist:
+                raise error
+        return rotation_model.objects.select_for_update().get(**lookup)
+
+
+def _tag_ticket(kind, ticket, model, officer, reason, pool, now):
+    updated = model.objects.filter(
+        pk=ticket.pk,
+        assigned_to__isnull=True,
+    ).update(
+        assigned_to=officer,
+        auto_assigned=True,
+        routing_reason=reason,
+        accepted_at=None,
+        **(
+            {
+                "unpicked_since": now,
+                "unpicked_episode": F("unpicked_episode") + 1,
+            }
+            if kind == KIND_INCIDENT
+            else {}
+        ),
+        **{UPDATED_FIELD[kind]: now},
+    )
+    if not updated:
+        return False
+
+    ticket.refresh_from_db()
+    record_audit(
+        kind,
+        ticket,
+        None,
+        TicketAuditEntry.ACTION_AUTO_ASSIGNED,
+        field="assigned_to",
+        new_value=officer.get_username(),
+        reason=reason,
+    )
+    _notify_tagged(kind, ticket, officer, pool)
+    return True
+
+
 def _leave_unassigned(kind, ticket, pool):
     """Nobody in the pool can take the ticket: keep it open and suggest it."""
     reason = _waiting_reason(ticket, len(pool))
@@ -272,6 +376,60 @@ def _auto_assign(kind, ticket):
         ticket.routing_reason = NO_RESOLVER_REASON
         return None
 
+    assignment_method = Department.objects.values_list(
+        "assignment_method",
+        flat=True,
+    ).get(pk=ticket.department_id)
+    if assignment_method == Department.ASSIGNMENT_METHOD_ROUND_ROBIN:
+        with transaction.atomic():
+            rotation = _get_locked_rotation(
+                ticket.department_id,
+                ticket.campus_id,
+            )
+            pool = list(pool_profiles(ticket))
+            if not pool:
+                model.objects.filter(
+                    pk=ticket.pk,
+                    assigned_to__isnull=True,
+                ).update(routing_reason=NO_RESOLVER_REASON)
+                ticket.routing_reason = NO_RESOLVER_REASON
+                return None
+
+            eligible, loads, skipped = eligible_officers(pool)
+            if not eligible:
+                _leave_unassigned(kind, ticket, pool)
+                return None
+
+            selected = pick_next_officer(
+                eligible,
+                rotation.last_resolver_id,
+                loads,
+            )
+            officer = selected.user
+            reason = _round_robin_reason(
+                ticket,
+                loads[selected.user_id],
+                len(eligible),
+                skipped,
+            )
+            if not _tag_ticket(
+                kind,
+                ticket,
+                model,
+                officer,
+                reason,
+                pool,
+                timezone.now(),
+            ):
+                return None
+
+            rotation.last_resolver = officer
+            rotation.save(update_fields=["last_resolver", "updated_at"])
+            return officer
+
+    if assignment_method != Department.ASSIGNMENT_METHOD_LEAST_LOADED:
+        raise ValueError(f"Unknown department assignment method: {assignment_method}")
+
     picked = pick_officer(ticket, pool)
     if picked is None:
         _leave_unassigned(kind, ticket, pool)
@@ -279,46 +437,24 @@ def _auto_assign(kind, ticket):
 
     officer, load, eligible, skipped = picked
     reason = _reason(ticket, load, eligible, skipped)
-    now = timezone.now()
 
     with transaction.atomic():
-        updated = model.objects.filter(
-            pk=ticket.pk, assigned_to__isnull=True
-        ).update(
-            assigned_to=officer,
-            auto_assigned=True,
-            routing_reason=reason,
-            accepted_at=None,
-            **(
-                {
-                    "unpicked_since": now,
-                    "unpicked_episode": F("unpicked_episode") + 1,
-                }
-                if kind == KIND_INCIDENT
-                else {}
-            ),
-            **{UPDATED_FIELD[kind]: now},
-        )
-        if not updated:
-            return None
-
-        ticket.refresh_from_db()
-        record_audit(
+        if not _tag_ticket(
             kind,
             ticket,
-            None,
-            TicketAuditEntry.ACTION_AUTO_ASSIGNED,
-            field="assigned_to",
-            new_value=officer.get_username(),
-            reason=reason,
-        )
-        _notify_tagged(kind, ticket, officer, pool)
+            model,
+            officer,
+            reason,
+            pool,
+            timezone.now(),
+        ):
+            return None
 
     return officer
 
 
 def auto_assign(kind, ticket):
-    """Tag the least-loaded available officer on a new ticket.
+    """Tag an eligible officer using the department's configured method.
 
     Returns the officer, or None when the ticket stays unassigned. Never
     raises: a failure here must not stop a ticket from being created, so it
