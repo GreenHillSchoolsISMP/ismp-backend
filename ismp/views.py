@@ -87,6 +87,7 @@ from .models import (
     ServiceRequestAttachment,
     SLATarget,
     Subcategory,
+    UserProfile,
     UserSession,
 )
 from .serializers import (
@@ -98,6 +99,7 @@ from .serializers import (
     IncidentSerializer,
     NotificationSerializer,
     PasswordChangeSerializer,
+    ProfileRoleChoiceSerializer,
     PopularDepartmentSerializer,
     PopularDepartmentWriteSerializer,
     RoutingRuleSerializer,
@@ -1588,6 +1590,21 @@ def department_faqs(request):
 
 
 # This view allows users to retrieve their profile information, including account facts, and update their profile settings.
+class ProfileRoleChoicesView(APIView):
+    """Return the role choices available to profile forms."""
+
+    @extend_schema(
+        tags=["Profile"],
+        responses=ProfileRoleChoiceSerializer(many=True),
+    )
+    def get(self, request):
+        choices = [
+            {"value": value, "label": label}
+            for value, label in UserProfile.ROLE_CHOICES
+        ]
+        return Response(ProfileRoleChoiceSerializer(choices, many=True).data)
+
+
 class ProfileView(APIView):
     """The signed-in user's profile together with their account facts."""
 

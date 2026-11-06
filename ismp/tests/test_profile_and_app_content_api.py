@@ -62,6 +62,17 @@ def test_profile_endpoint_returns_identity_and_auth_facts(client):
 
 
 @pytest.mark.django_db
+def test_profile_role_choices_match_model_choices_in_order(client):
+    response = client.get("/api/v1/profile/roles/")
+
+    assert response.status_code == 200
+    assert response.json() == [
+        {"value": value, "label": label}
+        for value, label in UserProfile.ROLE_CHOICES
+    ]
+
+
+@pytest.mark.django_db
 def test_profile_endpoint_persists_updates(client):
     response = client.patch(
         "/api/v1/profile/",

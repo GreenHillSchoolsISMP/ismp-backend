@@ -255,6 +255,11 @@ urlpatterns = [
         name="department-subcategory-list",
     ),
     path(
+        "profile/roles/",
+        views.ProfileRoleChoicesView.as_view(),
+        name="profile-role-choices",
+    ),
+    path(
         "profile/",
         views.ProfileView.as_view(),
         name="profile-detail",

@@ -1005,6 +1005,11 @@ class UserProfileSerializer(serializers.ModelSerializer):
         return (parts[0][0] + parts[-1][0]).upper()
 
 
+class ProfileRoleChoiceSerializer(serializers.Serializer):
+    value = serializers.CharField()
+    label = serializers.CharField()
+
+
 class UserProfileWriteSerializer(serializers.Serializer):
     """Validates the editable part of a profile update."""
 

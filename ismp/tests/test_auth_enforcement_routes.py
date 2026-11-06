@@ -54,6 +54,7 @@ PROTECTED_REQUESTS = [
     ),
     ("GET", "/api/v1/ticket-attachments/download/invalid-token/"),
     ("GET", "/api/v1/profile/"),
+    ("GET", "/api/v1/profile/roles/"),
     ("GET", "/api/v1/profile/settings/"),
     ("GET", "/api/v1/profile/password/"),
     ("GET", "/api/v1/profile/sessions/"),
