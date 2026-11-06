@@ -55,39 +55,39 @@ class ResolvedTicketClosureTests(TestCase):
         UserProfile.objects.create(user=cls.requester, role="Staff")
 
     def make_incident(self, resolved_hours=None, **overrides):
-        fields = dict(
-            requester=self.requester,
-            department=self.department,
-            category=self.category,
-            subcategory=self.subcategory,
-            campus=self.campus,
-            title="Broken light",
-            location="Block A",
-            description="The light is out.",
-            priority="P3",
-            sla="24 hours",
-            ticket_number=f"INC-20261106-{next(self.numbers):04d}",
-            status="RESOLVED",
-            resolution_summary="Replaced the bulb.",
-        )
+        fields = {
+            "requester": self.requester,
+            "department": self.department,
+            "category": self.category,
+            "subcategory": self.subcategory,
+            "campus": self.campus,
+            "title": "Broken light",
+            "location": "Block A",
+            "description": "The light is out.",
+            "priority": "P3",
+            "sla": "24 hours",
+            "ticket_number": f"INC-20261106-{next(self.numbers):04d}",
+            "status": "RESOLVED",
+            "resolution_summary": "Replaced the bulb.",
+        }
         if resolved_hours is not None:
             fields["resolved_at"] = hours_ago(resolved_hours)
         fields.update(overrides)
         return Incident.objects.create(**fields)
 
     def make_service(self, resolved_hours=None, **overrides):
-        fields = dict(
-            ticket_type="SERVICE",
-            status="RESOLVED",
-            requester=self.requester,
-            department=self.department,
-            campus=self.campus,
-            category="Electrical",
-            title="Fit a socket",
-            description="Please fit a socket.",
-            reportedBy="requester",
-            resolution_summary="Socket fitted.",
-        )
+        fields = {
+            "ticket_type": "SERVICE",
+            "status": "RESOLVED",
+            "requester": self.requester,
+            "department": self.department,
+            "campus": self.campus,
+            "category": "Electrical",
+            "title": "Fit a socket",
+            "description": "Please fit a socket.",
+            "reportedBy": "requester",
+            "resolution_summary": "Socket fitted.",
+        }
         if resolved_hours is not None:
             fields["resolved_at"] = hours_ago(resolved_hours)
         fields.update(overrides)
