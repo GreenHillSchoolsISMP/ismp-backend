@@ -150,6 +150,7 @@ def test_requester_gets_incident_progress_details(ticket_progress_data):
             {"stage": "In Progress", "reached": True},
             {"stage": "On Hold", "reached": False},
             {"stage": "Resolved", "reached": False},
+            {"stage": "Closed", "reached": False},
         ],
         "timeline": [
             {
@@ -160,6 +161,11 @@ def test_requester_gets_incident_progress_details(ticket_progress_data):
         ],
         "current_stage_timestamp": None,
         "history_complete": False,
+        "closure_deadline_at": None,
+        "closure_reminder_sent_at": None,
+        "closed_at": None,
+        "closed_by": None,
+        "was_reopened": False,
     }
 
 
@@ -199,6 +205,7 @@ def test_requester_gets_service_request_progress_details(ticket_progress_data):
             {"stage": "In Progress", "reached": False},
             {"stage": "On Hold", "reached": False},
             {"stage": "Resolved", "reached": False},
+            {"stage": "Closed", "reached": False},
         ],
         "timeline": [
             {
@@ -209,6 +216,11 @@ def test_requester_gets_service_request_progress_details(ticket_progress_data):
         ],
         "current_stage_timestamp": data["service_request"].createdAt,
         "history_complete": False,
+        "closure_deadline_at": None,
+        "closure_reminder_sent_at": None,
+        "closed_at": None,
+        "closed_by": None,
+        "was_reopened": False,
     }
 
 
@@ -309,15 +321,17 @@ def test_ticket_progress_endpoint_is_documented(ticket_progress_data):
         ("incident", "PENDING", "On Hold"),
         ("incident", "PENDING_PARTS", "On Hold"),
         ("incident", "RESOLVED", "Resolved"),
-        ("incident", "CLOSED", "Resolved"),
+        ("incident", "CLOSED", "Closed"),
         ("service", "SUBMITTED", "Reported"),
         ("service", "PENDING_APPROVAL", "Reported"),
         ("service", "OPEN", "Reported"),
         ("service", "IN_PROGRESS", "In Progress"),
         ("service", "PENDING_PARTS", "On Hold"),
         ("service", "RESOLVED", "Resolved"),
+        ("service", "CLOSED", "Closed"),
     ],
 )
+
 def test_statuses_map_to_the_confirmed_tracker_stages(
     kind, status_value, stage
 ):
@@ -385,8 +399,11 @@ def test_tracker_preserves_repeated_stage_visits_and_real_timestamps(
         event["timestamp"] for event in response.data["timeline"][1:]
     ] == transition_times
     assert response.data["current_stage_timestamp"] == transition_times[-1]
-    assert all(stage["reached"] for stage in response.data["stages"])
-
+    assert all(
+        stage["reached"]
+        for stage in response.data["stages"]
+        if stage["stage"] != "Closed"
+    )
 
 def test_same_stage_status_change_does_not_duplicate_tracker_stage(
     ticket_progress_data,
@@ -435,3 +452,43 @@ def test_unknown_current_status_does_not_invent_a_tracker_stage(
     assert [event["stage"] for event in response.data["timeline"]] == [
         "Reported"
     ]
+
+def test_closed_service_request_reports_the_closed_stage(
+    ticket_progress_data,
+):
+    data = ticket_progress_data
+    ticket = data["service_request"]
+    record_status_history_started("service", ticket)
+    resolved_at = timezone.now() + timedelta(minutes=1)
+    closed_at = resolved_at + timedelta(minutes=1)
+    record_status_change(
+        "service", ticket, data["assignee"],
+        "SUBMITTED", "RESOLVED", resolved_at,
+    )
+    record_status_change(
+        "service", ticket, None, "RESOLVED", "CLOSED", closed_at
+    )
+    ServiceRequest.objects.filter(pk=ticket.pk).update(status="CLOSED")
+
+    response = get_progress(data["client"], ticket.ticketNumber)
+
+    assert response.status_code == 200
+    assert response.data["status"] == "CLOSED"
+    assert response.data["current_stage"] == "Closed"
+    assert response.data["history_complete"] is True
+    assert [e["stage"] for e in response.data["timeline"]] == [
+        "Reported",
+        "Resolved",
+        "Closed",
+    ]
+    assert response.data["current_stage_timestamp"] == closed_at
+    reached = {
+        stage["stage"]: stage["reached"] for stage in response.data["stages"]
+    }
+    assert reached == {
+        "Reported": True,
+        "In Progress": False,
+        "On Hold": False,
+        "Resolved": True,
+        "Closed": True,
+    }

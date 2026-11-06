@@ -2,7 +2,7 @@
 
 from ismp.models import TicketAuditEntry
 
-STAGES = ("Reported", "In Progress", "On Hold", "Resolved")
+STAGES = ("Reported", "In Progress", "On Hold", "Resolved", "Closed")
 
 STATUS_STAGE = {
     "incident": {
@@ -11,7 +11,7 @@ STATUS_STAGE = {
         "PENDING": "On Hold",
         "PENDING_PARTS": "On Hold",
         "RESOLVED": "Resolved",
-        "CLOSED": "Resolved",
+        "CLOSED": "Closed",
     },
     "service": {
         "SUBMITTED": "Reported",
@@ -20,6 +20,7 @@ STATUS_STAGE = {
         "IN_PROGRESS": "In Progress",
         "PENDING_PARTS": "On Hold",
         "RESOLVED": "Resolved",
+        "CLOSED": "Closed",
     },
 }
 

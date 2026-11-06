@@ -376,6 +376,10 @@ def test_incident_and_service_results_share_one_shape(world, officer_client):
         "sla_percent_elapsed",
         "sla_clock",
         "sla_paused",
+        "closure_deadline_at",
+        "closure_reminder_sent_at",
+        "closed_at",
+        "was_reopened",
         "current_escalation_tier",
         "escalation_history",
     }
