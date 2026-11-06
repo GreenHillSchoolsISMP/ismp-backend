@@ -330,6 +330,8 @@ class Incident(models.Model):
     # Set by the ticket status update endpoint (CA-03).
     resolution_summary = models.TextField(blank=True, default="")
     resolved_at = models.DateTimeField(null=True, blank=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+    closure_reminder_sent_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     assigned_to = models.ForeignKey(
@@ -510,6 +512,7 @@ class ServiceRequest(models.Model):
         ("IN_PROGRESS", "In Progress"),
         ("PENDING_PARTS", "Pending Parts"),
         ("RESOLVED", "Resolved"),
+        ("CLOSED", "Closed"),
     )
 
     URGENCY_CHOICES = (
@@ -612,6 +615,8 @@ class ServiceRequest(models.Model):
     # Set by the ticket status update endpoint (CA-03).
     resolution_summary = models.TextField(blank=True, default="")
     resolved_at = models.DateTimeField(null=True, blank=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+    closure_reminder_sent_at = models.DateTimeField(null=True, blank=True)
     createdAt = models.DateTimeField(auto_now_add=True)
     updatedAt = models.DateTimeField(auto_now=True)
     assigned_to = models.ForeignKey(
@@ -967,6 +972,7 @@ class TicketAuditEntry(models.Model):
     ACTION_PUBLIC_MESSAGE_SENT = "PUBLIC_MESSAGE_SENT"
     ACTION_SLA_ESCALATION_ACKNOWLEDGED = "SLA_ESCALATION_ACKNOWLEDGED"
     ACTION_AUTO_ASSIGNED = "AUTO_ASSIGNED"
+    ACTION_AUTO_CLOSED = "AUTO_CLOSED"
     ACTION_RETURNED_TO_QUEUE = "RETURNED_TO_QUEUE"
     ACTION_TRANSFERRED = "TRANSFERRED"
 
