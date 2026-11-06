@@ -8,6 +8,7 @@ from rest_framework import exceptions
 from rest_framework.request import Request
 from rest_framework.test import APIClient, APIRequestFactory
 
+from ismp.accounts import DEMO_USERNAME, current_user
 from ismp.models import Campus, Department, UserProfile
 from ismp.oidc_auth import (
     GreenHillTokenAuthentication,
@@ -193,6 +194,21 @@ class AuthenticationSwitchTests(TestCase):
         request.user = AnonymousUser()
         request.auth = auth
         return request
+
+    @override_settings(ISMP_AUTH_ENFORCED=False)
+    def test_current_user_uses_demo_account_when_auth_is_not_enforced(self):
+        user = current_user(self._request())
+
+        self.assertEqual(user.username, DEMO_USERNAME)
+
+    @override_settings(ISMP_AUTH_ENFORCED=True)
+    def test_current_user_rejects_anonymous_user_without_demo_fallback(self):
+        with self.assertRaises(exceptions.NotAuthenticated):
+            current_user(self._request())
+
+        self.assertFalse(
+            get_user_model().objects.filter(username=DEMO_USERNAME).exists()
+        )
 
     @override_settings(ISMP_AUTH_ENFORCED=False)
     def test_authentication_requirement_is_disabled_by_default(self):
