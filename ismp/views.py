@@ -69,7 +69,11 @@ from ismp.ticket_attachments import download_attachment_for_current_user
 from ismp.ticket_closure_info import closure_fields
 from ismp.ticket_state import get_state, get_state_label
 from ismp.ticket_status import KIND_INCIDENT, KIND_SERVICE
-from ismp.tracking import generate_tracking_code, proof_matches
+from ismp.tracking import (
+    TRACK_FAILED,
+    generate_tracking_code,
+    verify_incident_proof,
+)
 
 from .models import (
     Campus,
@@ -1068,17 +1072,6 @@ def track_ticket(request, ticket_number):
         status=status.HTTP_404_NOT_FOUND,
     )
 
-MAX_TRACK_ATTEMPTS = 5
-TRACK_LOCK_MINUTES = 15
-TRACK_FAILED = {
-    "error": "We could not verify those details. "
-    "Check your ticket number and try again."
-}
-TRACK_LOCKED = {
-    "error": "Too many failed attempts. Please try again in 15 minutes."
-}
-
-
 @extend_schema(
     operation_id="verify_and_track_ticket",
     tags=["Tickets"],
@@ -1109,40 +1102,15 @@ def verify_and_track_ticket(request):
             # to find out which ticket numbers exist.
             return Response(TRACK_FAILED, status=status.HTTP_403_FORBIDDEN)
 
-        now = timezone.now()
-        if incident.track_locked_until and incident.track_locked_until > now:
-            return Response(
-                TRACK_LOCKED, status=status.HTTP_429_TOO_MANY_REQUESTS
-            )
-
-        if proof_matches(incident, proof):
-            if incident.track_failed_attempts or incident.track_locked_until:
-                incident.track_failed_attempts = 0
-                incident.track_locked_until = None
-                incident.save(
-                    update_fields=["track_failed_attempts", "track_locked_until"]
-                )
+        proof_status, proof_response = verify_incident_proof(
+            incident, proof
+        )
+        if proof_status is None:
             payload = _track_incident(ticket_number, request.user)
             payload.update(public_progress(incident))
             payload["title"] = public_title(incident)
             return Response(payload)
-
-        incident.track_failed_attempts += 1
-        locked = incident.track_failed_attempts >= MAX_TRACK_ATTEMPTS
-        if locked:
-            incident.track_locked_until = now + timedelta(
-                minutes=TRACK_LOCK_MINUTES
-            )
-            incident.track_failed_attempts = 0
-        # update_fields keeps `updated_at` untouched, so failed guesses do not
-        # change the "last updated" time the reporter sees.
-        incident.save(
-            update_fields=["track_failed_attempts", "track_locked_until"]
-        )
-
-    if locked:
-        return Response(TRACK_LOCKED, status=status.HTTP_429_TOO_MANY_REQUESTS)
-    return Response(TRACK_FAILED, status=status.HTTP_403_FORBIDDEN)
+        return Response(proof_response, status=proof_status)
 
 '''
 This view allows administrators to retrieve the details of a specific incident by its ticket number.
