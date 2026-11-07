@@ -39,6 +39,7 @@ from ismp.models import (
 from ismp.oidc_auth import ISMPBearerRequired
 from ismp.sla_clock import transition_clock
 from ismp.sla_service import transition_service_clock
+from ismp.ticket_closure_info import closure_deadline
 
 # Widen this set if supervisors or administrators should update tickets too.
 STATUS_UPDATE_ROLES = {ROLE_OFFICER}
@@ -414,6 +415,7 @@ class TicketStatusUpdateView(APIView):
                 "status_label": STATUS_LABELS[new_status],
                 "resolution_summary": ticket.resolution_summary,
                 "resolved_at": ticket.resolved_at,
+                "closure_deadline_at": closure_deadline(ticket),
                 "last_updated": getattr(ticket, UPDATED_FIELD[kind]),
             }
         )
