@@ -1,0 +1,592 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
+import pytest
+from django.contrib.auth import get_user_model
+from django.db import close_old_connections, connection
+from django.urls import reverse
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from ismp.audit import record_status_change
+from ismp.models import (
+    Campus,
+    Category,
+    Department,
+    Incident,
+    Notification,
+    ServiceRequest,
+    Subcategory,
+    TicketAuditEntry,
+    UserProfile,
+)
+
+User = get_user_model()
+REOPEN_REASON = "The leaking pipe is still causing water damage."
+
+
+@pytest.fixture
+def requester_action_tickets(db):
+    department = Department.objects.create(name="Requester Actions")
+    campus = Campus.objects.create(name="Requester Actions Campus")
+    category = Category.objects.create(
+        department=department, name="Requester Actions Category"
+    )
+    subcategory = Subcategory.objects.create(
+        category=category,
+        name="Requester Actions Subcategory",
+        priority="P2",
+        sla="8 hours",
+    )
+    requester = User.objects.create_user(
+        username="requester-actions-owner", password="test-password"
+    )
+    UserProfile.objects.create(user=requester, role="Staff")
+    other_requester = User.objects.create_user(
+        username="requester-actions-other", password="test-password"
+    )
+    resolver = User.objects.create_user(
+        username="requester-actions-resolver", password="test-password"
+    )
+    UserProfile.objects.create(
+        user=resolver,
+        role="Campus Action Officer",
+        campus=campus,
+        department=department,
+    )
+    resolved_at = timezone.now()
+    incident = Incident.objects.create(
+        requester=requester,
+        assigned_to=resolver,
+        accepted_at=resolved_at,
+        department=department,
+        category=category,
+        subcategory=subcategory,
+        campus=campus,
+        title="Leaking pipe",
+        location="Block A",
+        description="A pipe is leaking.",
+        priority="P2",
+        sla="8 hours",
+        ticket_number="INC-ACTION-0001",
+        status="RESOLVED",
+        resolution_summary="Repaired the pipe.",
+        resolved_at=resolved_at,
+    )
+    service_request = ServiceRequest.objects.create(
+        requester=requester,
+        assigned_to=resolver,
+        accepted_at=resolved_at,
+        department=department,
+        campus=campus,
+        category="Pipe repair",
+        title="Repair the pipe",
+        service_location="Block A",
+        description="A pipe is leaking.",
+        urgency="HIGH",
+        reportedBy="Requester",
+        ticketNumber="REQ-ACTION-0001",
+        ticket_type="SERVICE",
+        status="RESOLVED",
+        resolution_summary="Repaired the pipe.",
+        resolved_at=resolved_at,
+    )
+    return {
+        "department": department,
+        "campus": campus,
+        "requester": requester,
+        "other_requester": other_requester,
+        "resolver": resolver,
+        "incident": incident,
+        "service_request": service_request,
+    }
+
+
+def action_url(action, ticket):
+    number = (
+        ticket.ticket_number
+        if isinstance(ticket, Incident)
+        else ticket.ticketNumber
+    )
+    return reverse(f"ticket-{action}", args=[number])
+
+
+def requester_client(user):
+    client = APIClient()
+    client.force_authenticate(user)
+    return client
+
+
+@pytest.mark.parametrize("ticket_key", ["incident", "service_request"])
+def test_requester_can_confirm_owned_resolved_tickets(
+    requester_action_tickets, ticket_key
+):
+    data = requester_action_tickets
+    ticket = data[ticket_key]
+
+    response = requester_client(data["requester"]).post(
+        action_url("confirm", ticket), {}, format="json"
+    )
+
+    assert response.status_code == 200
+    ticket.refresh_from_db()
+    assert ticket.status == "CLOSED"
+    assert ticket.closed_at is not None
+    audit_kind = "incident" if isinstance(ticket, Incident) else "service_request"
+    owner_filter = {audit_kind: ticket}
+    confirmed = TicketAuditEntry.objects.get(
+        **owner_filter, action="REQUESTER_CONFIRMED"
+    )
+    assert confirmed.actor == data["requester"]
+    assert (confirmed.old_value, confirmed.new_value) == ("RESOLVED", "CLOSED")
+    assert TicketAuditEntry.objects.filter(
+        **owner_filter,
+        action=TicketAuditEntry.ACTION_STATUS_CHANGED,
+        old_value="RESOLVED",
+        new_value="CLOSED",
+    ).exists()
+    assert Notification.objects.filter(
+        user=data["requester"],
+        ticket_number=(
+            ticket.ticket_number
+            if isinstance(ticket, Incident)
+            else ticket.ticketNumber
+        ),
+    ).count() == 1
+
+
+def test_confirmation_respects_requester_notification_preference(
+    requester_action_tickets,
+):
+    data = requester_action_tickets
+    incident = data["incident"]
+    UserProfile.objects.filter(user=data["requester"]).update(
+        notify_ticket_updates=False
+    )
+
+    response = requester_client(data["requester"]).post(
+        action_url("confirm", incident), {}, format="json"
+    )
+
+    assert response.status_code == 200
+    assert not Notification.objects.filter(
+        user=data["requester"], ticket_number=incident.ticket_number
+    ).exists()
+
+
+@pytest.mark.parametrize("action", ["confirm", "reopen"])
+@pytest.mark.parametrize("ticket_key", ["incident", "service_request"])
+def test_another_user_cannot_perform_requester_actions(
+    requester_action_tickets, action, ticket_key
+):
+    data = requester_action_tickets
+    ticket = data[ticket_key]
+    payload = {"reason": REOPEN_REASON} if action == "reopen" else {}
+
+    response = requester_client(data["other_requester"]).post(
+        action_url(action, ticket), payload, format="json"
+    )
+
+    assert response.status_code == 404
+    ticket.refresh_from_db()
+    assert ticket.status == "RESOLVED"
+
+
+@pytest.mark.parametrize("action", ["confirm", "reopen"])
+@pytest.mark.parametrize("ticket_key", ["incident", "service_request"])
+def test_requester_actions_require_a_live_resolved_ticket(
+    requester_action_tickets, action, ticket_key
+):
+    data = requester_action_tickets
+    ticket = data[ticket_key]
+    ticket.status = "IN_PROGRESS"
+    ticket.save(update_fields=["status"])
+    payload = {"reason": REOPEN_REASON} if action == "reopen" else {}
+
+    response = requester_client(data["requester"]).post(
+        action_url(action, ticket), payload, format="json"
+    )
+
+    assert response.status_code == 409
+
+
+def test_authenticated_unknown_ticket_uses_non_disclosing_not_found(
+    requester_action_tickets,
+):
+    response = requester_client(requester_action_tickets["requester"]).post(
+        reverse("ticket-confirm", args=["INC-ACTION-MISSING"]),
+        {},
+        format="json",
+    )
+
+    assert response.status_code == 404
+    assert response.data == {"detail": "Ticket not found."}
+
+
+@pytest.mark.parametrize("ticket_key", ["incident", "service_request"])
+def test_requester_reopen_records_reason_preserves_summary_and_notifies_resolver(
+    requester_action_tickets, ticket_key
+):
+    data = requester_action_tickets
+    ticket = data[ticket_key]
+    original_resolved_at = ticket.resolved_at
+    number = (
+        ticket.ticket_number
+        if isinstance(ticket, Incident)
+        else ticket.ticketNumber
+    )
+    audit_kind = "incident" if isinstance(ticket, Incident) else "service"
+    record_status_change(
+        audit_kind,
+        ticket,
+        None,
+        "IN_PROGRESS",
+        "RESOLVED",
+        ticket.resolved_at,
+    )
+
+    response = requester_client(data["requester"]).post(
+        action_url("reopen", ticket),
+        {"reason": f"  {REOPEN_REASON}  "},
+        format="json",
+    )
+
+    assert response.status_code == 200
+    ticket.refresh_from_db()
+    assert ticket.status == "IN_PROGRESS"
+    assert ticket.resolved_at == original_resolved_at
+    assert ticket.resolution_summary == "Repaired the pipe."
+    assert ticket.sla_clock_started_at is not None
+    owner_filter = (
+        {"incident": ticket}
+        if isinstance(ticket, Incident)
+        else {"service_request": ticket}
+    )
+    reopened = TicketAuditEntry.objects.get(
+        **owner_filter, action="REQUESTER_REOPENED"
+    )
+    assert reopened.actor == data["requester"]
+    assert reopened.reason == REOPEN_REASON
+    assert (reopened.old_value, reopened.new_value) == (
+        "RESOLVED",
+        "IN_PROGRESS",
+    )
+    assert TicketAuditEntry.objects.filter(
+        **owner_filter,
+        action=TicketAuditEntry.ACTION_STATUS_CHANGED,
+        old_value="RESOLVED",
+        new_value="IN_PROGRESS",
+    ).exists()
+    assert TicketAuditEntry.objects.filter(
+        **owner_filter,
+        action=TicketAuditEntry.ACTION_STATUS_CHANGED,
+        old_value="IN_PROGRESS",
+        new_value="RESOLVED",
+    ).exists()
+    notification = Notification.objects.get(
+        user=data["resolver"], ticket_number=number
+    )
+    assert "reopened" in notification.message.lower()
+    assert REOPEN_REASON in notification.message
+
+    updates = requester_client(data["requester"]).get(
+        reverse("ticket-updates", args=[number])
+    )
+    assert updates.status_code == 200
+    reopen_event = next(
+        event
+        for event in updates.data["timeline"]
+        if event["label"] == "Ticket reopened"
+    )
+    assert REOPEN_REASON in reopen_event["note"]
+
+
+def test_reopening_without_an_assignee_notifies_the_resolver_pool(
+    requester_action_tickets,
+):
+    data = requester_action_tickets
+    incident = data["incident"]
+    incident.assigned_to = None
+    incident.save(update_fields=["assigned_to"])
+
+    response = requester_client(data["requester"]).post(
+        action_url("reopen", incident),
+        {"reason": REOPEN_REASON},
+        format="json",
+    )
+
+    assert response.status_code == 200
+    assert Notification.objects.filter(
+        user=data["resolver"],
+        ticket_number=incident.ticket_number,
+    ).count() == 1
+
+
+def test_reopening_respects_assigned_resolver_notification_preference(
+    requester_action_tickets,
+):
+    data = requester_action_tickets
+    UserProfile.objects.filter(user=data["resolver"]).update(
+        notify_ticket_updates=False
+    )
+
+    response = requester_client(data["requester"]).post(
+        action_url("reopen", data["incident"]),
+        {"reason": REOPEN_REASON},
+        format="json",
+    )
+
+    assert response.status_code == 200
+    assert not Notification.objects.filter(
+        ticket_number=data["incident"].ticket_number
+    ).exists()
+
+
+@pytest.mark.parametrize("payload", [{}, {"reason": "   "}, {"reason": "x" * 2001}])
+def test_reopen_requires_a_trimmed_reason_within_length_limit(
+    requester_action_tickets, payload
+):
+    ticket = requester_action_tickets["incident"]
+
+    response = requester_client(requester_action_tickets["requester"]).post(
+        action_url("reopen", ticket), payload, format="json"
+    )
+
+    assert response.status_code == 400
+    ticket.refresh_from_db()
+    assert ticket.status == "RESOLVED"
+    assert not TicketAuditEntry.objects.filter(
+        incident=ticket, action="REQUESTER_REOPENED"
+    ).exists()
+
+
+@pytest.mark.parametrize("action", ["confirm", "reopen"])
+def test_anonymous_incident_action_requires_valid_ticket_proof(
+    requester_action_tickets, action
+):
+    data = requester_action_tickets
+    incident = data["incident"]
+    incident.requester = None
+    incident.source = "public"
+    incident.tracking_code = "K7M2-9QXA"
+    incident.save(update_fields=["requester", "source", "tracking_code"])
+    payload = {"proof": "wrong"}
+    if action == "reopen":
+        payload["reason"] = REOPEN_REASON
+    client = APIClient()
+
+    rejected = client.post(
+        action_url(action, incident), payload, format="json"
+    )
+    assert rejected.status_code == 403
+    payload["proof"] = "k7m2 9qxa"
+    accepted = client.post(
+        action_url(action, incident), payload, format="json"
+    )
+    assert accepted.status_code == 200
+
+
+def test_anonymous_action_with_missing_proof_is_rejected(
+    requester_action_tickets,
+):
+    incident = requester_action_tickets["incident"]
+    incident.requester = None
+    incident.source = "public"
+    incident.tracking_code = "K7M2-9QXA"
+    incident.save(update_fields=["requester", "source", "tracking_code"])
+
+    response = APIClient().post(
+        action_url("confirm", incident), {}, format="json"
+    )
+
+    assert response.status_code == 403
+    incident.refresh_from_db()
+    assert incident.track_failed_attempts == 1
+
+
+def test_anonymous_action_proof_is_ticket_specific(requester_action_tickets):
+    incident = requester_action_tickets["incident"]
+    incident.requester = None
+    incident.source = "public"
+    incident.tracking_code = "K7M2-9QXA"
+    incident.save(update_fields=["requester", "source", "tracking_code"])
+    other = Incident.objects.create(
+        category=incident.category,
+        subcategory=incident.subcategory,
+        campus=incident.campus,
+        title="Other pipe",
+        location="Block B",
+        description="Another leak.",
+        priority="P2",
+        sla="8 hours",
+        ticket_number="INC-ACTION-0002",
+        source="public",
+        status="RESOLVED",
+        resolved_at=timezone.now(),
+    )
+
+    response = APIClient().post(
+        action_url("confirm", other),
+        {"proof": incident.tracking_code},
+        format="json",
+    )
+
+    assert response.status_code == 403
+    assert response.data == {"error": (
+        "We could not verify those details. "
+        "Check your ticket number and try again."
+    )}
+
+
+def test_anonymous_action_uses_shared_tracking_lockout(
+    requester_action_tickets,
+):
+    incident = requester_action_tickets["incident"]
+    incident.requester = None
+    incident.source = "public"
+    incident.tracking_code = "K7M2-9QXA"
+    incident.save(update_fields=["requester", "source", "tracking_code"])
+    client = APIClient()
+
+    for _ in range(4):
+        response = client.post(
+            action_url("confirm", incident),
+            {"proof": "wrong"},
+            format="json",
+        )
+        assert response.status_code == 403
+    locked = client.post(
+        action_url("confirm", incident),
+        {"proof": "wrong"},
+        format="json",
+    )
+    correct_but_locked = client.post(
+        action_url("confirm", incident),
+        {"proof": incident.tracking_code},
+        format="json",
+    )
+
+    assert locked.status_code == correct_but_locked.status_code == 429
+    incident.refresh_from_db()
+    assert incident.track_locked_until is not None
+    assert incident.status == "RESOLVED"
+
+
+@pytest.mark.parametrize("action", ["confirm", "reopen"])
+def test_anonymous_service_request_actions_are_rejected(
+    requester_action_tickets, action
+):
+    ticket = requester_action_tickets["service_request"]
+    payload = {"proof": "anything"}
+    if action == "reopen":
+        payload["reason"] = REOPEN_REASON
+
+    response = APIClient().post(
+        action_url(action, ticket), payload, format="json"
+    )
+
+    assert response.status_code == 403
+    ticket.refresh_from_db()
+    assert ticket.status == "RESOLVED"
+
+
+def test_action_retry_or_conflicting_action_does_not_duplicate_effects(
+    requester_action_tickets,
+):
+    data = requester_action_tickets
+    incident = data["incident"]
+    client = requester_client(data["requester"])
+
+    first = client.post(action_url("confirm", incident), {}, format="json")
+    second = client.post(action_url("confirm", incident), {}, format="json")
+    reopen = client.post(
+        action_url("reopen", incident),
+        {"reason": REOPEN_REASON},
+        format="json",
+    )
+
+    assert first.status_code == 200
+    assert second.status_code == reopen.status_code == 409
+    assert TicketAuditEntry.objects.filter(
+        incident=incident, action="REQUESTER_CONFIRMED"
+    ).count() == 1
+    assert Notification.objects.filter(
+        ticket_number=incident.ticket_number
+    ).count() == 1
+
+
+def test_public_tracking_timeline_displays_reopen_reason(
+    requester_action_tickets,
+):
+    incident = requester_action_tickets["incident"]
+    incident.requester = None
+    incident.source = "public"
+    incident.tracking_code = "K7M2-9QXA"
+    incident.save(update_fields=["requester", "source", "tracking_code"])
+
+    response = APIClient().post(
+        action_url("reopen", incident),
+        {"proof": incident.tracking_code, "reason": REOPEN_REASON},
+        format="json",
+    )
+    assert response.status_code == 200
+
+    tracked = APIClient().post(
+        reverse("track-verify"),
+        {
+            "ticket_number": incident.ticket_number,
+            "proof": incident.tracking_code,
+        },
+        format="json",
+    )
+    assert tracked.status_code == 200
+    reopened = next(
+        event
+        for event in tracked.data["updates"]
+        if event["label"] == "Reopened by the requester"
+    )
+    assert reopened["note"] == f"Reason: {REOPEN_REASON}"
+
+    unverified = APIClient().get(
+        reverse("track-ticket", args=[incident.ticket_number])
+    )
+    assert unverified.status_code == 403
+    assert REOPEN_REASON not in str(unverified.data)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.skipif(
+    connection.vendor != "postgresql",
+    reason="Row-lock concurrency requires PostgreSQL.",
+)
+def test_confirmation_and_reopening_race_allows_only_one_action(
+    requester_action_tickets,
+):
+    data = requester_action_tickets
+    incident = data["incident"]
+    barrier = Barrier(2)
+
+    def perform(action, payload):
+        close_old_connections()
+        try:
+            client = requester_client(data["requester"])
+            barrier.wait()
+            response = client.post(
+                action_url(action, incident), payload, format="json"
+            )
+            return response.status_code
+        finally:
+            close_old_connections()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(
+            pool.map(
+                lambda item: perform(*item),
+                (
+                    ("confirm", {}),
+                    ("reopen", {"reason": REOPEN_REASON}),
+                ),
+            )
+        )
+
+    assert sorted(results) == [200, 409]

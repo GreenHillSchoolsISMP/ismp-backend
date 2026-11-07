@@ -335,6 +335,21 @@ def create_closure_notification(user, ticket_number, title, auto=False):
         ticket_number=ticket_number or "",
     )
 
+
+def create_reopen_notification(user, ticket_number, title, reason):
+    """Tell a resolver that the requester reopened their ticket."""
+    return Notification.objects.create(
+        user=user,
+        kind="ticket",
+        title=f"Ticket {ticket_number} was reopened",
+        message=(
+            f'"{title}" was reopened by the requester. '
+            f"Reason: {reason}"
+        ),
+        ticket_number=ticket_number or "",
+    )
+
+
 def create_sla_escalation_notification(user, escalation):
     """Create one in-app alert per recipient and SLA escalation event."""
 

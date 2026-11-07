@@ -12,6 +12,7 @@ from rest_framework.views import APIView
 
 from ismp.audit import record_audit
 from ismp.campus_queue import ROLE_OFFICER
+from ismp.ticket_closure_info import ACTION_REQUESTER_REOPENED
 from ismp.oidc_auth import ISMPBearerRequired
 from ismp.models import (
     Incident,
@@ -220,6 +221,11 @@ def _timeline(kind, ticket):
         action=TicketAuditEntry.ACTION_STATUS_CHANGED,
         field="status",
     ).order_by("created_at", "pk")
+    reopen_entries = TicketAuditEntry.objects.filter(
+        **owner_filter,
+        action=ACTION_REQUESTER_REOPENED,
+        field="status",
+    ).order_by("created_at", "pk")
     public_messages = TicketPublicMessage.objects.filter(
         **owner_filter
     ).select_related("author__profile").order_by("created_at", "pk")
@@ -238,6 +244,27 @@ def _timeline(kind, ticket):
         )
         for entry in audit_entries
     ]
+    events.extend(
+        (
+            entry.created_at,
+            "status_change",
+            entry.pk,
+            {
+                "at": entry.created_at,
+                "label": "Ticket reopened",
+                "note": (
+                    "The requester reopened this ticket."
+                    + (
+                        f" Reason: {entry.reason.strip()}"
+                        if entry.reason.strip()
+                        else ""
+                    )
+                ),
+                "type": "status_change",
+            },
+        )
+        for entry in reopen_entries
+    )
     events.extend(
         (
             message.created_at,
