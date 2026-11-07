@@ -6,6 +6,7 @@ app and dates leave this module. Free text from staff (audit `reason`,
 """
 
 from ismp.models import Incident, TicketAuditEntry
+from ismp.ticket_closure_info import ACTION_REQUESTER_REOPENED
 
 STATUS_LABELS = dict(Incident.STATUS_CHOICES)
 
@@ -14,6 +15,7 @@ PUBLIC_ACTION_LABELS = {
     TicketAuditEntry.ACTION_SELF_ASSIGNED: ASSIGNED_LABEL,
     TicketAuditEntry.ACTION_REASSIGNED: ASSIGNED_LABEL,
     TicketAuditEntry.ACTION_ACCEPTED: "Accepted by the technician",
+    ACTION_REQUESTER_REOPENED: "Reopened by the requester",
 }
 
 
@@ -45,7 +47,7 @@ def public_handler(incident):
 
 def public_updates(incident):
     """A timeline of progress, oldest first, with fixed wording only."""
-    events = [("Received", incident.created_at)]
+    events = [("Received", incident.created_at, None)]
     has_resolved_entry = False
 
     for entry in incident.audit_entries.all():
@@ -59,19 +61,28 @@ def public_updates(incident):
             label = PUBLIC_ACTION_LABELS.get(entry.action)
             if label is None:
                 continue  # priority changes, SLA escalations, future actions
-        events.append((label, entry.created_at))
+        note = (
+            f"Reason: {entry.reason.strip()}"
+            if entry.action == ACTION_REQUESTER_REOPENED
+            and entry.reason.strip()
+            else None
+        )
+        events.append((label, entry.created_at, note))
 
     if incident.resolved_at and not has_resolved_entry:
-        events.append(("Resolved", incident.resolved_at))
+        events.append(("Resolved", incident.resolved_at, None))
 
     events.sort(key=lambda event: event[1])
 
     updates = []
-    for label, at in events:
+    for label, at, note in events:
         # Several reassignments in a row read as one "assigned" step.
         if updates and updates[-1]["label"] == label:
             continue
-        updates.append({"label": label, "at": at})
+        update = {"label": label, "at": at}
+        if note is not None:
+            update["note"] = note
+        updates.append(update)
     return updates
 
 STAGE_KEYS = {
