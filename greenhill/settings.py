@@ -235,6 +235,29 @@ REST_FRAMEWORK = {
     },
 }
 
+# Confirmation emails for public reports.
+ISMP_PUBLIC_URL = os.environ.get("ISMP_PUBLIC_URL", "http://localhost:5173")
+
+EMAIL_HOST = os.environ.get("EMAIL_HOST", "")
+EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
+EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "true").strip().lower() in {
+    "1", "true", "yes", "on",
+}
+EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
+DEFAULT_FROM_EMAIL = os.environ.get(
+    "DEFAULT_FROM_EMAIL", "GreenHill ISMP <no-reply@example.com>"
+)
+# Without EMAIL_HOST, emails print to the console instead of being sent, so
+# local work can never email a real person by accident.
+EMAIL_BACKEND = (
+    "django.core.mail.backends.smtp.EmailBackend"
+    if EMAIL_HOST
+    else "django.core.mail.backends.console.EmailBackend"
+)
+# A slow mail server must not hang the report request.
+EMAIL_TIMEOUT = 10
+
 # How long an identical service-request submission counts as a retry rather
 # than a new request, when the client sends no Idempotency-Key header.
 SERVICE_REQUEST_IDEMPOTENCY_WINDOW = int(
