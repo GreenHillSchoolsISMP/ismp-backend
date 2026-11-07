@@ -55,6 +55,7 @@ from ismp.oidc_auth import (
     ISMPStaffWriteRequired,
 )
 from ismp.public_tracking import public_progress, public_title
+from ismp.report_email import send_report_confirmation
 from ismp.serializers import IncidentTitleOptionSerializer
 from ismp.services import (
     determine_priority_and_sla,
@@ -805,6 +806,10 @@ class IncidentSubmissionView(APIView):
         data = IncidentSerializer(incident).data
         if incident.tracking_code:
             data["tracking_code"] = incident.tracking_code
+        if is_public:
+            data["email_sent"] = send_report_confirmation(
+                incident, incident.tracking_code
+            )
         return Response(data, status=status.HTTP_201_CREATED)
 
     def get_permissions(self):

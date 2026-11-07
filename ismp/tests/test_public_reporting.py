@@ -330,3 +330,102 @@ def test_tickets_from_the_old_route_stay_open_to_tracking_by_number(payload):
 
 def test_public_route_only_accepts_post(db):
     assert APIClient().get(URL).status_code == 405
+
+def test_named_reporter_gets_a_confirmation_email(payload, mailoutbox, settings):
+    settings.ISMP_PUBLIC_URL = "https://ismp.example.com"
+    payload.update(
+        reporter_name="Jane Secretname",
+        reporter_email="jane@example.com",
+        consent_given=True,
+        description="UNIQUE-DESCRIPTION-TEXT",
+    )
+
+    response = APIClient().post(URL, payload, format="json")
+
+    assert response.status_code == 201
+    assert response.data["email_sent"] is True
+    assert len(mailoutbox) == 1
+    mail = mailoutbox[0]
+    assert mail.to == ["jane@example.com"]
+    assert response.data["ticket_number"] in mail.subject
+    assert response.data["ticket_number"] in mail.body
+    assert response.data["tracking_code"] in mail.body
+    assert (
+        "https://ismp.example.com/report?ticket="
+        + response.data["ticket_number"]
+    ) in mail.body
+
+
+def test_the_email_never_contains_the_report_text_or_the_name(
+    payload, mailoutbox
+):
+    payload.update(
+        reporter_name="Jane Secretname",
+        reporter_email="jane@example.com",
+        consent_given=True,
+        description="UNIQUE-DESCRIPTION-TEXT",
+    )
+
+    APIClient().post(URL, payload, format="json")
+
+    body = mailoutbox[0].body
+    assert "UNIQUE-DESCRIPTION-TEXT" not in body
+    assert "Secretname" not in body
+
+
+def test_an_anonymous_report_is_never_emailed(payload, mailoutbox):
+    payload.update(is_anonymous=True, reporter_email="jane@example.com")
+
+    response = APIClient().post(URL, payload, format="json")
+
+    assert response.status_code == 201
+    assert response.data["email_sent"] is False
+    assert len(mailoutbox) == 0
+
+
+def test_a_report_without_an_email_sends_nothing(payload, mailoutbox):
+    payload.update(reporter_name="Jane", consent_given=True)
+
+    response = APIClient().post(URL, payload, format="json")
+
+    assert response.status_code == 201
+    assert response.data["email_sent"] is False
+    assert len(mailoutbox) == 0
+
+
+def test_a_failing_mail_server_never_fails_the_report(payload, monkeypatch):
+    import smtplib
+
+    from ismp.models import Incident
+
+    def broken(*args, **kwargs):
+        raise smtplib.SMTPException("mail server down for jane@example.com")
+
+    monkeypatch.setattr("ismp.report_email.send_mail", broken)
+    payload.update(reporter_email="jane@example.com", consent_given=True)
+
+    response = APIClient().post(URL, payload, format="json")
+
+    assert response.status_code == 201
+    assert response.data["email_sent"] is False
+    assert response.data["tracking_code"]
+    assert Incident.objects.filter(
+        ticket_number=response.data["ticket_number"]
+    ).exists()
+
+
+def test_the_logged_in_route_sends_no_email(
+    payload, mailoutbox, django_user_model
+):
+    user = django_user_model.objects.create_user(
+        username="staff.reporter", password="pass12345"
+    )
+    client = APIClient()
+    client.force_authenticate(user=user)
+    payload.update(reporter_email="jane@example.com")
+
+    response = client.post(OLD_URL, payload, format="json")
+
+    assert response.status_code == 201
+    assert "email_sent" not in response.data
+    assert len(mailoutbox) == 0
