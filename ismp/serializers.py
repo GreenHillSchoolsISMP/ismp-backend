@@ -45,6 +45,7 @@ from ismp.serviceformvalidation import collect_service_detail_errors
 from ismp.sla_config import load_calendar
 from ismp.sla_display import requester_sla_fields, sla_display_fields
 from ismp.sla_service import start_service_clock
+from ismp.ticket_closure_info import closure_fields
 
 logger = logging.getLogger(__name__)
 
@@ -275,6 +276,8 @@ class IncidentSerializer(serializers.ModelSerializer):
             "sla_due_at",
             "ticket_number",
             "status",
+            "resolution_summary",
+            "resolved_at",
             "created_at",
             "attachments",
             "attachment_count",
@@ -294,6 +297,8 @@ class IncidentSerializer(serializers.ModelSerializer):
             "attachment_count",
             "consent_at",
             "source",
+            "resolution_summary",
+            "resolved_at",
         ]
 
         extra_kwargs = {
@@ -327,6 +332,7 @@ class IncidentSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        data.update(closure_fields(instance))
         if not self.context.get("include_sla"):
             data.update(requester_sla_fields(instance))
             return data
@@ -491,6 +497,8 @@ class TicketSerializer(serializers.ModelSerializer):
             "ticketNumber",
             "ticket_type",
             "status",
+            "resolution_summary",
+            "resolved_at",
             "service",
             "service_name",
             "requester",
@@ -525,6 +533,8 @@ class TicketSerializer(serializers.ModelSerializer):
             "createdAt",
             "updatedAt",
             "attachment_count",
+            "resolution_summary",
+            "resolved_at",
         ]
 
     def validate_attachments(self, files):
@@ -554,6 +564,7 @@ class TicketSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        data.update(closure_fields(instance))
         if not self.context.get("include_sla"):
             data.update(requester_sla_fields(instance))
             return data
