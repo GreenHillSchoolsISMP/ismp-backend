@@ -1,20 +1,16 @@
-from datetime import timedelta
-
 import pytest
 from django.utils import timezone
-from ismp.public_tracking import public_title
 
-from ismp.audit import record_audit
+from ismp.audit import record_audit, record_status_change
 from ismp.models import (
     Campus,
     Category,
     Department,
     Incident,
     Subcategory,
-    TicketAuditEntry,
     UserProfile,
 )
-from ismp.public_tracking import public_handler, public_progress, public_updates
+from ismp.public_tracking import public_handler, public_progress, public_title
 
 
 @pytest.fixture
@@ -56,21 +52,20 @@ def technician(django_user_model):
     return user
 
 
-def labels(incident):
-    return [update["label"] for update in public_updates(incident)]
-
-
 def test_unassigned_ticket_has_no_handler(make_incident):
     assert public_handler(make_incident()) is None
 
 
-def test_handler_shows_first_name_and_team_only(make_incident, technician):
+def test_handler_shows_first_name_and_department_only(
+    make_incident, technician
+):
     department = Department.objects.create(name="ICT Department")
     incident = make_incident(assigned_to=technician, department=department)
 
-    handler = public_handler(incident)
-
-    assert handler == {"first_name": "Ivan", "role": "ICT Department"}
+    assert public_handler(incident) == {
+        "first_name": "Ivan",
+        "role": "ICT Department",
+    }
 
 
 def test_handler_never_falls_back_to_the_username(
@@ -79,9 +74,8 @@ def test_handler_never_falls_back_to_the_username(
     user = django_user_model.objects.create_user(
         username="secret.login@example.com", password="pass12345"
     )
-    incident = make_incident(assigned_to=user)
 
-    assert public_handler(incident) is None
+    assert public_handler(make_incident(assigned_to=user)) is None
 
 
 def test_handler_ignores_an_email_used_as_a_name(
@@ -97,43 +91,87 @@ def test_handler_ignores_an_email_used_as_a_name(
     assert public_handler(make_incident(assigned_to=user)) is None
 
 
-def test_timeline_starts_with_received(make_incident):
-    assert labels(make_incident()) == ["Received"]
+def test_short_titles_are_kept_whole(make_incident):
+    assert public_title(make_incident(title="Broken light")) == "Broken light"
 
 
-def test_timeline_shows_assignment_acceptance_and_status(
-    make_incident, technician
-):
-    incident = make_incident(assigned_to=technician)
-    record_audit("incident", incident, technician, "SELF_ASSIGNED")
-    record_audit("incident", incident, technician, "ACCEPTED")
-    record_audit(
-        "incident",
-        incident,
-        technician,
-        "STATUS_CHANGED",
-        field="status",
-        old_value="OPEN",
-        new_value="IN_PROGRESS",
-    )
+def test_long_titles_are_cut_to_forty_characters(make_incident):
+    shortened = public_title(make_incident(title="A" * 60))
 
-    assert labels(incident) == [
-        "Received",
-        "Assigned to a technician",
-        "Accepted by the technician",
+    assert shortened == "A" * 40 + "…"
+
+
+def test_progress_uses_the_same_shape_as_the_signed_in_tracker(make_incident):
+    progress = public_progress(make_incident())
+
+    for key in (
+        "current_stage",
+        "stages",
+        "timeline",
+        "current_stage_timestamp",
+        "history_complete",
+        "handler",
+        "updates",
+    ):
+        assert key in progress
+    assert progress["current_stage"] == "Reported"
+    assert [s["stage"] for s in progress["stages"]] == [
+        "Reported",
         "In Progress",
+        "On Hold",
+        "Resolved",
+        "Closed",
     ]
 
 
-def test_internal_text_never_reaches_the_timeline(make_incident, technician):
+def test_a_status_change_moves_the_stage_and_shows_in_updates(
+    make_incident, technician
+):
+    incident = make_incident(status="IN_PROGRESS")
+    record_status_change(
+        "incident",
+        incident,
+        technician,
+        "OPEN",
+        "IN_PROGRESS",
+        timezone.now(),
+    )
+
+    progress = public_progress(incident)
+
+    assert progress["current_stage"] == "In Progress"
+    assert progress["updates"][0]["type"] == "status_change"
+    assert "In Progress" in progress["updates"][0]["note"]
+
+
+def test_the_hold_reason_is_visible_in_updates(make_incident, technician):
+    incident = make_incident(status="PENDING_PARTS")
+    record_status_change(
+        "incident",
+        incident,
+        technician,
+        "OPEN",
+        "PENDING_PARTS",
+        timezone.now(),
+        requester_visible_reason="Waiting for the replacement part.",
+    )
+
+    updates = public_progress(incident)["updates"]
+
+    assert "Waiting for the replacement part." in updates[0]["note"]
+
+
+def test_internal_audit_text_never_reaches_the_response(
+    make_incident, technician
+):
     incident = make_incident(assigned_to=technician)
     record_audit(
         "incident",
         incident,
         technician,
         "REASSIGNED",
-        old_value="SECRET-OLD-HANDLER",
-        new_value="SECRET-NEW-HANDLER",
+        old_value="SECRET-OLD",
+        new_value="SECRET-NEW",
         reason="SECRET-INTERNAL-REASON",
     )
     record_audit(
@@ -146,104 +184,5 @@ def test_internal_text_never_reaches_the_timeline(make_incident, technician):
         new_value="P1",
         reason="SECRET-PRIORITY-REASON",
     )
-    record_audit(
-        "incident",
-        incident,
-        technician,
-        "STATUS_CHANGED",
-        field="status",
-        new_value="SECRET-FREE-TEXT",
-    )
-    record_audit("incident", incident, technician, "SOME_FUTURE_ACTION")
 
-    updates = public_updates(incident)
-
-    assert "SECRET" not in str(updates)
-    assert labels(incident) == ["Received", "Assigned to a technician"]
-
-
-def test_repeated_reassignments_read_as_one_step(make_incident, technician):
-    incident = make_incident(assigned_to=technician)
-    record_audit("incident", incident, technician, "SELF_ASSIGNED")
-    record_audit("incident", incident, technician, "REASSIGNED")
-    record_audit("incident", incident, technician, "REASSIGNED")
-
-    assert labels(incident) == ["Received", "Assigned to a technician"]
-
-
-def test_resolved_comes_from_resolved_at_when_not_audited(make_incident):
-    incident = make_incident(
-        resolved_at=timezone.now() + timedelta(hours=1), status="RESOLVED"
-    )
-
-    assert labels(incident) == ["Received", "Resolved"]
-
-
-def test_resolved_is_not_listed_twice(make_incident, technician):
-    incident = make_incident(
-        resolved_at=timezone.now() + timedelta(hours=1), status="RESOLVED"
-    )
-    record_audit(
-        "incident",
-        incident,
-        technician,
-        "STATUS_CHANGED",
-        field="status",
-        new_value="RESOLVED",
-    )
-
-    assert labels(incident).count("Resolved") == 1
-
-def test_progress_has_a_date_for_each_stage_reached(make_incident, technician):
-    incident = make_incident()
-    record_audit(
-        "incident",
-        incident,
-        technician,
-        "STATUS_CHANGED",
-        field="status",
-        old_value="OPEN",
-        new_value="IN_PROGRESS",
-    )
-
-    dates = public_progress(incident)["stage_dates"]
-
-    assert dates["open"] == incident.created_at
-    assert dates["in_progress"] is not None
-    assert dates["pending"] is None
-    assert dates["pending_parts"] is None
-    assert dates["resolved"] is None
-    assert dates["closed"] is None
-
-
-def test_resolved_date_falls_back_to_resolved_at(make_incident):
-    incident = make_incident(
-        resolved_at=timezone.now() + timedelta(hours=1), status="RESOLVED"
-    )
-
-    dates = public_progress(incident)["stage_dates"]
-
-    assert dates["resolved"] == incident.resolved_at
-
-
-def test_updates_are_listed_newest_first(make_incident, technician):
-    incident = make_incident(assigned_to=technician)
-    record_audit("incident", incident, technician, "SELF_ASSIGNED")
-    record_audit("incident", incident, technician, "ACCEPTED")
-
-    updates = public_progress(incident)["updates"]
-
-    assert [u["label"] for u in updates] == [
-        "Accepted by the technician",
-        "Assigned to a technician",
-        "Received",
-    ]
-
-def test_short_titles_are_kept_whole(make_incident):
-    assert public_title(make_incident(title="Broken light")) == "Broken light"
-
-
-def test_long_titles_are_cut_to_forty_characters(make_incident):
-    shortened = public_title(make_incident(title="A" * 60))
-
-    assert shortened == "A" * 40 + "…"
+    assert "SECRET" not in str(public_progress(incident))

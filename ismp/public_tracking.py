@@ -1,20 +1,14 @@
 """Public-safe pieces of the tracking response.
 
-Everything here is built from a whitelist: only fixed wording written by the
-app and dates leave this module. Free text from staff (audit `reason`,
-`old_value`, work notes) and internal actions never appear.
+Progress and updates reuse the same builders as the signed-in screens, so the
+frontend reads one format. This module adds only the handler and a shortened
+title, both built so that nothing staff typed leaves it.
 """
 
-from ismp.models import Incident, TicketAuditEntry
+from ismp.ticket_progress_tracker import get_tracker_progress
+from ismp.ticket_updates import _timeline
 
-STATUS_LABELS = dict(Incident.STATUS_CHOICES)
-
-ASSIGNED_LABEL = "Assigned to a technician"
-PUBLIC_ACTION_LABELS = {
-    TicketAuditEntry.ACTION_SELF_ASSIGNED: ASSIGNED_LABEL,
-    TicketAuditEntry.ACTION_REASSIGNED: ASSIGNED_LABEL,
-    TicketAuditEntry.ACTION_ACCEPTED: "Accepted by the technician",
-}
+TITLE_LIMIT = 40
 
 
 def _first_name(user):
@@ -32,7 +26,7 @@ def _first_name(user):
 
 
 def public_handler(incident):
-    """Who is handling the ticket: first name and team, or None."""
+    """Who is handling the ticket: first name and department, or None."""
     first_name = _first_name(incident.assigned_to)
     if first_name is None:
         return None
@@ -43,68 +37,6 @@ def public_handler(incident):
     }
 
 
-def public_updates(incident):
-    """A timeline of progress, oldest first, with fixed wording only."""
-    events = [("Received", incident.created_at)]
-    has_resolved_entry = False
-
-    for entry in incident.audit_entries.all():
-        if entry.action == TicketAuditEntry.ACTION_STATUS_CHANGED:
-            label = STATUS_LABELS.get(entry.new_value)
-            if label is None:
-                continue  # free text, not a real status: never shown
-            if entry.new_value == "RESOLVED":
-                has_resolved_entry = True
-        else:
-            label = PUBLIC_ACTION_LABELS.get(entry.action)
-            if label is None:
-                continue  # priority changes, SLA escalations, future actions
-        events.append((label, entry.created_at))
-
-    if incident.resolved_at and not has_resolved_entry:
-        events.append(("Resolved", incident.resolved_at))
-
-    events.sort(key=lambda event: event[1])
-
-    updates = []
-    for label, at in events:
-        # Several reassignments in a row read as one "assigned" step.
-        if updates and updates[-1]["label"] == label:
-            continue
-        updates.append({"label": label, "at": at})
-    return updates
-
-STAGE_KEYS = {
-    "OPEN": "open",
-    "IN_PROGRESS": "in_progress",
-    "PENDING": "pending",
-    "PENDING_PARTS": "pending_parts",
-    "RESOLVED": "resolved",
-    "CLOSED": "closed",
-}
-
-
-def public_stage_dates(incident):
-    """When each stage was first reached, or None if it never was."""
-    dates = {key: None for key in STAGE_KEYS.values()}
-    dates["open"] = incident.created_at
-
-    for entry in incident.audit_entries.all():
-        if entry.action != TicketAuditEntry.ACTION_STATUS_CHANGED:
-            continue
-        key = STAGE_KEYS.get(entry.new_value)
-        if key and dates[key] is None:
-            dates[key] = entry.created_at
-
-    if dates["resolved"] is None and incident.resolved_at:
-        dates["resolved"] = incident.resolved_at
-    if dates["closed"] is None and incident.closed_at:
-        dates["closed"] = incident.closed_at
-    return dates
-
-TITLE_LIMIT = 40
-
-
 def public_title(incident):
     """The title, cut to 40 characters so long free text stays out."""
     title = (incident.title or "").strip()
@@ -112,10 +44,10 @@ def public_title(incident):
         return title
     return title[:TITLE_LIMIT].rstrip() + "…"
 
+
 def public_progress(incident):
     return {
-        "stage_dates": public_stage_dates(incident),
+        **get_tracker_progress("incident", incident),
         "handler": public_handler(incident),
-        # The timeline is built oldest first; the result card wants newest first.
-        "updates": list(reversed(public_updates(incident))),
+        "updates": _timeline("incident", incident),
     }
