@@ -260,14 +260,14 @@ def test_each_anonymous_report_gets_a_different_code(payload):
     assert first.data["tracking_code"] != second.data["tracking_code"]
 
 
-def test_report_with_contact_details_gets_no_tracking_code(payload):
+def test_report_with_contact_details_also_gets_a_tracking_code(payload):
     payload.update(reporter_email="jane@example.com", consent_given=True)
     response = APIClient().post(URL, payload, format="json")
 
     assert response.status_code == 201
-    assert "tracking_code" not in response.data
+    assert response.data["tracking_code"]
     incident = Incident.objects.get(ticket_number=response.data["ticket_number"])
-    assert incident.tracking_code is None
+    assert incident.tracking_code == response.data["tracking_code"]
 
 
 def test_anonymous_report_that_sends_an_email_still_gets_a_code(payload):

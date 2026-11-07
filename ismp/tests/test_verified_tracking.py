@@ -4,8 +4,8 @@ import pytest
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from ismp.models import Campus, Category, Incident, Subcategory,Department,UserProfile
 from ismp.audit import record_audit
+from ismp.models import Campus, Category, Department, Incident, Subcategory, UserProfile
 from ismp.throttles import TrackVerifyThrottle
 
 URL = "/api/v1/tickets/track/verify/"
@@ -315,3 +315,25 @@ def test_verified_response_never_leaks_private_details(
         CODE,
     ):
         assert private not in text
+
+def test_every_proof_works_for_a_named_report(make_incident):
+    incident = make_incident(
+        source="public",
+        tracking_code=CODE,
+        reporter_email="x@example.com",
+        reporter_phone="0700123456",
+    )
+
+    for proof in (CODE, "k7m2 9qxa", "X@Example.com", "+256 700 123 456"):
+        response = post(APIClient(), incident.ticket_number, proof)
+        assert response.status_code == 200
+
+
+def test_an_anonymous_report_can_only_be_tracked_by_its_code(make_incident):
+    incident = make_incident(source="public", tracking_code=CODE)
+
+    assert post(APIClient(), incident.ticket_number, CODE).status_code == 200
+    assert (
+        post(APIClient(), incident.ticket_number, "x@example.com").status_code
+        == 403
+    )

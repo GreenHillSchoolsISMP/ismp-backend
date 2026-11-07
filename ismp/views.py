@@ -762,12 +762,8 @@ class IncidentSubmissionView(APIView):
         )
         is_public = self.public_mode
         consent_given = serializer.validated_data.get("consent_given", False)
-        has_contact_proof = bool(
-            serializer.validated_data.get("reporter_email")
-            or serializer.validated_data.get("reporter_phone")
-        )
-        needs_tracking_code = is_public and not has_contact_proof
-
+        # Every public report gets a tracking code, named or anonymous.
+        needs_tracking_code = is_public
         incident = serializer.save(
             requester=(
                 request.user if request.user.is_authenticated else None

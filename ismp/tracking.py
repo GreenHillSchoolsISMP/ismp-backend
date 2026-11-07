@@ -32,9 +32,16 @@ def _same(a, b):
 
 
 def proof_matches(incident, proof):
-    """True if `proof` shows the caller is the person who made this report."""
-    if incident.tracking_code:
-        return _same(_compact(proof), _compact(incident.tracking_code))
+    """True if `proof` shows the caller is the person who made this report.
+
+    The tracking code, the reporter's email, or the reporter's phone each
+    work on their own. Anonymous reports have no email or phone stored, so
+    for them only the code can match.
+    """
+    if incident.tracking_code and _same(
+        _compact(proof), _compact(incident.tracking_code)
+    ):
+        return True
 
     if incident.reporter_email and _same(
         proof.strip().lower(), incident.reporter_email.strip().lower()
