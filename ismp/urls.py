@@ -46,6 +46,10 @@ from ismp.ticket_attachments import (
 from ismp.ticket_export import TicketExportView
 from ismp.ticket_priority import TicketPriorityChangeView
 from ismp.ticket_progress import TicketProgressDetailsView
+from ismp.requester_ticket_actions import (
+    RequesterTicketConfirmView,
+    RequesterTicketReopenView,
+)
 from ismp.ticket_search import TicketSearchView
 from ismp.ticket_status import TicketStatusUpdateView
 from ismp.ticket_transfer import TicketTransferView
@@ -181,6 +185,16 @@ urlpatterns = [
         "tickets/<str:ticket_number>/updates/",
         TicketUpdatesView.as_view(),
         name="ticket-updates",
+    ),
+    path(
+        "tickets/<str:ticket_number>/confirm/",
+        RequesterTicketConfirmView.as_view(),
+        name="ticket-confirm",
+    ),
+    path(
+        "tickets/<str:ticket_number>/reopen/",
+        RequesterTicketReopenView.as_view(),
+        name="ticket-reopen",
     ),
     path(
         "tickets/<str:ticket_number>/attachments/",
