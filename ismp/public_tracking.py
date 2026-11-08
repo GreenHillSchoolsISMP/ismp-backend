@@ -128,9 +128,29 @@ def public_title(incident):
     return title[:TITLE_LIMIT].rstrip() + "…"
 
 
+def _public_timeline(incident):
+    updates = _timeline("incident", incident)
+    reopen_events = {}
+    for event in public_updates(incident):
+        if event["label"] == "Reopened by the requester":
+            reopen_events.setdefault(event["at"], []).append(event)
+    for update in updates:
+        if update["label"] != "Ticket reopened":
+            continue
+        events_at_time = reopen_events.get(update["at"])
+        if events_at_time:
+            public_event = events_at_time.pop()
+            update["label"] = public_event["label"]
+            if "note" in public_event:
+                update["note"] = public_event["note"]
+            else:
+                update.pop("note", None)
+    return updates
+
+
 def public_progress(incident):
     return {
         **get_tracker_progress("incident", incident),
         "handler": public_handler(incident),
-        "updates": _timeline("incident", incident),
+        "updates": _public_timeline(incident),
     }
