@@ -389,20 +389,56 @@ def session_from_request(request):
     return session
 
 
-def logout_url():
+def _id_token_hint(session):
+    """The session's stored ID token, or "" when there is none to send.
+
+    Must be read *before* ``end_session`` forgets the tokens. The value is a
+    credential while Auth's session lives, so it is returned to the caller
+    only: it is never logged, here or anywhere it is passed on.
+    """
+
+    if session is None or not session.id_token:
+        return ""
+    try:
+        return decrypt_token(session.id_token)
+    except TokenStoreUnavailable:
+        # The stored token cannot be opened (key changed, or corrupt row).
+        # Sign-out still works without a hint; say so without the value.
+        logger.warning(
+            "Signing out without id_token_hint: the stored ID token cannot "
+            "be opened with TOKEN_ENCRYPTION_KEY."
+        )
+        return ""
+
+
+def logout_url(session=None):
     """Where the browser goes after ISMP ends the session.
 
     Auth's sign-out page ends the Auth session and revokes every application's
-    tokens. No token travels in the address: A2 accepts a request that names
-    the client and the allowed redirect address without an ``id_token_hint``.
+    tokens. This is OIDC RP-Initiated Logout: ``id_token_hint`` names the Auth
+    session being ended, ``client_id`` identifies this application,
+    ``post_logout_redirect_uri`` is the registered return address and
+    ``state`` is an opaque value Auth echoes back on that address.
+
+    ``session`` is the session being ended, and must be passed *before*
+    ``end_session`` runs, because that is what forgets the ID token. Without a
+    usable hint (no session, no ID token stored, or a token that cannot be
+    decrypted) the address falls back to ``client_id`` +
+    ``post_logout_redirect_uri`` + ``state``, which Auth accepts.
     """
 
     client_id, _secret = client_credentials()
     query = {}
+    hint = _id_token_hint(session)
+    if hint:
+        query["id_token_hint"] = hint
     if client_id:
         query["client_id"] = client_id
     if settings.SSO_POST_LOGOUT_REDIRECT_URI:
         query["post_logout_redirect_uri"] = settings.SSO_POST_LOGOUT_REDIRECT_URI
+        # Auth echoes ``state`` on the return address, so it is only useful
+        # when there is an address to return to.
+        query["state"] = secrets.token_urlsafe(16)
     if not query:
         return f"{AUTH_ISSUER}/logout/"
     return f"{AUTH_ISSUER}/logout/?{urlencode(query)}"

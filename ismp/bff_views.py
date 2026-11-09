@@ -67,9 +67,12 @@ class SsoLogoutView(APIView):
 
     def post(self, request):
         session = bff.load_session(request.COOKIES.get(bff.cookie_name(), ""))
+        # Build the sign-out address first: it needs the stored ID token, and
+        # end_session is what forgets it.
+        redirect_to = bff.logout_url(session)
         bff.end_session(session, reason="logout", revoke=True)
         response = Response(
-            {"signed_in": False, "logout_url": bff.logout_url()}
+            {"signed_in": False, "logout_url": redirect_to}
         )
         bff.clear_session_cookie(response)
         return response
