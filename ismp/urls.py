@@ -2,6 +2,7 @@
 from django.urls import path
 
 from ismp.availability import ResolverAvailabilityView
+from ismp.bff_views import SsoLogoutView, SsoSessionView
 from ismp.campus_queue import CampusQueueView
 from ismp.capital_approvals import CapitalRequisitionListView
 from ismp.department_report import DepartmentReportView
@@ -483,5 +484,7 @@ urlpatterns = [
         DepartmentReportView.as_view(),
         name="department-report",
     ),
-    path("auth/token/", SsoTokenExchangeView.as_view(), name="sso-token-exchange"),    
+    path("auth/token/", SsoTokenExchangeView.as_view(), name="sso-token-exchange"),
+    path("auth/session/", SsoSessionView.as_view(), name="sso-session"),
+    path("auth/logout/", SsoLogoutView.as_view(), name="sso-logout"),
 ]

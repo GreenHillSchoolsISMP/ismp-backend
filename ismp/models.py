@@ -1278,6 +1278,40 @@ class UserSession(models.Model):
         return f"{self.device} ({self.user.get_username()})"
 
 
+class SsoSession(models.Model):
+    """A signed-in browser, held by ISMP instead of by the browser.
+
+    The Auth access, refresh and ID tokens live in this row (encrypted with
+    TOKEN_ENCRYPTION_KEY) so no token is ever reachable from JavaScript. The
+    browser only carries an opaque random id, and only its hash is stored here
+    so a database dump cannot be replayed as a session.
+    """
+
+    session_hash = models.CharField(max_length=64, unique=True)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="sso_sessions",
+    )
+    access_token = models.TextField(blank=True)
+    refresh_token = models.TextField(blank=True)
+    id_token = models.TextField(blank=True)
+    access_expires_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_seen_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    revocation_reason = models.CharField(max_length=64, blank=True)
+
+    class Meta:
+        verbose_name = "SSO session"
+        verbose_name_plural = "SSO sessions"
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"SSO session #{self.pk} ({self.user.get_username()})"
+
+
 class Notification(models.Model):
     """A notification shown on the Notifications page."""
 
