@@ -1,0 +1,408 @@
+"""Keep GreenHill Auth tokens on the server (backend-for-frontend).
+
+With ISMP_BFF_SESSIONS on, ISMP never hands a token to the browser. The
+code-for-token swap stores the access, refresh and ID tokens encrypted in an
+``SsoSession`` row and returns one opaque session cookie instead. Every later
+request is authenticated with that cookie, and the access token is renewed
+quietly before it expires, so nobody is asked for a password while the Auth
+session is still valid.
+
+Losing the ability to renew ends the session: the next request is anonymous
+again and the frontend sends the user to Auth (``prompt=none`` first).
+"""
+
+import hashlib
+import hmac
+import logging
+import os
+import secrets
+from datetime import timedelta
+from urllib.parse import urlencode
+
+import requests
+from cryptography.fernet import Fernet, InvalidToken
+from django.conf import settings
+from django.db import connection, transaction
+from django.utils import timezone
+
+from ismp.models import SsoSession
+
+logger = logging.getLogger(__name__)
+
+AUTH_ISSUER = os.environ.get(
+    "AUTH_ISSUER",
+    "https://greenhill-auth-backend2.onrender.com/o",
+).rstrip("/")
+
+# How long Auth is given to answer a token, userinfo or revoke call.
+AUTH_TIMEOUT_SECONDS = 10
+
+# Used when Auth does not say how long the access token lasts.
+DEFAULT_ACCESS_TOKEN_SECONDS = 2 * 60 * 60
+
+# Settings are read at call time so tests and management commands can
+# override them; the module-level constants only cover addresses and limits.
+
+
+class TokenStoreUnavailable(RuntimeError):
+    """TOKEN_ENCRYPTION_KEY is missing, or cannot open a stored token."""
+
+
+def sessions_active():
+    """True only when the master switch and the session switch are both on.
+
+    ``ISMP_AUTH_ENFORCED`` is the master switch that turns sign-in enforcement
+    on at all; ``ISMP_BFF_SESSIONS`` chooses *where* the tokens are kept once
+    it is on. Requiring both means a single forgotten flag cannot silently
+    change how ISMP behaves.
+    """
+
+    return bool(settings.ISMP_AUTH_ENFORCED and settings.ISMP_BFF_SESSIONS)
+
+
+def allowed_redirect_uris():
+    raw = os.environ.get("SSO_REDIRECT_URIS", "http://localhost:5173/callback")
+    return {item for item in raw.replace(",", " ").split() if item}
+
+
+def client_credentials():
+    return (
+        os.environ.get("INCIDENT_CLIENT_ID", ""),
+        os.environ.get("INCIDENT_CLIENT_SECRET", ""),
+    )
+
+
+def _fernet():
+    key = settings.TOKEN_ENCRYPTION_KEY
+    if not key:
+        raise TokenStoreUnavailable(
+            "Set TOKEN_ENCRYPTION_KEY to keep Auth tokens on the server."
+        )
+    try:
+        return Fernet(key.encode())
+    except (TypeError, ValueError) as error:
+        raise TokenStoreUnavailable(
+            "TOKEN_ENCRYPTION_KEY is not a valid Fernet key."
+        ) from error
+
+
+def encrypt_token(value):
+    if not value:
+        return ""
+    return _fernet().encrypt(value.encode()).decode()
+
+
+def decrypt_token(value):
+    if not value:
+        return ""
+    try:
+        return _fernet().decrypt(value.encode()).decode()
+    except (InvalidToken, TypeError) as error:
+        raise TokenStoreUnavailable(
+            "A stored Auth token cannot be opened with TOKEN_ENCRYPTION_KEY."
+        ) from error
+
+
+def hash_session_id(raw_id):
+    """Only the hash of the cookie value is stored, never the value itself."""
+
+    key = settings.TOKEN_ENCRYPTION_KEY.encode()
+    return hmac.new(key, raw_id.encode(), hashlib.sha256).hexdigest()
+
+
+def cookie_name():
+    return settings.ISMP_SESSION_COOKIE_NAME
+
+
+def _cookie_options():
+    return {
+        "path": "/",
+        "secure": settings.ISMP_SESSION_COOKIE_SECURE,
+        "httponly": True,
+        "samesite": settings.ISMP_SESSION_COOKIE_SAMESITE,
+    }
+
+
+def set_session_cookie(response, raw_id):
+    response.set_cookie(
+        cookie_name(),
+        raw_id,
+        max_age=settings.ISMP_SESSION_MAX_SECONDS,
+        **_cookie_options(),
+    )
+    return response
+
+
+def clear_session_cookie(response):
+    response.delete_cookie(
+        cookie_name(),
+        path="/",
+        samesite=settings.ISMP_SESSION_COOKIE_SAMESITE,
+    )
+    return response
+
+
+def _access_expiry(expires_in):
+    try:
+        seconds = int(expires_in)
+    except (TypeError, ValueError):
+        seconds = 0
+    if seconds <= 0:
+        seconds = DEFAULT_ACCESS_TOKEN_SECONDS
+    return timezone.now() + timedelta(seconds=seconds)
+
+
+def start_session(user, tokens):
+    """Store the tokens for a freshly signed-in browser.
+
+    Returns ``(raw_id, session)``; only ``raw_id`` ever reaches the browser.
+    """
+
+    access_token = tokens.get("access_token") or ""
+    if not access_token:
+        raise ValueError("Auth returned no access token.")
+
+    raw_id = secrets.token_urlsafe(32)
+    now = timezone.now()
+    session = SsoSession.objects.create(
+        session_hash=hash_session_id(raw_id),
+        user=user,
+        access_token=encrypt_token(access_token),
+        refresh_token=encrypt_token(tokens.get("refresh_token")),
+        id_token=encrypt_token(tokens.get("id_token")),
+        access_expires_at=_access_expiry(tokens.get("expires_in")),
+        last_seen_at=now,
+        expires_at=now
+        + timedelta(seconds=settings.ISMP_SESSION_MAX_SECONDS),
+    )
+    return raw_id, session
+
+
+def _live_session(raw_id):
+    if not raw_id:
+        return None
+    try:
+        session_hash = hash_session_id(raw_id)
+    except TokenStoreUnavailable:
+        return None
+    return (
+        SsoSession.objects.select_related("user")
+        .filter(
+            session_hash=session_hash,
+            revoked_at__isnull=True,
+            expires_at__gt=timezone.now(),
+        )
+        .first()
+    )
+
+
+def load_session(raw_id):
+    """The signed-in session for a cookie value, or None when it has ended."""
+
+    session = _live_session(raw_id)
+    if session is None:
+        return None
+
+    now = timezone.now()
+    idle_limit = timedelta(seconds=settings.ISMP_SESSION_IDLE_SECONDS)
+    if now - session.last_seen_at > idle_limit:
+        end_session(session, reason="idle", revoke=True)
+        return None
+    return session
+
+
+def touch_session(session):
+    """Record activity, at most once a minute to keep writes out of every call."""
+
+    now = timezone.now()
+    if now - session.last_seen_at < timedelta(seconds=60):
+        return
+    SsoSession.objects.filter(pk=session.pk, revoked_at__isnull=True).update(
+        last_seen_at=now
+    )
+    session.last_seen_at = now
+
+
+def renewal_due(session):
+    if not session.refresh_token:
+        return False
+    margin = timedelta(seconds=settings.ISMP_SESSION_RENEW_MARGIN_SECONDS)
+    return session.access_expires_at - margin <= timezone.now()
+
+
+def renew_session(session):
+    """Renew the access token behind a session.
+
+    Returns True while the session can still be used: either nothing was due,
+    or Auth answered with a fresh token. Returns False once the session is over.
+    """
+
+    if not renewal_due(session):
+        return True
+
+    client_id, client_secret = client_credentials()
+    if not client_id or not client_secret:
+        logger.warning("Sign-in is not configured, so sessions cannot renew.")
+        return False
+
+    # One renewal at a time per session: a second worker waits for the lock and
+    # then sees the fresh token, so a rotated refresh token is never replayed.
+    with transaction.atomic():
+        locked = SsoSession.objects.filter(
+            pk=session.pk, revoked_at__isnull=True
+        )
+        if connection.features.has_select_for_update:
+            locked = locked.select_for_update()
+        locked = locked.first()
+        if locked is None:
+            return False
+        if not renewal_due(locked):
+            # Another request renewed it while this one waited for the lock.
+            session.access_token = locked.access_token
+            session.access_expires_at = locked.access_expires_at
+            session.last_seen_at = locked.last_seen_at
+            return True
+
+        try:
+            refresh_token = decrypt_token(locked.refresh_token)
+        except TokenStoreUnavailable:
+            logger.warning("A stored refresh token cannot be opened.")
+            end_session(locked, reason="undecryptable", revoke=False)
+            return False
+
+        try:
+            upstream = requests.post(
+                f"{AUTH_ISSUER}/token/",
+                data={
+                    "grant_type": "refresh_token",
+                    "refresh_token": refresh_token,
+                    "client_id": client_id,
+                    "client_secret": client_secret,
+                },
+                timeout=AUTH_TIMEOUT_SECONDS,
+            )
+        except requests.RequestException:
+            # A network hiccup is not a reason to sign anybody out: keep the
+            # session and let the request try the token it already has.
+            logger.warning("Auth could not be reached to renew a session.")
+            return True
+
+        if upstream.status_code != 200:
+            # invalid_grant: the Auth session ended, or the chain was revoked.
+            end_session(locked, reason="renewal-refused", revoke=False)
+            return False
+
+        try:
+            payload = upstream.json()
+        except ValueError:
+            payload = {}
+        access_token = payload.get("access_token")
+        if not access_token:
+            end_session(locked, reason="renewal-empty", revoke=False)
+            return False
+
+        now = timezone.now()
+        refresh_token_new = payload.get("refresh_token")
+        updates = {
+            "access_token": encrypt_token(access_token),
+            "access_expires_at": _access_expiry(payload.get("expires_in")),
+            "last_seen_at": now,
+        }
+        # Auth rotates the refresh token on every use; keep the newest one.
+        if refresh_token_new:
+            updates["refresh_token"] = encrypt_token(refresh_token_new)
+        id_token = payload.get("id_token")
+        if id_token:
+            updates["id_token"] = encrypt_token(id_token)
+        SsoSession.objects.filter(pk=locked.pk).update(**updates)
+        for field, value in updates.items():
+            setattr(session, field, value)
+        return True
+
+
+def revoke_at_auth(session):
+    """Tell Auth the tokens behind a session must stop working."""
+
+    client_id, client_secret = client_credentials()
+    if not client_id or not client_secret:
+        return False
+
+    revoked = False
+    for field, hint in (
+        ("refresh_token", "refresh_token"),
+        ("access_token", "access_token"),
+    ):
+        try:
+            token = decrypt_token(getattr(session, field))
+        except TokenStoreUnavailable:
+            continue
+        if not token:
+            continue
+        try:
+            requests.post(
+                f"{AUTH_ISSUER}/revoke_token/",
+                data={
+                    "token": token,
+                    "token_type_hint": hint,
+                    "client_id": client_id,
+                    "client_secret": client_secret,
+                },
+                timeout=AUTH_TIMEOUT_SECONDS,
+            )
+        except requests.RequestException:
+            logger.warning("Auth could not be reached to revoke a token.")
+            continue
+        revoked = True
+    return revoked
+
+
+def end_session(session, *, reason="", revoke=True):
+    """End a session, forgetting the tokens it held."""
+
+    if session is None:
+        return
+    if revoke:
+        revoke_at_auth(session)
+    now = timezone.now()
+    SsoSession.objects.filter(pk=session.pk).update(
+        revoked_at=now,
+        revocation_reason=reason[:64],
+        access_token="",
+        refresh_token="",
+        id_token="",
+    )
+    session.revoked_at = now
+
+
+def session_from_request(request):
+    """The session cookie's session, renewed and touched, or None."""
+
+    session = load_session(request.COOKIES.get(cookie_name(), ""))
+    if session is None:
+        return None
+    if not session.user.is_active:
+        end_session(session, reason="inactive", revoke=True)
+        return None
+    if not renew_session(session):
+        return None
+    touch_session(session)
+    return session
+
+
+def logout_url():
+    """Where the browser goes after ISMP ends the session.
+
+    Auth's sign-out page ends the Auth session and revokes every application's
+    tokens. No token travels in the address: A2 accepts a request that names
+    the client and the allowed redirect address without an ``id_token_hint``.
+    """
+
+    client_id, _secret = client_credentials()
+    query = {}
+    if client_id:
+        query["client_id"] = client_id
+    if settings.SSO_POST_LOGOUT_REDIRECT_URI:
+        query["post_logout_redirect_uri"] = settings.SSO_POST_LOGOUT_REDIRECT_URI
+    if not query:
+        return f"{AUTH_ISSUER}/logout/"
+    return f"{AUTH_ISSUER}/logout/?{urlencode(query)}"
