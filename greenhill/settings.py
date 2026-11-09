@@ -296,6 +296,8 @@ REST_FRAMEWORK = {
 
 # Confirmation emails for public reports.
 ISMP_PUBLIC_URL = os.environ.get("ISMP_PUBLIC_URL", "http://localhost:5173")
+# Set to false to stop status-update emails without redeploying.
+ISMP_STATUS_EMAILS = _env_flag("ISMP_STATUS_EMAILS", True)
 
 EMAIL_HOST = os.environ.get("EMAIL_HOST", "")
 EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
