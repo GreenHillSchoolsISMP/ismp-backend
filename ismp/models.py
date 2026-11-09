@@ -1772,3 +1772,26 @@ class RootCauseAnalysis(models.Model):
     def is_locked(self):
         """A signed-off RCA can no longer be changed."""
         return self.status == self.STATUS_SIGNED_OFF
+
+
+class StatusEmailLog(models.Model):
+    """One row per status change we have already handled for email.
+
+    The audit entry is unique here, so the same change can never be emailed
+    twice, even if it is saved or retried twice. ``sent`` says whether the
+    mail server accepted the message.
+    """
+
+    audit_entry = models.OneToOneField(
+        TicketAuditEntry,
+        on_delete=models.CASCADE,
+        related_name="status_email",
+    )
+    incident = models.ForeignKey(
+        Incident,
+        on_delete=models.CASCADE,
+        related_name="status_emails",
+    )
+    status = models.CharField(max_length=30)
+    sent = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)

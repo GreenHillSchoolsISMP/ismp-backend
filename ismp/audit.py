@@ -5,6 +5,7 @@ Entries are append-only: this module only ever creates them. Other stories
 """
 
 from ismp.models import TicketAuditEntry
+from ismp.status_email import notify_status_change
 
 PENDING_PARTS = "PENDING_PARTS"
 MAX_HOLD_REASON_LENGTH = 1000
@@ -103,7 +104,7 @@ def record_status_change(
         new_status,
         requester_visible_reason,
     )
-    return record_audit(
+    entry = record_audit(
         kind,
         ticket,
         actor,
@@ -114,3 +115,5 @@ def record_status_change(
         reason=reason,
         created_at=at,
     )
+    notify_status_change(kind, ticket, entry)
+    return entry
