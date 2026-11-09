@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, urlparse
 
 import requests
 from cryptography.fernet import Fernet
@@ -434,6 +435,7 @@ class RenewalTests(APITestCase):
     ISMP_BFF_SESSIONS=True,
     TOKEN_ENCRYPTION_KEY=TOKEN_KEY,
     ISMP_SESSION_COOKIE_SECURE=True,
+    SSO_POST_LOGOUT_REDIRECT_URI="https://ismp.test/login",
 )
 @patch.dict("os.environ", ENV)
 class LogoutTests(APITestCase):
@@ -442,8 +444,10 @@ class LogoutTests(APITestCase):
         self.user = _user()
         self.client = APIClient(enforce_csrf_checks=True)
 
-    def _sign_in(self):
-        raw_id, session = bff.start_session(self.user, _tokens())
+    def _sign_in(self, **token_overrides):
+        raw_id, session = bff.start_session(
+            self.user, _tokens(**token_overrides)
+        )
         self.client.cookies[COOKIE] = raw_id
         return raw_id, session
 
@@ -451,6 +455,11 @@ class LogoutTests(APITestCase):
         # The session endpoint plants the CSRF cookie the page echoes back.
         self.client.get(reverse("sso-session"))
         return self.client.cookies["csrftoken"].value
+
+    def _logout_query(self, response):
+        parsed = urlparse(response.json()["logout_url"])
+        self.assertEqual(parsed.path, "/o/logout/")
+        return {key: values[0] for key, values in parse_qs(parsed.query).items()}
 
     @patch("ismp.bff.requests.post")
     def test_logout_revokes_both_tokens_at_auth(self, mock_post):
@@ -465,6 +474,7 @@ class LogoutTests(APITestCase):
         self.assertIn("/o/logout/", body["logout_url"])
         self.assertIn("client_id=client-id", body["logout_url"])
         self.assertNotIn("access-1", body["logout_url"])
+        self.assertNotIn("refresh-1", body["logout_url"])
 
         sent = [call.kwargs["data"] for call in mock_post.call_args_list]
         self.assertEqual(len(sent), 2)
@@ -479,6 +489,81 @@ class LogoutTests(APITestCase):
         session.refresh_from_db()
         self.assertEqual(session.revocation_reason, "logout")
         self.assertEqual(session.refresh_token, "")
+        self.assertEqual(session.access_token, "")
+        self.assertEqual(session.id_token, "")
+
+    @patch("ismp.bff.requests.post")
+    def test_the_sign_out_address_is_rp_initiated_logout(self, mock_post):
+        self._sign_in()
+        token = self._csrf()
+
+        response = self.client.post(self.url, HTTP_X_CSRFTOKEN=token)
+
+        query = self._logout_query(response)
+        self.assertEqual(query["id_token_hint"], "id-1")
+        self.assertEqual(query["client_id"], "client-id")
+        self.assertEqual(
+            query["post_logout_redirect_uri"], "https://ismp.test/login"
+        )
+        self.assertTrue(query["state"])
+        # Nothing but the ID token may name a credential.
+        self.assertNotIn("access-1", response.json()["logout_url"])
+        self.assertNotIn("refresh-1", response.json()["logout_url"])
+
+    @patch("ismp.bff.requests.post")
+    def test_the_address_works_without_an_id_token(self, mock_post):
+        # An older session, or one Auth answered without an ID token.
+        _raw_id, session = self._sign_in(id_token="")
+        token = self._csrf()
+
+        response = self.client.post(self.url, HTTP_X_CSRFTOKEN=token)
+
+        self.assertEqual(response.status_code, 200)
+        query = self._logout_query(response)
+        self.assertNotIn("id_token_hint", query)
+        self.assertEqual(query["client_id"], "client-id")
+        self.assertEqual(
+            query["post_logout_redirect_uri"], "https://ismp.test/login"
+        )
+        self.assertTrue(query["state"])
+
+        session.refresh_from_db()
+        self.assertEqual(session.revocation_reason, "logout")
+        self.assertIsNotNone(session.revoked_at)
+
+    @patch("ismp.bff.requests.post")
+    def test_the_address_works_when_the_hint_cannot_be_opened(self, mock_post):
+        # A key change leaves the stored ID token undecryptable.
+        _raw_id, session = self._sign_in()
+        SsoSession.objects.filter(pk=session.pk).update(
+            id_token=Fernet(Fernet.generate_key()).encrypt(b"id-1").decode()
+        )
+        token = self._csrf()
+
+        with self.assertLogs("ismp.bff", level="WARNING") as logs:
+            response = self.client.post(self.url, HTTP_X_CSRFTOKEN=token)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("id_token_hint", self._logout_query(response))
+        self.assertEqual(
+            self._logout_query(response)["client_id"], "client-id"
+        )
+        self.assertIn("id_token_hint", " ".join(logs.output))
+        session.refresh_from_db()
+        self.assertEqual(session.revocation_reason, "logout")
+
+    @patch("ismp.bff.logger")
+    @patch("ismp.bff.requests.post")
+    def test_the_id_token_is_never_logged(self, mock_post, mock_logger):
+        _raw_id, session = self._sign_in()
+        token = self._csrf()
+
+        self.client.post(self.url, HTTP_X_CSRFTOKEN=token)
+
+        logged = repr(mock_logger.mock_calls) + repr(session.id_token)
+        self.assertNotIn("id-1", logged)
+        self.assertEqual(mock_logger.mock_calls, [])
+
 
     def test_logout_clears_the_cookie(self):
         self._sign_in()
@@ -536,10 +621,12 @@ class CookieHelpersTests(APITestCase):
                 bff.encrypt_token("secret-value")
             self.assertIsNone(bff.load_session("anything"))
 
-    def test_the_logout_address_carries_no_token(self):
+    def test_the_logout_address_without_a_session_carries_no_hint(self):
         with patch.dict("os.environ", ENV):
             url = bff.logout_url()
 
         self.assertTrue(url.startswith(bff.AUTH_ISSUER + "/logout/?"))
         self.assertIn("client_id=client-id", url)
+        self.assertNotIn("id_token_hint", url)
         self.assertNotIn("token=", url)
+        self.assertIn("state=", url)
