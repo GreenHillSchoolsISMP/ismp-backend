@@ -11,11 +11,23 @@ from django.utils import timezone
 
 
 class Department(models.Model):
+    ASSIGNMENT_METHOD_LEAST_LOADED = "LEAST_LOADED"
+    ASSIGNMENT_METHOD_ROUND_ROBIN = "ROUND_ROBIN"
+    ASSIGNMENT_METHOD_CHOICES = (
+        (ASSIGNMENT_METHOD_LEAST_LOADED, "Least loaded"),
+        (ASSIGNMENT_METHOD_ROUND_ROBIN, "Round robin"),
+    )
+
     name = models.CharField(max_length=150, unique=True)
     description = models.TextField(blank=True)
     short_name = models.CharField(max_length=50, blank=True)
     tagline = models.CharField(max_length=200, blank=True)
     about = models.TextField(blank=True)
+    assignment_method = models.CharField(
+        max_length=20,
+        choices=ASSIGNMENT_METHOD_CHOICES,
+        default=ASSIGNMENT_METHOD_LEAST_LOADED,
+    )
 
     class Meta:
         verbose_name = "Department"
@@ -330,6 +342,8 @@ class Incident(models.Model):
     # Set by the ticket status update endpoint (CA-03).
     resolution_summary = models.TextField(blank=True, default="")
     resolved_at = models.DateTimeField(null=True, blank=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+    closure_reminder_sent_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     assigned_to = models.ForeignKey(
@@ -366,7 +380,27 @@ class Incident(models.Model):
 
     def __str__(self):
         return self.ticket_number
+class IncidentTitleOption(models.Model):
+    subcategory = models.ForeignKey(
+        Subcategory,
+        on_delete=models.CASCADE,
+        related_name="title_options",
+    )
+    title = models.CharField(max_length=200)
+    sort_order = models.PositiveSmallIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
 
+    class Meta:
+        ordering = ["sort_order", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["subcategory", "title"],
+                name="unique_title_option_per_subcategory",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.subcategory.name}: {self.title}"
 
 class IncidentSlaEscalation(models.Model):
     EVENT_AT_RISK = "AT_RISK"
@@ -490,6 +524,7 @@ class ServiceRequest(models.Model):
         ("IN_PROGRESS", "In Progress"),
         ("PENDING_PARTS", "Pending Parts"),
         ("RESOLVED", "Resolved"),
+        ("CLOSED", "Closed"),
     )
 
     URGENCY_CHOICES = (
@@ -592,6 +627,8 @@ class ServiceRequest(models.Model):
     # Set by the ticket status update endpoint (CA-03).
     resolution_summary = models.TextField(blank=True, default="")
     resolved_at = models.DateTimeField(null=True, blank=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+    closure_reminder_sent_at = models.DateTimeField(null=True, blank=True)
     createdAt = models.DateTimeField(auto_now_add=True)
     updatedAt = models.DateTimeField(auto_now=True)
     assigned_to = models.ForeignKey(
@@ -944,8 +981,10 @@ class TicketAuditEntry(models.Model):
     ACTION_PRIORITY_CHANGED = "PRIORITY_CHANGED"
     ACTION_STATUS_CHANGED = "STATUS_CHANGED"
     ACTION_STATUS_HISTORY_STARTED = "STATUS_HISTORY_STARTED"
+    ACTION_PUBLIC_MESSAGE_SENT = "PUBLIC_MESSAGE_SENT"
     ACTION_SLA_ESCALATION_ACKNOWLEDGED = "SLA_ESCALATION_ACKNOWLEDGED"
     ACTION_AUTO_ASSIGNED = "AUTO_ASSIGNED"
+    ACTION_AUTO_CLOSED = "AUTO_CLOSED"
     ACTION_RETURNED_TO_QUEUE = "RETURNED_TO_QUEUE"
     ACTION_TRANSFERRED = "TRANSFERRED"
 
@@ -1124,6 +1163,37 @@ class ResolverAvailability(models.Model):
         return f"{self.user.get_username()} ({state})"
 
 
+class DepartmentAssignmentRotation(models.Model):
+    """Last resolver selected for a department and campus round-robin."""
+
+    department = models.ForeignKey(
+        Department,
+        on_delete=models.CASCADE,
+        related_name="assignment_rotations",
+    )
+    campus = models.ForeignKey(
+        Campus,
+        on_delete=models.CASCADE,
+        related_name="department_assignment_rotations",
+    )
+    last_resolver = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        null=True,
+        blank=True,
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["department", "campus"],
+                name="unique_department_campus_assignment_rotation",
+            )
+        ]
+
+
 class SuggestedResolver(models.Model):
     """An officer a ticket is suggested for while it waits unassigned.
 
@@ -1206,6 +1276,40 @@ class UserSession(models.Model):
 
     def __str__(self):
         return f"{self.device} ({self.user.get_username()})"
+
+
+class SsoSession(models.Model):
+    """A signed-in browser, held by ISMP instead of by the browser.
+
+    The Auth access, refresh and ID tokens live in this row (encrypted with
+    TOKEN_ENCRYPTION_KEY) so no token is ever reachable from JavaScript. The
+    browser only carries an opaque random id, and only its hash is stored here
+    so a database dump cannot be replayed as a session.
+    """
+
+    session_hash = models.CharField(max_length=64, unique=True)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="sso_sessions",
+    )
+    access_token = models.TextField(blank=True)
+    refresh_token = models.TextField(blank=True)
+    id_token = models.TextField(blank=True)
+    access_expires_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_seen_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    revocation_reason = models.CharField(max_length=64, blank=True)
+
+    class Meta:
+        verbose_name = "SSO session"
+        verbose_name_plural = "SSO sessions"
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"SSO session #{self.pk} ({self.user.get_username()})"
 
 
 class Notification(models.Model):

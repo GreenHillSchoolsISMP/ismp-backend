@@ -350,7 +350,7 @@ def test_track_ticket_shows_assignee_name_to_queue_staff(assigned_incident):
     )
     assert response.data["assigned_to_name"]
 
-PROGRESS_KEYS = ("stage_dates", "handler", "updates")
+PROGRESS_KEYS = ("current_stage", "stages", "timeline", "handler", "updates")
 
 
 @pytest.mark.django_db
@@ -382,8 +382,7 @@ def test_track_ticket_gives_the_requester_the_progress_fields(
 
     for key in PROGRESS_KEYS:
         assert key in response.data
-    assert response.data["updates"][-1]["label"] == "Received"
-    assert response.data["stage_dates"]["open"] is not None
+        assert response.data["stages"][0] == {"stage": "Reported", "reached": True}
 
 
 @pytest.mark.django_db

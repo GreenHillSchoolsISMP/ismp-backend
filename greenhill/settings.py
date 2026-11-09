@@ -211,6 +211,64 @@ CSRF_TRUSTED_ORIGINS = [
     if origin.strip()
 ]
 
+
+def _env_flag(name, default):
+    raw = os.environ.get(name)
+    if raw is None:
+        raw = "true" if default else "false"
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+# --- GreenHill Auth sessions kept on the server (backend-for-frontend) ------
+# While this is false the API behaves exactly as it does today: the code-for-
+# token swap hands the access token to the browser. Sessions only become active
+# when this and ISMP_AUTH_ENFORCED are both true, so one forgotten switch
+# cannot change how ISMP behaves.
+ISMP_BFF_SESSIONS = _env_flag("ISMP_BFF_SESSIONS", False)
+
+ISMP_SESSION_COOKIE_NAME = (
+    os.environ.get("ISMP_SESSION_COOKIE_NAME", "ismp_session").strip()
+    or "ismp_session"
+)
+# A session ends after this many seconds without a request, and never lasts
+# longer than ISMP_SESSION_MAX_SECONDS from sign-in.
+ISMP_SESSION_IDLE_SECONDS = int(
+    os.environ.get("ISMP_SESSION_IDLE_SECONDS", str(2 * 60 * 60))
+)
+ISMP_SESSION_MAX_SECONDS = int(
+    os.environ.get("ISMP_SESSION_MAX_SECONDS", str(8 * 60 * 60))
+)
+# The access token is renewed this long before it expires, quietly, so a
+# request never fails because the token ran out mid-session.
+ISMP_SESSION_RENEW_MARGIN_SECONDS = int(
+    os.environ.get("ISMP_SESSION_RENEW_MARGIN_SECONDS", str(5 * 60))
+)
+ISMP_SESSION_COOKIE_SAMESITE = (
+    os.environ.get("ISMP_SESSION_COOKIE_SAMESITE", "Lax").strip() or "Lax"
+)
+ISMP_SESSION_COOKIE_SECURE = _env_flag(
+    "ISMP_SESSION_COOKIE_SECURE", not DEBUG
+)
+
+# Where Auth sends the browser back after signing the user out.
+SSO_POST_LOGOUT_REDIRECT_URI = os.environ.get(
+    "SSO_POST_LOGOUT_REDIRECT_URI", "http://localhost:5173/"
+).strip()
+
+# Fernet key that encrypts the stored Auth tokens. Generate one with:
+#   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+# Changing it signs everybody out.
+TOKEN_ENCRYPTION_KEY = os.environ.get("TOKEN_ENCRYPTION_KEY", "").strip()
+
+# Cookie SameSite stays settable; "Lax" is Django's own default and today's
+# behaviour.
+SESSION_COOKIE_SAMESITE = (
+    os.environ.get("SESSION_COOKIE_SAMESITE", "Lax").strip() or "Lax"
+)
+CSRF_COOKIE_SAMESITE = (
+    os.environ.get("CSRF_COOKIE_SAMESITE", "Lax").strip() or "Lax"
+)
+
 # Caddy terminates HTTPS and tells Django the original scheme.
 # Safe here because the backend is only reachable through Caddy.
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
@@ -220,6 +278,7 @@ REST_FRAMEWORK = {
         "rest_framework.renderers.JSONRenderer",
     ],
     "DEFAULT_AUTHENTICATION_CLASSES": [
+        "ismp.oidc_auth.ConditionalSsoSessionAuthentication",
         "ismp.oidc_auth.ConditionalGreenHillTokenAuthentication",
         "rest_framework.authentication.SessionAuthentication",
         "ismp.oidc_auth.GreenHillTokenAuthentication",
@@ -234,6 +293,29 @@ REST_FRAMEWORK = {
         "track_verify": os.environ.get("TRACK_VERIFY_RATE", "30/hour"),
     },
 }
+
+# Confirmation emails for public reports.
+ISMP_PUBLIC_URL = os.environ.get("ISMP_PUBLIC_URL", "http://localhost:5173")
+
+EMAIL_HOST = os.environ.get("EMAIL_HOST", "")
+EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
+EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "true").strip().lower() in {
+    "1", "true", "yes", "on",
+}
+EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
+DEFAULT_FROM_EMAIL = os.environ.get(
+    "DEFAULT_FROM_EMAIL", "GreenHill ISMP <no-reply@example.com>"
+)
+# Without EMAIL_HOST, emails print to the console instead of being sent, so
+# local work can never email a real person by accident.
+EMAIL_BACKEND = (
+    "django.core.mail.backends.smtp.EmailBackend"
+    if EMAIL_HOST
+    else "django.core.mail.backends.console.EmailBackend"
+)
+# A slow mail server must not hang the report request.
+EMAIL_TIMEOUT = 10
 
 # How long an identical service-request submission counts as a retry rather
 # than a new request, when the client sends no Idempotency-Key header.

@@ -21,6 +21,12 @@ services:
   backend:
     build: .
     command: sh -c "python manage.py migrate && python manage.py seed_initial_configuration && python manage.py runserver 0.0.0.0:8000"
+    # Sign-in settings (AUTH_ISSUER, INCIDENT_*, SSO_REDIRECT_URIS, ...) live in
+    # .env. The file is optional so `docker compose up` still works without one,
+    # and the environment block below overrides it for shared keys.
+    env_file:
+      - path: .env
+        required: false
     environment:
       DJANGO_SECRET_KEY: development-only-change-before-deployment
       DJANGO_DEBUG: "1"

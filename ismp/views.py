@@ -7,12 +7,11 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import DatabaseError, IntegrityError, transaction
 from django.db.models import Count, ProtectedError, Q
-from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rest_framework import serializers, status
+from rest_framework import generics, serializers, status
 from rest_framework.authentication import BasicAuthentication, SessionAuthentication
 from rest_framework.decorators import (
     api_view,
@@ -20,6 +19,7 @@ from rest_framework.decorators import (
     permission_classes,
     throttle_classes,
 )
+from rest_framework.exceptions import ValidationError
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -47,6 +47,7 @@ from ismp.idempotency import (
     request_fingerprint,
 )
 from ismp.malware_scanning import MalwareScannerUnavailable
+from ismp.models import IncidentTitleOption
 from ismp.oidc_auth import (
     ConditionalGreenHillTokenAuthentication,
     ISMPAdminRequired,
@@ -54,6 +55,8 @@ from ismp.oidc_auth import (
     ISMPStaffWriteRequired,
 )
 from ismp.public_tracking import public_progress, public_title
+from ismp.report_email import send_report_confirmation
+from ismp.serializers import IncidentTitleOptionSerializer
 from ismp.services import (
     determine_priority_and_sla,
     generate_ticket_number,
@@ -63,9 +66,15 @@ from ismp.services import (
 from ismp.sla_clock import start_clock
 from ismp.sla_display import requester_sla_fields
 from ismp.throttles import PublicIncidentThrottle, TrackVerifyThrottle
+from ismp.ticket_attachments import download_attachment_for_current_user
+from ismp.ticket_closure_info import closure_fields
 from ismp.ticket_state import get_state, get_state_label
 from ismp.ticket_status import KIND_INCIDENT, KIND_SERVICE
-from ismp.tracking import generate_tracking_code, proof_matches
+from ismp.tracking import (
+    TRACK_FAILED,
+    generate_tracking_code,
+    verify_incident_proof,
+)
 
 from .models import (
     Campus,
@@ -758,12 +767,8 @@ class IncidentSubmissionView(APIView):
         )
         is_public = self.public_mode
         consent_given = serializer.validated_data.get("consent_given", False)
-        has_contact_proof = bool(
-            serializer.validated_data.get("reporter_email")
-            or serializer.validated_data.get("reporter_phone")
-        )
-        needs_tracking_code = is_public and not has_contact_proof
-
+        # Every public report gets a tracking code, named or anonymous.
+        needs_tracking_code = is_public
         incident = serializer.save(
             requester=(
                 request.user if request.user.is_authenticated else None
@@ -805,6 +810,10 @@ class IncidentSubmissionView(APIView):
         data = IncidentSerializer(incident).data
         if incident.tracking_code:
             data["tracking_code"] = incident.tracking_code
+        if is_public:
+            data["email_sent"] = send_report_confirmation(
+                incident, incident.tracking_code
+            )
         return Response(data, status=status.HTTP_201_CREATED)
 
     def get_permissions(self):
@@ -826,6 +835,35 @@ class IncidentSubmissionView(APIView):
 
         return Response(IncidentSerializer(incidents, many=True).data)
 
+@extend_schema(
+    tags=["Incident Subcategories"],
+    parameters=[
+        OpenApiParameter(
+            "subcategory",
+            int,
+            required=True,
+            description="Id of the subcategory to list title options for.",
+        )
+    ],
+    responses=IncidentTitleOptionSerializer(many=True),
+)
+
+class IncidentTitleOptionListView(generics.ListAPIView):
+    serializer_class = IncidentTitleOptionSerializer
+    permission_classes = [AllowAny]  # public report page needs it
+    pagination_class = None
+
+    def get_queryset(self):
+        raw = self.request.query_params.get("subcategory")
+        try:
+            subcategory_id = int(raw)
+        except (TypeError, ValueError):
+            raise ValidationError(
+                {"subcategory": "A numeric subcategory id is required."}
+            )
+        return IncidentTitleOption.objects.filter(
+            subcategory_id=subcategory_id, is_active=True
+        )
 class PublicIncidentSubmissionView(IncidentSubmissionView):
     """Incident reports from people who are not signed in.
 
@@ -856,6 +894,7 @@ SERVICE_PROGRESS = {
     "IN_PROGRESS": "Your request is being worked on by the service team.",
     "PENDING_PARTS": "Your request is on hold while parts are being sourced.",
     "RESOLVED": "Your request has been fulfilled.",
+    "CLOSED": "Your request has been closed.",
 }
 
 DEFAULT_PROGRESS = "Please contact the service team for an update."
@@ -928,6 +967,7 @@ def _track_incident(ticket_number, viewer = None):
         "priority": incident.priority,
         "sla": incident.sla,
         **requester_sla_fields(incident),
+        **closure_fields(incident),
         "department_name": (
             incident.department.name if incident.department else None
         ),
@@ -968,6 +1008,7 @@ def _track_service_request(ticket_number, viewer=None):
         "priority": None,
         "sla": None,
         **requester_sla_fields(service_request),
+        **closure_fields(service_request),
         "department_name": (
             service_request.department.name
             if service_request.department
@@ -1032,17 +1073,6 @@ def track_ticket(request, ticket_number):
         status=status.HTTP_404_NOT_FOUND,
     )
 
-MAX_TRACK_ATTEMPTS = 5
-TRACK_LOCK_MINUTES = 15
-TRACK_FAILED = {
-    "error": "We could not verify those details. "
-    "Check your ticket number and try again."
-}
-TRACK_LOCKED = {
-    "error": "Too many failed attempts. Please try again in 15 minutes."
-}
-
-
 @extend_schema(
     operation_id="verify_and_track_ticket",
     tags=["Tickets"],
@@ -1073,40 +1103,15 @@ def verify_and_track_ticket(request):
             # to find out which ticket numbers exist.
             return Response(TRACK_FAILED, status=status.HTTP_403_FORBIDDEN)
 
-        now = timezone.now()
-        if incident.track_locked_until and incident.track_locked_until > now:
-            return Response(
-                TRACK_LOCKED, status=status.HTTP_429_TOO_MANY_REQUESTS
-            )
-
-        if proof_matches(incident, proof):
-            if incident.track_failed_attempts or incident.track_locked_until:
-                incident.track_failed_attempts = 0
-                incident.track_locked_until = None
-                incident.save(
-                    update_fields=["track_failed_attempts", "track_locked_until"]
-                )
+        proof_status, proof_response = verify_incident_proof(
+            incident, proof
+        )
+        if proof_status is None:
             payload = _track_incident(ticket_number, request.user)
             payload.update(public_progress(incident))
             payload["title"] = public_title(incident)
             return Response(payload)
-
-        incident.track_failed_attempts += 1
-        locked = incident.track_failed_attempts >= MAX_TRACK_ATTEMPTS
-        if locked:
-            incident.track_locked_until = now + timedelta(
-                minutes=TRACK_LOCK_MINUTES
-            )
-            incident.track_failed_attempts = 0
-        # update_fields keeps `updated_at` untouched, so failed guesses do not
-        # change the "last updated" time the reporter sees.
-        incident.save(
-            update_fields=["track_failed_attempts", "track_locked_until"]
-        )
-
-    if locked:
-        return Response(TRACK_LOCKED, status=status.HTTP_429_TOO_MANY_REQUESTS)
-    return Response(TRACK_FAILED, status=status.HTTP_403_FORBIDDEN)
+        return Response(proof_response, status=proof_status)
 
 '''
 This view allows administrators to retrieve the details of a specific incident by its ticket number.
@@ -1141,17 +1146,11 @@ It retrieves the attachment by its ID and returns it as a file response for down
     responses={200: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT},
 )
 @api_view(["GET"])
+@permission_classes([IsAuthenticated])
 @permission_classes([ISMPBearerRequired, ISMPAdminRequired])
 def download_incident_attachment(request, attachment_id):
     attachment = get_object_or_404(IncidentAttachment, pk=attachment_id)
-    response = FileResponse(
-        attachment.file.open("rb"),
-        as_attachment=True,
-        filename=attachment.original_name,
-        content_type="application/octet-stream",
-    )
-    response["X-Content-Type-Options"] = "nosniff"
-    return response
+    return download_attachment_for_current_user(request, attachment)
 
 
 @extend_schema(
@@ -1159,18 +1158,12 @@ def download_incident_attachment(request, attachment_id):
     responses={200: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT},
 )
 @api_view(["GET"])
+@permission_classes([IsAuthenticated])
 @permission_classes([ISMPBearerRequired, ISMPAdminRequired])
 def download_service_request_attachment(request, attachment_id):
-    """Allow administrators to download supporting service-request files."""
+    """Download a service-request attachment after checking current access."""
     attachment = get_object_or_404(ServiceRequestAttachment, pk=attachment_id)
-    response = FileResponse(
-        attachment.file.open("rb"),
-        as_attachment=True,
-        filename=attachment.original_name,
-        content_type="application/octet-stream",
-    )
-    response["X-Content-Type-Options"] = "nosniff"
-    return response
+    return download_attachment_for_current_user(request, attachment)
 
 @extend_schema(
     tags=["Tickets"],
@@ -1935,6 +1928,7 @@ def serialize_bin_incident(incident):
     return {
         "id": incident.ticket_number,
         **requester_sla_fields(incident),
+        **closure_fields(incident),
         "kind": "incident",
         "categoryId": str(incident.department_id or incident.category_id or ""),
         "categoryName": incident.category.name if incident.category_id else "",
@@ -1957,6 +1951,7 @@ def serialize_bin_ticket(ticket):
     return {
         "id": ticket.ticketNumber,
         **requester_sla_fields(ticket),
+        **closure_fields(ticket),
         "kind": "service",
         "categoryId": str(ticket.service.department_id) if ticket.service_id else "",
         "categoryName": ticket.category,

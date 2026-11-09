@@ -37,6 +37,7 @@ OFFICE_REQUIRED_MEMBERS = {
 }
 
 MAX_ATTACHMENTS = 5
+MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024
 MAX_TOTAL_ATTACHMENT_SIZE = 100 * 1024 * 1024
 
 def accepted_extensions_label():
@@ -48,6 +49,8 @@ def validate_file(file):
     """Validate upload size, extension, MIME type and file contents."""
     if file.size <= 0:
         raise ValidationError("Empty files are not allowed.")
+    if file.size > MAX_ATTACHMENT_SIZE:
+        raise ValidationError("A file cannot exceed 10 MB.")
 
     filename = (file.name or "").replace("\\", "/").rsplit("/", 1)[-1]
     extension = PurePosixPath(filename).suffix.lower()
@@ -99,9 +102,9 @@ def validate_file(file):
     return True
 
 
-def validate_attachment_count(files):
-    """Validate the number of attachments."""
-    if len(files) > MAX_ATTACHMENTS:
+def validate_attachment_count(files, existing_count=0):
+    """Validate the total number of attachments on a ticket."""
+    if existing_count + len(files) > MAX_ATTACHMENTS:
         raise ValidationError("You can attach a maximum of 5 files.")
 
     return True
@@ -131,5 +134,6 @@ def attachment_rules():
         # Ready to use as <input type="file" accept="...">
         "accept": ",".join(extensions + mime_types),
         "max_attachments": MAX_ATTACHMENTS,
+        "max_file_size_bytes": MAX_ATTACHMENT_SIZE,
         "max_total_size_bytes": MAX_TOTAL_ATTACHMENT_SIZE,
     }

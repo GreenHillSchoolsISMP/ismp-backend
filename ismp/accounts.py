@@ -7,8 +7,8 @@ notifications. Everything the profile, settings, notifications and bin screens
 need therefore has a real backend row to read back.
 """
 
-from django.contrib.auth import get_user_model
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import NotAuthenticated
@@ -271,7 +271,12 @@ def create_ticket_notification(user, ticket_number, title, category_name):
     return notification
 
 def create_status_notification(
-    user, ticket_number, title, status_label, resolution_summary=""
+    user,
+    ticket_number,
+    title,
+    status_label,
+    resolution_summary="",
+    transition_at=None,
 ):
     """Tell a requester that their ticket moved to a new status."""
 
@@ -279,11 +284,68 @@ def create_status_notification(
     if resolution_summary:
         message += f" Resolution: {resolution_summary}"
 
-    return Notification.objects.create(
+    notification = Notification.objects.create(
         user=user,
         kind="ticket",
         title=f"Ticket {ticket_number} is now {status_label}",
         message=message,
+        ticket_number=ticket_number or "",
+    )
+    if transition_at is not None:
+        Notification.objects.filter(pk=notification.pk).update(
+            created_at=transition_at
+        )
+        notification.created_at = transition_at
+    return notification
+
+def create_closure_reminder_notification(
+    user, ticket_number, title, deadline
+):
+    """Remind a requester that a resolved ticket is about to close."""
+
+    when = timezone.localtime(deadline).strftime("%d %b %Y, %H:%M")
+    return Notification.objects.create(
+        user=user,
+        kind="reminder",
+        title=f"Ticket {ticket_number} will close soon",
+        message=(
+            f'"{title}" was resolved and is waiting for your confirmation. '
+            f"If we do not hear from you it will close automatically on "
+            f"{when}. Reopen it if the problem is not fixed."
+        ),
+        ticket_number=ticket_number or "",
+    )
+
+
+def create_closure_notification(user, ticket_number, title, auto=False):
+    """Tell a requester that their ticket has been closed."""
+
+    if auto:
+        message = (
+            f'"{title}" was closed automatically because we did not hear '
+            "back within 48 hours of it being resolved."
+        )
+    else:
+        message = f'"{title}" is now Closed.'
+    return Notification.objects.create(
+        user=user,
+        kind="ticket",
+        title=f"Ticket {ticket_number} is now Closed",
+        message=message,
+        ticket_number=ticket_number or "",
+    )
+
+
+def create_reopen_notification(user, ticket_number, title, reason):
+    """Tell a resolver that the requester reopened their ticket."""
+    return Notification.objects.create(
+        user=user,
+        kind="ticket",
+        title=f"Ticket {ticket_number} was reopened",
+        message=(
+            f'"{title}" was reopened by the requester. '
+            f"Reason: {reason}"
+        ),
         ticket_number=ticket_number or "",
     )
 

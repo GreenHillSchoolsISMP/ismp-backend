@@ -1,11 +1,12 @@
 """Public-safe pieces of the tracking response.
 
-Everything here is built from a whitelist: only fixed wording written by the
-app and dates leave this module. Free text from staff (audit `reason`,
-`old_value`, work notes) and internal actions never appear.
+Progress and updates reuse the same builders as the signed-in screens, so the
+frontend reads one format. This module adds only the handler and a shortened
+title, both built so that nothing staff typed leaves it.
 """
 
 from ismp.models import Incident, TicketAuditEntry
+from ismp.ticket_closure_info import ACTION_REQUESTER_REOPENED
 
 STATUS_LABELS = dict(Incident.STATUS_CHOICES)
 
@@ -14,7 +15,12 @@ PUBLIC_ACTION_LABELS = {
     TicketAuditEntry.ACTION_SELF_ASSIGNED: ASSIGNED_LABEL,
     TicketAuditEntry.ACTION_REASSIGNED: ASSIGNED_LABEL,
     TicketAuditEntry.ACTION_ACCEPTED: "Accepted by the technician",
+    ACTION_REQUESTER_REOPENED: "Reopened by the requester",
 }
+from ismp.ticket_progress_tracker import get_tracker_progress
+from ismp.ticket_updates import _timeline
+
+TITLE_LIMIT = 40
 
 
 def _first_name(user):
@@ -32,7 +38,7 @@ def _first_name(user):
 
 
 def public_handler(incident):
-    """Who is handling the ticket: first name and team, or None."""
+    """Who is handling the ticket: first name and department, or None."""
     first_name = _first_name(incident.assigned_to)
     if first_name is None:
         return None
@@ -45,7 +51,7 @@ def public_handler(incident):
 
 def public_updates(incident):
     """A timeline of progress, oldest first, with fixed wording only."""
-    events = [("Received", incident.created_at)]
+    events = [("Received", incident.created_at, None)]
     has_resolved_entry = False
 
     for entry in incident.audit_entries.all():
@@ -59,19 +65,28 @@ def public_updates(incident):
             label = PUBLIC_ACTION_LABELS.get(entry.action)
             if label is None:
                 continue  # priority changes, SLA escalations, future actions
-        events.append((label, entry.created_at))
+        note = (
+            f"Reason: {entry.reason.strip()}"
+            if entry.action == ACTION_REQUESTER_REOPENED
+            and entry.reason.strip()
+            else None
+        )
+        events.append((label, entry.created_at, note))
 
     if incident.resolved_at and not has_resolved_entry:
-        events.append(("Resolved", incident.resolved_at))
+        events.append(("Resolved", incident.resolved_at, None))
 
     events.sort(key=lambda event: event[1])
 
     updates = []
-    for label, at in events:
+    for label, at, note in events:
         # Several reassignments in a row read as one "assigned" step.
         if updates and updates[-1]["label"] == label:
             continue
-        updates.append({"label": label, "at": at})
+        update = {"label": label, "at": at}
+        if note is not None:
+            update["note"] = note
+        updates.append(update)
     return updates
 
 STAGE_KEYS = {
@@ -98,6 +113,8 @@ def public_stage_dates(incident):
 
     if dates["resolved"] is None and incident.resolved_at:
         dates["resolved"] = incident.resolved_at
+    if dates["closed"] is None and incident.closed_at:
+        dates["closed"] = incident.closed_at
     return dates
 
 TITLE_LIMIT = 40
@@ -110,10 +127,30 @@ def public_title(incident):
         return title
     return title[:TITLE_LIMIT].rstrip() + "…"
 
+
+def _public_timeline(incident):
+    updates = _timeline("incident", incident)
+    reopen_events = {}
+    for event in public_updates(incident):
+        if event["label"] == "Reopened by the requester":
+            reopen_events.setdefault(event["at"], []).append(event)
+    for update in updates:
+        if update["label"] != "Ticket reopened":
+            continue
+        events_at_time = reopen_events.get(update["at"])
+        if events_at_time:
+            public_event = events_at_time.pop()
+            update["label"] = public_event["label"]
+            if "note" in public_event:
+                update["note"] = public_event["note"]
+            else:
+                update.pop("note", None)
+    return updates
+
+
 def public_progress(incident):
     return {
-        "stage_dates": public_stage_dates(incident),
+        **get_tracker_progress("incident", incident),
         "handler": public_handler(incident),
-        # The timeline is built oldest first; the result card wants newest first.
-        "updates": list(reversed(public_updates(incident))),
+        "updates": _public_timeline(incident),
     }

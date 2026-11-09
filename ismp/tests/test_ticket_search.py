@@ -8,6 +8,7 @@ from django.db import connection
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
+from freezegun import freeze_time
 from rest_framework.test import APIClient
 
 from ismp.models import (
@@ -76,13 +77,19 @@ class SearchTestBase(TestCase):
         department = department or self.it
         category = self.it_cat if department == self.it else self.est_cat
         sub = self.it_sub if department == self.it else self.est_sub
-        defaults = dict(
-            department=department, category=category, subcategory=sub,
-            campus=campus or self.main, title=f"Incident {n}",
-            location="Room 1", description="Something broke",
-            priority="P2", sla="8h", ticket_number=f"INC-T{n:04d}",
-            status="OPEN",
-        )
+        defaults = {
+            "department": department,
+            "category": category,
+            "subcategory": sub,
+            "campus": campus or self.main,
+            "title": f"Incident {n}",
+            "location": "Room 1",
+            "description": "Something broke",
+            "priority": "P2",
+            "sla": "8h",
+            "ticket_number": f"INC-T{n:04d}",
+            "status": "OPEN",
+        }
         defaults.update(kwargs)
         created_at = defaults.pop("created_at", None)
         obj = Incident.objects.create(**defaults)
@@ -93,13 +100,17 @@ class SearchTestBase(TestCase):
 
     def service(self, campus=None, department=None, **kwargs):
         n = next(_counter)
-        defaults = dict(
-            ticket_type="SERVICE", department=department or self.it,
-            campus=campus or self.main, category="Access",
-            title=f"Service {n}", description="Need access",
-            reportedBy="Pat", status="OPEN",
-            ticketNumber=f"REQ-T{n:04d}",
-        )
+        defaults = {
+            "ticket_type": "SERVICE",
+            "department": department or self.it,
+            "campus": campus or self.main,
+            "category": "Access",
+            "title": f"Service {n}",
+            "description": "Need access",
+            "reportedBy": "Pat",
+            "status": "OPEN",
+            "ticketNumber": f"REQ-T{n:04d}",
+        }
         defaults.update(kwargs)
         created_at = defaults.pop("created_at", None)
         obj = ServiceRequest.objects.create(**defaults)
@@ -482,6 +493,7 @@ class PagingAndOrderingTests(SearchTestBase):
         self.assertEqual(len(body["results"]), 25)
         self.assertEqual(body["total_pages"], 2)
 
+@freeze_time("2026-11-04 08:00:00+03:00")
 class SlaClockFieldsTests(SearchTestBase):
     def setUp(self):
         now = timezone.now()

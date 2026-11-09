@@ -4,8 +4,8 @@ import pytest
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from ismp.models import Campus, Category, Incident, Subcategory,Department,UserProfile
-from ismp.audit import record_audit
+from ismp.audit import record_audit, record_status_change
+from ismp.models import Campus, Category, Department, Incident, Subcategory, UserProfile
 from ismp.throttles import TrackVerifyThrottle
 
 URL = "/api/v1/tickets/track/verify/"
@@ -264,20 +264,42 @@ def test_verified_response_carries_public_progress(
     assert response.status_code == 200
     data = response.data
     assert data["handler"] == {"first_name": "Ivan", "role": "ICT Department"}
-    assert [u["label"] for u in data["updates"]] == [
-        "Assigned to a technician",
-        "Received",
+    assert data["current_stage"] == "Reported"
+    assert [s["stage"] for s in data["stages"]] == [
+        "Reported",
+        "In Progress",
+        "On Hold",
+        "Resolved",
+        "Closed",
     ]
-    assert set(data["stage_dates"]) == {
-        "open",
-        "in_progress",
-        "pending",
-        "pending_parts",
-        "resolved",
-        "closed",
-    }
+    assert isinstance(data["updates"], list)
+    assert "SECRET" not in str(data)
     assert data["title"] == "A" * 40 + "…"
 
+def test_verified_response_shows_the_hold_reason(
+    make_incident, django_user_model
+):
+    technician = django_user_model.objects.create_user(
+        username="tech2.login@example.com", password="pass12345"
+    )
+    incident = make_incident(
+        source="public", tracking_code=CODE, status="PENDING_PARTS"
+    )
+    record_status_change(
+        "incident",
+        incident,
+        technician,
+        "OPEN",
+        "PENDING_PARTS",
+        timezone.now(),
+        requester_visible_reason="Waiting for the replacement part.",
+    )
+
+    response = post(APIClient(), incident.ticket_number, CODE)
+
+    assert response.status_code == 200
+    assert "Waiting for the replacement part." in response.data["updates"][0]["note"]
+    assert response.data["current_stage"] == "On Hold"
 
 def test_verified_response_never_leaks_private_details(
     make_incident, django_user_model
@@ -315,3 +337,25 @@ def test_verified_response_never_leaks_private_details(
         CODE,
     ):
         assert private not in text
+
+def test_every_proof_works_for_a_named_report(make_incident):
+    incident = make_incident(
+        source="public",
+        tracking_code=CODE,
+        reporter_email="x@example.com",
+        reporter_phone="0700123456",
+    )
+
+    for proof in (CODE, "k7m2 9qxa", "X@Example.com", "+256 700 123 456"):
+        response = post(APIClient(), incident.ticket_number, proof)
+        assert response.status_code == 200
+
+
+def test_an_anonymous_report_can_only_be_tracked_by_its_code(make_incident):
+    incident = make_incident(source="public", tracking_code=CODE)
+
+    assert post(APIClient(), incident.ticket_number, CODE).status_code == 200
+    assert (
+        post(APIClient(), incident.ticket_number, "x@example.com").status_code
+        == 403
+    )

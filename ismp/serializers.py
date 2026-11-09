@@ -28,6 +28,7 @@ from ismp.models import (
     GeneralFaq,
     Incident,
     IncidentAttachment,
+    IncidentTitleOption,
     Notification,
     PopularDepartment,
     RoutingRule,
@@ -44,11 +45,17 @@ from ismp.serviceformvalidation import collect_service_detail_errors
 from ismp.sla_config import load_calendar
 from ismp.sla_display import requester_sla_fields, sla_display_fields
 from ismp.sla_service import start_service_clock
+from ismp.ticket_closure_info import closure_fields
 
 logger = logging.getLogger(__name__)
 
 
 class DepartmentSerializer(serializers.ModelSerializer):
+    assignment_method = serializers.ChoiceField(
+        choices=Department.ASSIGNMENT_METHOD_CHOICES,
+        read_only=True,
+    )
+
     class Meta:
         model = Department
         fields = [
@@ -58,7 +65,16 @@ class DepartmentSerializer(serializers.ModelSerializer):
             "tagline",
             "description",
             "about",
+            "assignment_method",
         ]
+
+
+class DepartmentAssignmentMethodSerializer(serializers.Serializer):
+    department_id = serializers.IntegerField(read_only=True)
+    department_name = serializers.CharField(read_only=True)
+    assignment_method = serializers.ChoiceField(
+        choices=Department.ASSIGNMENT_METHOD_CHOICES,
+    )
 
 
 class ServiceCategorySerializer(serializers.ModelSerializer):
@@ -260,6 +276,8 @@ class IncidentSerializer(serializers.ModelSerializer):
             "sla_due_at",
             "ticket_number",
             "status",
+            "resolution_summary",
+            "resolved_at",
             "created_at",
             "attachments",
             "attachment_count",
@@ -279,6 +297,8 @@ class IncidentSerializer(serializers.ModelSerializer):
             "attachment_count",
             "consent_at",
             "source",
+            "resolution_summary",
+            "resolved_at",
         ]
 
         extra_kwargs = {
@@ -312,6 +332,7 @@ class IncidentSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        data.update(closure_fields(instance))
         if not self.context.get("include_sla"):
             data.update(requester_sla_fields(instance))
             return data
@@ -409,7 +430,11 @@ class IncidentSerializer(serializers.ModelSerializer):
 
         return incident
 
-
+class IncidentTitleOptionSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = IncidentTitleOption
+        fields = ["id", "title"]
+        
 class ServiceRequestHistorySerializer(serializers.ModelSerializer):
     service_name = serializers.CharField(
         source="service.name",
@@ -472,6 +497,8 @@ class TicketSerializer(serializers.ModelSerializer):
             "ticketNumber",
             "ticket_type",
             "status",
+            "resolution_summary",
+            "resolved_at",
             "service",
             "service_name",
             "requester",
@@ -506,6 +533,8 @@ class TicketSerializer(serializers.ModelSerializer):
             "createdAt",
             "updatedAt",
             "attachment_count",
+            "resolution_summary",
+            "resolved_at",
         ]
 
     def validate_attachments(self, files):
@@ -535,6 +564,7 @@ class TicketSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        data.update(closure_fields(instance))
         if not self.context.get("include_sla"):
             data.update(requester_sla_fields(instance))
             return data

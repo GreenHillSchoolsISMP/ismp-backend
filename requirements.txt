@@ -1,6 +1,7 @@
 asgiref==3.12.1
 attrs==26.1.0
 colorama==0.4.6
+cryptography==50.0.2
 Django==6.1.2
 django-cors-headers==4.9.0
 django-storages[s3]==1.14.6
@@ -27,3 +28,4 @@ psycopg[binary]==3.3.6
 whitenoise==6.12.0
 requests==2.34.2
 openpyxl
+freezegun==1.5.5

@@ -11,7 +11,8 @@ from rest_framework.views import APIView
 from ismp.models import Incident, ServiceRequest
 from ismp.oidc_auth import ISMPBearerRequired
 from ismp.sla_display import requester_sla_fields
-from ismp.ticket_progress_tracker import get_tracker_progress
+from ismp.ticket_closure_info import closed_by, closure_fields, was_reopened
+from ismp.ticket_progress_tracker import STAGES, get_tracker_progress
 from ismp.ticket_state import get_state, get_state_label
 from ismp.views import (
     DEFAULT_PROGRESS,
@@ -27,14 +28,14 @@ class TicketPersonSerializer(serializers.Serializer):
 
 class TicketTrackerStageSerializer(serializers.Serializer):
     stage = serializers.ChoiceField(
-        choices=("Reported", "In Progress", "On Hold", "Resolved")
+        choices=STAGES
     )
     reached = serializers.BooleanField()
 
 
 class TicketTrackerEventSerializer(serializers.Serializer):
     stage = serializers.ChoiceField(
-        choices=("Reported", "In Progress", "On Hold", "Resolved")
+        choices=STAGES
     )
     status = serializers.CharField(allow_null=True, allow_blank=True)
     timestamp = serializers.DateTimeField(allow_null=True)
@@ -57,7 +58,7 @@ class TicketProgressDetailsSerializer(serializers.Serializer):
     urgency = serializers.CharField(allow_blank=True)
     description = serializers.CharField()
     current_stage = serializers.ChoiceField(
-        choices=("Reported", "In Progress", "On Hold", "Resolved"),
+        choices=STAGES,
         allow_null=True,
     )
     stages = TicketTrackerStageSerializer(many=True)
@@ -109,6 +110,9 @@ def _incident_payload(incident):
         "description": incident.description,
         **requester_sla_fields(incident),
         **get_tracker_progress("incident", incident),
+        **closure_fields(incident),
+        "closed_by": closed_by("incident", incident),
+        "was_reopened": was_reopened("incident", incident),
     }
 
 
@@ -136,6 +140,9 @@ def _service_request_payload(ticket):
         "description": ticket.description,
         **requester_sla_fields(ticket),
         **get_tracker_progress("service", ticket),
+        **closure_fields(ticket),
+        "closed_by": closed_by("service", ticket),
+        "was_reopened": was_reopened("service", ticket),
     }
 
 

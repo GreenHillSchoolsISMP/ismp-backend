@@ -4,6 +4,7 @@ from rest_framework.test import APIClient
 from ismp.filevalidation import (
     ALLOWED_FILE_TYPES,
     MAX_ATTACHMENTS,
+    MAX_ATTACHMENT_SIZE,
     MAX_TOTAL_ATTACHMENT_SIZE,
 )
 
@@ -26,6 +27,7 @@ def test_attachment_rules_describe_what_the_validator_accepts():
     assert ".exe" not in data["extensions"]
     assert "application/pdf" in data["mime_types"]
     assert data["max_attachments"] == MAX_ATTACHMENTS
+    assert data["max_file_size_bytes"] == MAX_ATTACHMENT_SIZE
     assert data["max_total_size_bytes"] == MAX_TOTAL_ATTACHMENT_SIZE
 
 

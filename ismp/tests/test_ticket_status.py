@@ -1,11 +1,16 @@
 from datetime import timedelta
+from types import SimpleNamespace
 
+from django.contrib import admin
 from django.contrib.auth import get_user_model
+from django.test import RequestFactory
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework.test import APITestCase
 
 from ismp.accounts import DEMO_USERNAME
+from ismp.audit import record_status_change
 from ismp.models import (
     Campus,
     Category,
@@ -20,9 +25,10 @@ from ismp.models import (
     TicketAuditEntry,
     UserProfile,
 )
-from ismp.serializers import IncidentSerializer
+from ismp.serializers import IncidentSerializer, TicketSerializer
 from ismp.sla_calendar import add_working_time
 from ismp.sla_config import load_calendar
+from ismp.ticket_status import KIND_INCIDENT, notify_requester
 from ismp.views import _track_incident, _track_service_request
 
 User = get_user_model()
@@ -61,38 +67,38 @@ class TicketStatusUpdateTests(APITestCase):
         self.client.force_authenticate(self.officer)
 
     def make_incident(self, **overrides):
-        fields = dict(
-            requester=self.requester,
-            department=self.department,
-            category=self.category,
-            subcategory=self.subcategory,
-            campus=self.campus,
-            title="Broken light",
-            location="Block A",
-            description="The light is out.",
-            priority="P3",
-            sla="24 hours",
-            ticket_number="INC-20261024-0001",
-            assigned_to=self.officer,
-            accepted_at=timezone.now(),
-        )
+        fields = {
+            "requester": self.requester,
+            "department": self.department,
+            "category": self.category,
+            "subcategory": self.subcategory,
+            "campus": self.campus,
+            "title": "Broken light",
+            "location": "Block A",
+            "description": "The light is out.",
+            "priority": "P3",
+            "sla": "24 hours",
+            "ticket_number": "INC-20261024-0001",
+            "assigned_to": self.officer,
+            "accepted_at": timezone.now(),
+        }
         fields.update(overrides)
         return Incident.objects.create(**fields)
 
     def make_service(self, **overrides):
-        fields = dict(
-            ticket_type="SERVICE",
-            status="OPEN",
-            requester=self.requester,
-            department=self.department,
-            campus=self.campus,
-            category="Electrical",
-            title="Fit a socket",
-            description="Please fit a socket.",
-            reportedBy="requester",
-            assigned_to=self.officer,
-            accepted_at=timezone.now(),
-        )
+        fields = {
+            "ticket_type": "SERVICE",
+            "status": "OPEN",
+            "requester": self.requester,
+            "department": self.department,
+            "campus": self.campus,
+            "category": "Electrical",
+            "title": "Fit a socket",
+            "description": "Please fit a socket.",
+            "reportedBy": "requester",
+            "assigned_to": self.officer,
+            "accepted_at": timezone.now(),
+        }
         fields.update(overrides)
         return ServiceRequest.objects.create(**fields)
 
@@ -144,6 +150,56 @@ class TicketStatusUpdateTests(APITestCase):
         self.assertIsNone(data["sla_clock"])
         self.assertIsNone(data["sla_remaining_minutes"])
         self.assertFalse(data["sla_paused"])
+
+    def test_incident_detail_exposes_resolution_and_closure_fields(self):
+        resolved_at = timezone.now()
+        incident = self.make_incident(
+            status="RESOLVED",
+            resolution_summary="Replaced the lamp.",
+            resolved_at=resolved_at,
+        )
+        admin_user = User.objects.create_user(
+            username="incident_detail_admin",
+            password="test-password",
+            is_staff=True,
+        )
+        self.client.force_authenticate(admin_user)
+
+        response = self.client.get(
+            reverse("incident-details", args=[incident.ticket_number])
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.data["resolution_summary"], "Replaced the lamp."
+        )
+        self.assertEqual(
+            parse_datetime(response.data["resolved_at"]), resolved_at
+        )
+        self.assertEqual(
+            response.data["closure_deadline_at"],
+            resolved_at + timedelta(hours=48),
+        )
+        self.assertIsNone(response.data["closure_reminder_sent_at"])
+        self.assertIsNone(response.data["closed_at"])
+
+    def test_resolution_fields_are_read_only_in_ticket_serializers(self):
+        for serializer_class in (IncidentSerializer, TicketSerializer):
+            serializer = serializer_class()
+            for field in ("resolution_summary", "resolved_at"):
+                with self.subTest(serializer=serializer_class, field=field):
+                    self.assertTrue(serializer.fields[field].read_only)
+
+    def test_non_resolved_and_closed_incidents_have_no_closure_deadline(self):
+        for ticket_status in ("OPEN", "CLOSED"):
+            incident = self.make_incident(
+                ticket_number=f"INC-20261024-{ticket_status}",
+                status=ticket_status,
+                resolved_at=timezone.now(),
+            )
+            data = IncidentSerializer(incident).data
+            with self.subTest(status=ticket_status):
+                self.assertIsNone(data["closure_deadline_at"])
 
     def test_a_requester_sees_only_the_expected_date(self):
         incident = self.make_incident(
@@ -305,6 +361,10 @@ class TicketStatusUpdateTests(APITestCase):
         self.assertEqual(ticket.status, "RESOLVED")
         self.assertEqual(ticket.resolution_summary, "Socket fitted.")
         self.assertIsNotNone(ticket.resolved_at)
+        self.assertEqual(
+            response.data["closure_deadline_at"],
+            ticket.resolved_at + timedelta(hours=48),
+        )
         transition = TicketAuditEntry.objects.get(
             service_request=ticket,
             action=TicketAuditEntry.ACTION_STATUS_CHANGED,
@@ -617,6 +677,61 @@ class TicketStatusUpdateTests(APITestCase):
                 ticket_number=incident.ticket_number,
             ).exists()
         )
+
+    def test_repeated_notification_call_for_one_transition_is_idempotent(self):
+        incident = self.make_incident(status="IN_PROGRESS")
+        transition_at = timezone.now()
+        record_status_change(
+            KIND_INCIDENT,
+            incident,
+            self.officer,
+            "OPEN",
+            "IN_PROGRESS",
+            transition_at,
+        )
+
+        notify_requester(
+            KIND_INCIDENT,
+            incident,
+            "IN_PROGRESS",
+            "",
+            transition_at=transition_at,
+        )
+        notify_requester(
+            KIND_INCIDENT,
+            incident,
+            "IN_PROGRESS",
+            "",
+            transition_at=transition_at,
+        )
+
+        self.assertEqual(
+            Notification.objects.filter(
+                user=self.requester,
+                ticket_number=incident.ticket_number,
+            ).count(),
+            1,
+        )
+
+    def test_incident_admin_status_change_notifies_requester(self):
+        incident = self.make_incident()
+        incident.status = "CLOSED"
+        request = RequestFactory().post("/admin/ismp/incident/")
+        request.user = self.officer
+        form = SimpleNamespace(cleaned_data={"hold_reason": ""})
+
+        admin.site._registry[Incident].save_model(
+            request,
+            incident,
+            form,
+            change=True,
+        )
+
+        notification = Notification.objects.get(
+            user=self.requester,
+            ticket_number=incident.ticket_number,
+        )
+        self.assertIn("Closed", notification.title)
 
     def test_tracking_shows_the_pending_parts_message(self):
         incident = self.make_incident()

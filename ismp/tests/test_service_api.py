@@ -1,6 +1,10 @@
 
+from datetime import timedelta
+
 import pytest
 from django.contrib.auth import get_user_model
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework.test import APIClient
 
 from ismp.models import (
@@ -217,6 +221,78 @@ def test_service_request_details_returns_saved_request():
     )
     assert response.data["reportedBy"] != "Test User"
     assert response.data["createdAt"] is not None
+    assert response.data["resolution_summary"] == ""
+    assert response.data["resolved_at"] is None
+    assert response.data["closure_deadline_at"] is None
+    assert response.data["closure_reminder_sent_at"] is None
+    assert response.data["closed_at"] is None
+
+
+@pytest.mark.django_db
+def test_service_request_details_expose_resolution_and_closure_fields():
+    client = APIClient()
+    service, campus = create_service_request_dependencies()
+    create_response = client.post(
+        "/api/v1/services/",
+        {
+            "service": service.id,
+            "campus": campus.id,
+            "category": "ICT",
+            "description": "Request a replacement mouse",
+            "reportedBy": "Test User",
+            **VALID_REQUEST_FORM,
+        },
+        format="json",
+    )
+    assert create_response.status_code == 201, create_response.data
+
+    ticket = ServiceRequest.objects.get(
+        ticketNumber=create_response.data["ticketNumber"]
+    )
+    resolved_at = timezone.now()
+    ticket.status = "RESOLVED"
+    ticket.resolution_summary = "Replaced the mouse."
+    ticket.resolved_at = resolved_at
+    ticket.save(update_fields=["status", "resolution_summary", "resolved_at"])
+
+    response = client.get(f"/api/v1/services/{ticket.ticketNumber}/")
+
+    assert response.status_code == 200
+    assert response.data["resolution_summary"] == "Replaced the mouse."
+    assert parse_datetime(response.data["resolved_at"]) == resolved_at
+    assert response.data["closure_deadline_at"] == (
+        resolved_at + timedelta(hours=48)
+    )
+
+
+@pytest.mark.django_db
+def test_closed_service_request_detail_has_no_closure_deadline():
+    client = APIClient()
+    service, campus = create_service_request_dependencies()
+    create_response = client.post(
+        "/api/v1/services/",
+        {
+            "service": service.id,
+            "campus": campus.id,
+            "category": "ICT",
+            "description": "Request a replacement mouse",
+            "reportedBy": "Test User",
+            **VALID_REQUEST_FORM,
+        },
+        format="json",
+    )
+    assert create_response.status_code == 201, create_response.data
+    ticket = ServiceRequest.objects.get(
+        ticketNumber=create_response.data["ticketNumber"]
+    )
+    ticket.status = "CLOSED"
+    ticket.resolved_at = timezone.now()
+    ticket.save(update_fields=["status", "resolved_at"])
+
+    response = client.get(f"/api/v1/services/{ticket.ticketNumber}/")
+
+    assert response.status_code == 200
+    assert response.data["closure_deadline_at"] is None
 
 
 @pytest.mark.django_db

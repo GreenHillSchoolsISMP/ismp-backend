@@ -1,0 +1,78 @@
+"""Views that keep the browser signed in without ever handing it a token.
+
+``/api/v1/auth/session/`` answers who the browser is signed in as, and
+``/api/v1/auth/logout/`` ends the session, revokes its tokens at Auth and says
+where to go for the global sign-out.
+"""
+
+from django.middleware.csrf import get_token
+from drf_spectacular.utils import extend_schema
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from ismp import bff
+from ismp.oidc_auth import SsoSessionAuthentication
+
+
+def session_payload(user):
+    """Who is signed in. Never carries a token."""
+
+    profile = getattr(user, "profile", None)
+    full_name = (getattr(profile, "full_name", "") or "").strip()
+    return {
+        "signed_in": True,
+        "user": {
+            "id": user.pk,
+            "email": user.email,
+            "name": full_name
+            or user.get_full_name()
+            or user.get_username(),
+            "role": getattr(profile, "role", "") or "",
+            "is_staff": bool(user.is_staff or user.is_superuser),
+        },
+    }
+
+
+@extend_schema(exclude=True)
+class SsoSessionView(APIView):
+    """GET -> {signed_in, user} for the session cookie, renewed if due."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        # Plant the CSRF cookie the frontend echoes on every write.
+        get_token(request)
+        if not bff.sessions_active():
+            response = Response({"signed_in": False})
+            bff.clear_session_cookie(response)
+            return response
+        session = bff.session_from_request(request)
+        if session is None:
+            response = Response({"signed_in": False})
+            bff.clear_session_cookie(response)
+            return response
+        payload = session_payload(session.user)
+        payload["expires_at"] = session.expires_at
+        return Response(payload)
+
+
+@extend_schema(exclude=True)
+class SsoLogoutView(APIView):
+    """POST -> end the session, revoke its tokens, point at Auth's sign-out."""
+
+    authentication_classes = [SsoSessionAuthentication]
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        session = bff.load_session(request.COOKIES.get(bff.cookie_name(), ""))
+        # Build the sign-out address first: it needs the stored ID token, and
+        # end_session is what forgets it.
+        redirect_to = bff.logout_url(session)
+        bff.end_session(session, reason="logout", revoke=True)
+        response = Response(
+            {"signed_in": False, "logout_url": redirect_to}
+        )
+        bff.clear_session_cookie(response)
+        return response

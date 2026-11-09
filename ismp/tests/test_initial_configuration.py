@@ -39,10 +39,10 @@ def test_ict_has_initial_subcategories(seeded_configuration):
     ict = Department.objects.get(name="ICT")
 
     expected_subcategories = {
-        "Internet or network down across campus",
-        "Projector, screen or classroom device not working",
-        "My laptop, computer or printer has a problem",
-        "I need an account, access or software",
+        "Campus Outage",
+        "Classroom Tech Failure",
+        "Individual Hardware",
+        "Access/Software Provisioning",
     }
 
     actual_subcategories = set(
@@ -60,79 +60,61 @@ def test_initial_subcategories_have_correct_priority_and_sla(
 ):
     expected_configuration = {
         "ICT": {
-            "Internet or network down across campus": ("P1", "2–4 hours"),
-            "Projector, screen or classroom device not working": (
-                "P2",
-                "4–8 hours",
-            ),
-            "My laptop, computer or printer has a problem": (
-                "P3",
-                "24 hours",
-            ),
-            "I need an account, access or software": ("P4", "48 hours"),
+            "Campus Outage": ("P1", "2–4 hours"),
+            "Classroom Tech Failure": ("P2", "4–8 hours"),
+            "Individual Hardware": ("P3", "24 hours"),
+            "Access/Software Provisioning": ("P4", "48 hours"),
         },
         "Facilities Management": {
-            "No power, water or other essential service": ("P1", "2–4 hours"),
-            "Unsafe building or health hazard": ("P2", "6–8 hours"),
-            "Something needs fixing": ("P3", "24–48 hours"),
-            "Painting, decor or small improvements": ("P4", "3–5 days"),
+            "Critical Utility Breakdown": ("P1", "2–4 hours"),
+            "Health & Structural Hazard": ("P2", "6–8 hours"),
+            "Routine Maintenance/Repair": ("P3", "24–48 hours"),
+            "Minor Aesthetic Requests": ("P4", "3–5 days"),
         },
         "Security": {
-            "Emergency: someone is in danger or has broken in": (
-                "P1",
-                "Immediate (< 1 hour)",
-            ),
-            "Door, gate or access card not working": ("P2", "2–4 hours"),
-            "Parking problem": ("P2", "2–4 hours"),
-            "Theft or crime to report": ("P3", "24 hours"),
+            "Active Safety Breach": ("P1", "Immediate (< 1 hour)"),
+            "Electronic Access Failure": ("P2", "2–4 hours"),
+            "Parking Management": ("P2", "2–4 hours"),
+            "Crime Scene Management": ("P3", "24 hours"),
         },
         "Transport": {
-            "Bus has broken down on the road": (
-                "P1",
-                "Immediate (< 1 hour)",
-            ),
-            "Bus did not turn up for a planned trip": ("P2", "2–4 hours"),
-            "Bus needs repair or servicing": ("P3", "2–3 days"),
-            "Request to change a route or timetable": ("P4", "3–5 days"),
+            "Active Transit Breakdown": ("P1", "Immediate (< 1 hour)"),
+            "Scheduled Run Unavailability": ("P2", "2–4 hours"),
+            "Fleet Maintenance/Repair": ("P3", "2–3 days"),
+            "Route & Schedule Changes": ("P4", "3–5 days"),
         },
         "Student Affairs": {
-            "Student is sick, hurt or in crisis": (
-                "P1",
-                "Immediate (< 1 hour)",
-            ),
-            "Student behaviour or discipline concern": (
-                "P3",
-                "24–48 hours",
-            ),
-            "Student support question or request": ("P4", "3–5 days"),
+            "Student Health/Crisis": ("P1", "Immediate (< 1 hour)"),
+            "Disciplinary & Behaviour Case": ("P3", "24–48 hours"),
+            "Welfare Inquiries & Requests": ("P4", "3–5 days"),
         },
         "Administration": {
-            "Problem stopping exams or lessons": ("P1", "2–4 hours"),
-            "Set up a leadership meeting": ("P2", "4 hours"),
-            "Documents, letters or records request": ("P3", "24–48 hours"),
-            "Request for office supplies": ("P4", "3–5 days"),
+            "Core Exam/Academic Blocker": ("P1", "2–4 hours"),
+            "Executive Meeting Logistics": ("P2", "4 hours"),
+            "Document Processing & Records": ("P3", "24–48 hours"),
+            "General Office Supplies": ("P4", "3–5 days"),
         },
         "HR": {
-            "Salary or contract problem": ("P1", "2–4 hours"),
-            "Fight or physical conflict between staff": ("P1", "2–4 hours"),
-            "Accident or injury (at school or away)": ("P1", "2–4 hours"),
-            "New staff setup or cover for absent staff": ("P4", "8 hours"),
-            "Staff complaint or rule-breaking": ("P3", "3–5 days"),
-            "General HR question or record request": ("P4", "5 days"),
+            "Payroll/Contract Blocker": ("P1", "2–4 hours"),
+            "Physical altercation": ("P1", "2–4 hours"),
+            "Accidents (on/off campus)": ("P1", "2–4 hours"),
+            "Onboarding/Covering": ("P4", "8 hours"),
+            "Staff Disciplinary/Grievance/Lack of compliance": (
+                "P3",
+                "3–5 days",
+            ),
+            "Routine Inquiries & Records": ("P4", "5 days"),
         },
         "Marketing & Communication": {
-            "Serious issue harming the school's image": ("P1", "1–2 hours"),
-            "Upset parent needs urgent attention": ("P2", "4–8 hours"),
-            "Website or social media not working": ("P2", "4 hours"),
+            "Severe Brand/PR Emergency": ("P1", "1–2 hours"),
+            "Escalated Parent Relations": ("P2", "4–8 hours"),
+            "Digital Platform Outage": ("P2", "4 hours"),
         },
         "Boarding & Pastoral": {
-            "Emergency in the dormitory": ("P1", "Immediate (< 30 min)"),
-            "Dormitory not livable (water, power, beds)": (
-                "P1",
-                "2–4 hours",
-            ),
-            "Matron or care concern": ("P2", "8–12 hours"),
-            "Boarder wellbeing or conflict": ("P3", "24–48 hours"),
+            "Residential Emergency": ("P1", "Immediate (< 30 min)"),
+            "Living Condition Failure": ("P1", "2–4 hours"),
+            "Pastoral & Matron Care Issue": ("P2", "8–12 hours"),
+            "Boarder Welfare/Conflict": ("P3", "24–48 hours"),
         },
     }
 
@@ -187,7 +169,7 @@ def test_old_subcategory_names_are_renamed_in_place():
     parent = Category.objects.create(department=ict, name="ICT")
     old_row = Subcategory.objects.create(
         category=parent,
-        name="Campus Outage",
+        name="Internet or network down across campus",
         priority="P1",
         sla="2–4 hours",
     )
@@ -195,9 +177,11 @@ def test_old_subcategory_names_are_renamed_in_place():
     call_command("seed_initial_configuration")
 
     old_row.refresh_from_db()
-    assert old_row.name == "Internet or network down across campus"
+    assert old_row.name == "Campus Outage"
     assert (old_row.priority, old_row.sla) == ("P1", "2–4 hours")
-    assert not Subcategory.objects.filter(name="Campus Outage").exists()
+    assert not Subcategory.objects.filter(
+        name="Internet or network down across campus"
+    ).exists()
     assert Subcategory.objects.filter(category__department=ict).count() == 4
 
     # A second run changes nothing.

@@ -15,14 +15,12 @@ from django.conf import settings
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from rest_framework import authentication, exceptions
+from rest_framework.authentication import CSRFCheck
 from rest_framework.permissions import BasePermission, IsAdminUser
 
+from ismp import bff
+from ismp.bff import AUTH_ISSUER
 from ismp.models import UserProfile
-
-AUTH_ISSUER = os.environ.get(
-    "AUTH_ISSUER",
-    "https://greenhill-auth-backend2.onrender.com/o",
-).rstrip("/")
 
 CACHE_SECONDS = int(os.environ.get("AUTH_TOKEN_CACHE_SECONDS", "60"))
 
@@ -73,6 +71,65 @@ class ConditionalGreenHillTokenAuthentication(authentication.BaseAuthentication)
         if not settings.ISMP_AUTH_ENFORCED:
             return None
         return GreenHillTokenAuthentication().authenticate(request)
+
+
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS", "TRACE"}
+
+
+def enforce_csrf(request):
+    """Refuse an unsafe request that arrived without Django's CSRF token.
+
+    The session cookie alone would let another site act as the signed-in user,
+    so every POST, PUT, PATCH and DELETE has to carry the CSRF token Django
+    handed the page.
+    """
+
+    if request.method in SAFE_METHODS:
+        return
+    check = CSRFCheck(lambda _request: None)
+    check.process_request(request)
+    reason = check.process_view(request, None, (), {})
+    if reason:
+        raise exceptions.PermissionDenied(f"CSRF check failed: {reason}")
+
+
+class SsoSessionAuthentication(authentication.BaseAuthentication):
+    """Authenticate a request with ISMP's own session cookie.
+
+    The cookie carries an opaque id and nothing else; the tokens stay in the
+    database, encrypted, and are renewed here when they are close to expiring.
+    """
+
+    def authenticate(self, request):
+        session = bff.session_from_request(request)
+        if session is None:
+            return None
+        enforce_csrf(request)
+        return (session.user, session)
+
+    def authenticate_header(self, request):
+        return "Session"
+
+
+class ConditionalSsoSessionAuthentication(authentication.BaseAuthentication):
+    """Active only while sign-in is enforced and tokens are kept on the server.
+
+    Both ``ISMP_AUTH_ENFORCED`` and ``ISMP_BFF_SESSIONS`` must be true; with
+    either off the API behaves exactly as it did before sessions moved to the
+    server.
+    """
+
+    def authenticate(self, request):
+        if not bff.sessions_active():
+            return None
+        return SsoSessionAuthentication().authenticate(request)
+
+    def authenticate_header(self, request):
+        # Only answer with a 401 challenge while sessions are running; today's
+        # behaviour is a 403 for anonymous requests, and existing tests rely on it.
+        if not bff.sessions_active():
+            return None
+        return "Session"
 
 
 def _linked_ismp_user(claims, email):
@@ -179,6 +236,36 @@ def _link_auth_subject(claims, email, subject):
     return user
 
 
+def email_from_claims(claims):
+    """The address in Auth's claims, trimmed and checked against the domain."""
+
+    raw_email = claims.get("email")
+    email = raw_email.strip().lower() if isinstance(raw_email, str) else ""
+    if not email:
+        raise exceptions.AuthenticationFailed(
+            "The token does not carry an email address."
+        )
+
+    # Only GreenHill email addresses may use ISMP. The "@" is part of the
+    # check so look-alikes such as x@evilgreenhillacademy.ac.ug are refused.
+    # Checked before get_or_create so refused people get no ISMP account.
+    if not email.endswith("@" + ALLOWED_EMAIL_DOMAIN):
+        raise exceptions.PermissionDenied(
+            "Only GreenHill email addresses may use this system."
+        )
+    return email
+
+
+def user_from_claims(claims):
+    """The linked ISMP user behind a set of Auth claims.
+
+    Signing in uses this too, so a session always belongs to the same person
+    the bearer-token flow would have authenticated.
+    """
+
+    return _linked_ismp_user(claims, email_from_claims(claims))
+
+
 class GreenHillTokenAuthentication(authentication.BaseAuthentication):
     """Authorization: Bearer <access token issued by the GreenHill auth service>."""
 
@@ -213,20 +300,7 @@ class GreenHillTokenAuthentication(authentication.BaseAuthentication):
             claims = response.json()
             cache.set(cache_key, claims, CACHE_SECONDS)
 
-        raw_email = claims.get("email")
-        email = raw_email.strip().lower() if isinstance(raw_email, str) else ""
-        if not email:
-            raise exceptions.AuthenticationFailed(
-                "The token does not carry an email address."
-            )
-
-        # Only GreenHill email addresses may use ISMP. The "@" is part of the
-        # check so look-alikes such as x@evilgreenhillacademy.ac.ug are refused.
-        # Checked before get_or_create so refused people get no ISMP account.
-        if not email.endswith("@" + ALLOWED_EMAIL_DOMAIN):
-            raise exceptions.PermissionDenied(
-                "Only GreenHill email addresses may use this system."
-            )
+        email = email_from_claims(claims)
 
         if settings.ISMP_AUTH_ENFORCED:
             user = _linked_ismp_user(claims, email)

@@ -2,9 +2,11 @@
 from django.urls import path
 
 from ismp.availability import ResolverAvailabilityView
+from ismp.bff_views import SsoLogoutView, SsoSessionView
 from ismp.campus_queue import CampusQueueView
 from ismp.capital_approvals import CapitalRequisitionListView
 from ismp.department_report import DepartmentReportView
+from ismp.department_assignment import DepartmentAssignmentMethodView
 from ismp.executive_report import ExecutiveReportView
 from ismp.queue_summary import QueueSummaryView
 from ismp.rca import (
@@ -37,9 +39,18 @@ from ismp.ticket_assignment import (
     ReassignTicketView,
     SelfAssignTicketView,
 )
+from ismp.ticket_attachments import (
+    TicketAttachmentDownloadLinkView,
+    TicketAttachmentDownloadView,
+    TicketAttachmentListUploadView,
+)
 from ismp.ticket_export import TicketExportView
 from ismp.ticket_priority import TicketPriorityChangeView
 from ismp.ticket_progress import TicketProgressDetailsView
+from ismp.requester_ticket_actions import (
+    RequesterTicketConfirmView,
+    RequesterTicketReopenView,
+)
 from ismp.ticket_search import TicketSearchView
 from ismp.ticket_status import TicketStatusUpdateView
 from ismp.ticket_transfer import TicketTransferView
@@ -52,6 +63,7 @@ from ismp.views import (
     DepartmentListView,
     IncidentHistoryView,
     IncidentSubmissionView,
+    IncidentTitleOptionListView,
     ServiceCategoryDetailView,
     ServiceCategoryListView,
     SubcategoryDetailView,
@@ -74,6 +86,11 @@ urlpatterns = [
         "departments/<int:pk>/",
         DepartmentDetailView.as_view(),
         name="department-detail",
+    ),
+    path(
+        "departments/<int:pk>/assignment-method/",
+        DepartmentAssignmentMethodView.as_view(),
+        name="department-assignment-method",
     ),
     path(
         "service-categories/",
@@ -121,6 +138,11 @@ urlpatterns = [
         name="public-incident-submission",
     ),
     path(
+    "incident-title-options/",
+    IncidentTitleOptionListView.as_view(),
+    name="incident-title-options",
+),
+    path(
         "incidents/history/",
         IncidentHistoryView.as_view(),
         name="incident-history",
@@ -164,6 +186,31 @@ urlpatterns = [
         "tickets/<str:ticket_number>/updates/",
         TicketUpdatesView.as_view(),
         name="ticket-updates",
+    ),
+    path(
+        "tickets/<str:ticket_number>/confirm/",
+        RequesterTicketConfirmView.as_view(),
+        name="ticket-confirm",
+    ),
+    path(
+        "tickets/<str:ticket_number>/reopen/",
+        RequesterTicketReopenView.as_view(),
+        name="ticket-reopen",
+    ),
+    path(
+        "tickets/<str:ticket_number>/attachments/",
+        TicketAttachmentListUploadView.as_view(),
+        name="ticket-attachments",
+    ),
+    path(
+        "tickets/<str:ticket_number>/attachments/<int:attachment_id>/download-link/",
+        TicketAttachmentDownloadLinkView.as_view(),
+        name="ticket-attachment-download-link",
+    ),
+    path(
+        "ticket-attachments/download/<str:token>/",
+        TicketAttachmentDownloadView.as_view(),
+        name="ticket-attachment-download",
     ),
     path(
         "services/",
@@ -437,5 +484,7 @@ urlpatterns = [
         DepartmentReportView.as_view(),
         name="department-report",
     ),
-    path("auth/token/", SsoTokenExchangeView.as_view(), name="sso-token-exchange"),    
+    path("auth/token/", SsoTokenExchangeView.as_view(), name="sso-token-exchange"),
+    path("auth/session/", SsoSessionView.as_view(), name="sso-session"),
+    path("auth/logout/", SsoLogoutView.as_view(), name="sso-logout"),
 ]
