@@ -112,7 +112,7 @@ class EnforcedIdentityTests(TestCase):
             self.auth.authenticate(self._request())
 
     @patch("ismp.oidc_auth.requests.get")
-    def test_links_an_existing_profile_without_changing_ismp_scope(
+    def test_links_an_existing_profile_and_takes_the_role_from_auth(
         self, mock_get
     ):
         User = get_user_model()
@@ -129,7 +129,9 @@ class EnforcedIdentityTests(TestCase):
             campus=campus,
             department=department,
         )
-        mock_get.return_value = _fake_userinfo(self._claims())
+        mock_get.return_value = _fake_userinfo(
+            self._claims(roles=["ismp.department_head"])
+        )
 
         authenticated_user, _token = self.auth.authenticate(self._request())
 
@@ -137,7 +139,8 @@ class EnforcedIdentityTests(TestCase):
         self.assertEqual(authenticated_user, user)
         self.assertEqual(profile.auth_subject, "auth-subject-1")
         self.assertEqual(profile.full_name, "ISMP Name")
-        self.assertEqual(profile.role, "Campus Action Officer")
+        # Auth is the source of truth for the role; ISMP keeps the placement.
+        self.assertEqual(profile.role, "Department Head")
         self.assertEqual(profile.campus, campus)
         self.assertEqual(profile.department, department)
 

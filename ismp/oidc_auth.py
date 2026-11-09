@@ -19,6 +19,7 @@ from rest_framework.authentication import CSRFCheck
 from rest_framework.permissions import BasePermission, IsAdminUser
 
 from ismp import bff
+from ismp.auth_roles import role_from_claims
 from ismp.bff import AUTH_ISSUER
 from ismp.models import UserProfile
 
@@ -167,6 +168,9 @@ def _linked_ismp_user(claims, email):
 
 def _link_auth_subject(claims, email, subject):
     User = get_user_model()
+    # Auth decides the role; this is the only place ISMP copies it across, and
+    # every sign-in path funnels through here.
+    role = role_from_claims(claims)
     matches = list(
         User.objects.select_for_update().filter(email__iexact=email)[:2]
     )
@@ -190,6 +194,9 @@ def _link_auth_subject(claims, email, subject):
         if user.email != email:
             user.email = email
             user.save(update_fields=["email"])
+        if profile.role != role:
+            profile.role = role
+            profile.save(update_fields=["role"])
     else:
         user = matches[0] if matches else None
         if user is None:
@@ -215,6 +222,7 @@ def _link_auth_subject(claims, email, subject):
                 "The ISMP profile is already linked to another Auth account."
             )
         profile.auth_subject = subject
+        profile.role = role
         if not profile.full_name:
             name = claims.get("name")
             if not isinstance(name, str) or not name.strip():
@@ -229,7 +237,7 @@ def _link_auth_subject(claims, email, subject):
         if profile.pk is None:
             profile.save()
         else:
-            profile.save(update_fields=["auth_subject", "full_name"])
+            profile.save(update_fields=["auth_subject", "full_name", "role"])
 
     if not user.is_active:
         raise exceptions.AuthenticationFailed("Account is inactive.")
