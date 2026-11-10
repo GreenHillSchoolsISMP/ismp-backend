@@ -66,6 +66,24 @@ QUEUE_ROLES = (
 
 STATES = set(STATE_ORDER)
 
+
+def role_for(user):
+    """Return the ISMP role on the user's profile, or ``None``.
+
+    The role is the one GreenHill Auth syncs to ``UserProfile.role``. Django's
+    ``is_staff`` and ``is_superuser`` flags carry no ISMP meaning, so they are
+    never a substitute for a role.
+    """
+
+    if user is None or not user.is_authenticated:
+        return None
+
+    try:
+        return user.profile.role
+    except ObjectDoesNotExist:
+        return None
+
+
 def get_queue_scope(user):
     """Return ``(profile, filters)`` for a user who may use the queue.
 

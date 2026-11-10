@@ -1,8 +1,9 @@
 import pytest
 from django.contrib.auth.models import User
+from django.test import override_settings
 from rest_framework.test import APIClient
 
-from ismp.models import Campus, Category, Incident, Subcategory
+from ismp.models import Campus, Category, Incident, Subcategory, UserProfile
 
 
 HISTORY_URL = "/api/v1/incidents/history/"
@@ -300,3 +301,62 @@ def test_incident_history_rejects_nonexistent_category(history_data):
 
     assert response.status_code == 400
     assert response.data["detail"] == "Category not found."
+
+@override_settings(ISMP_AUTH_ENFORCED=True)
+@pytest.mark.django_db
+def test_enforced_administrator_role_sees_every_incident(history_data):
+    admin_user = User.objects.create_user(username="history-role-admin")
+    UserProfile.objects.create(user=admin_user, role="Administrator")
+
+    client = APIClient()
+    client.force_authenticate(user=admin_user, token="admin-token")
+    response = client.get(HISTORY_URL, {"page_size": 100})
+
+    assert response.status_code == 200
+    assert response.data["count"] == 14
+
+
+@pytest.mark.parametrize(
+    "flags",
+    (
+        {"is_staff": True},
+        {"is_superuser": True},
+        {"is_staff": True, "is_superuser": True},
+    ),
+)
+@override_settings(ISMP_AUTH_ENFORCED=True)
+@pytest.mark.django_db
+def test_enforced_django_flags_alone_do_not_widen_the_history(
+    history_data,
+    flags,
+):
+    flag_holder = User.objects.create_user(
+        username="history-flags-" + "-".join(sorted(flags)),
+        **flags,
+    )
+    UserProfile.objects.create(user=flag_holder, role="Staff")
+
+    client = APIClient()
+    client.force_authenticate(user=flag_holder, token="flag-token")
+    response = client.get(HISTORY_URL, {"page_size": 100})
+
+    assert response.status_code == 200
+    assert response.data["count"] == 0
+
+
+@override_settings(ISMP_AUTH_ENFORCED=False)
+@pytest.mark.django_db
+def test_without_enforcement_a_superuser_still_sees_every_incident(
+    history_data,
+):
+    flag_holder = User.objects.create_user(
+        username="history-local-superuser",
+        is_superuser=True,
+    )
+
+    client = APIClient()
+    client.force_authenticate(user=flag_holder)
+    response = client.get(HISTORY_URL, {"page_size": 100})
+
+    assert response.status_code == 200
+    assert response.data["count"] == 14
