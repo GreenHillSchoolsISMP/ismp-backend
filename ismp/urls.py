@@ -3,6 +3,7 @@ from django.urls import path
 
 from ismp.audit_log_api import (
     AuditLogActionsView,
+    AuditLogActorsView,
     AuditLogDetailView,
     AuditLogListView,
 )
@@ -494,6 +495,11 @@ urlpatterns = [
         "audit-log/actions/",
         AuditLogActionsView.as_view(),
         name="audit-log-actions",
+    ),
+        path(
+        "audit-log/actors/",
+        AuditLogActorsView.as_view(),
+        name="audit-log-actors",
     ),
     path(
         "audit-log/<int:pk>/",

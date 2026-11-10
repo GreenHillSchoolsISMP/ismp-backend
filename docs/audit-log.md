@@ -31,6 +31,13 @@ The complete list of action types actually in use is returned by
 Entries of tickets in the bin are included on purpose, so deleting a ticket
 cannot hide its history. Each row has a `ticket_deleted` flag.
 
+### `GET /api/v1/audit-log/actors/`
+
+The people who appear in the log, for an actor filter dropdown. One row per
+person with `id`, `name` and `role`, taken from their most recent entry, so
+deactivated users still appear. System events have no actor and are not
+listed. Use `id` as the `actor` filter value on the list endpoint.
+
 ## API (Administrators only)
 
 All endpoints are read-only. Other roles get 403.
