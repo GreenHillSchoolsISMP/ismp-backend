@@ -18,9 +18,9 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ismp.oidc_auth import ISMPBearerRequired
 from ismp.campus_queue import ROLE_ADMINISTRATOR
 from ismp.models import PurchaseRequisition
+from ismp.oidc_auth import ISMPBearerRequired
 from ismp.requisitions import display_name
 
 DEFAULT_STATUSES = (

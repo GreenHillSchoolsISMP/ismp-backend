@@ -11,8 +11,10 @@ from django.utils.html import format_html
 
 from ismp.audit import (
     PENDING_PARTS,
+    record_field_edits,
     record_status_change,
     record_status_history_started,
+    record_ticket_created,
     validate_status_transition_reason,
 )
 from ismp.campus_queue import ROLE_OFFICER
@@ -262,7 +264,26 @@ class IncidentAdmin(admin.ModelAdmin):
                     )
 
             super().save_model(request, obj, form, change)
+            if change:
+                record_field_edits(
+                    "incident",
+                    obj,
+                    request.user,
+                    previous,
+                    [
+                        name
+                        for name in getattr(form, "changed_data", [])
+                        if name not in {"status", "hold_reason"}
+                    ],
+                    reason="Edited in the Django admin",
+                )
             if not change:
+                record_ticket_created(
+                    "incident",
+                    obj,
+                    actor=request.user,
+                    reason="Created in the Django admin",
+                )
                 if obj.status == PENDING_PARTS:
                     initial_status = Incident._meta.get_field(
                         "status"

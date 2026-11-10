@@ -228,7 +228,7 @@ def test_messages_and_status_events_have_stable_newest_first_order(
     ticket = data["service_request"]
     record_status_history_started("service", ticket)
     timestamp = timezone.now()
-    status_event = record_status_change(
+    record_status_change(
         "service", ticket, None, "SUBMITTED", "IN_PROGRESS", timestamp
     )
     public_message = TicketPublicMessage.objects.create(
@@ -236,9 +236,7 @@ def test_messages_and_status_events_have_stable_newest_first_order(
         author=data["requester"],
         body="I have added the details.",
     )
-    TicketAuditEntry.objects.filter(pk=status_event.pk).update(
-        created_at=timestamp
-    )
+  
     TicketPublicMessage.objects.filter(pk=public_message.pk).update(
         created_at=timestamp
     )

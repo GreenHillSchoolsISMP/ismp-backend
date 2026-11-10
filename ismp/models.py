@@ -7,6 +7,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
+from django.db.models.signals import post_save
+from django.dispatch import receiver
 from django.utils import timezone
 
 
@@ -964,6 +966,28 @@ class PurchaseRequisitionAuditEntry(models.Model):
     def __str__(self):
         return f"Requisition audit #{self.pk}: {self.action}"
 
+class ImmutableAuditEntryError(RuntimeError):
+    """Raised when code tries to change or delete a ticket audit entry."""
+
+
+class AuditEntryQuerySet(models.QuerySet):
+    """Blocks bulk edits and deletes. Creating entries is still allowed."""
+
+    def update(self, **kwargs):
+        raise ImmutableAuditEntryError(
+            "Audit entries cannot be updated."
+        )
+
+    def delete(self):
+        raise ImmutableAuditEntryError(
+            "Audit entries cannot be deleted."
+        )
+
+    def bulk_update(self, objs, fields, batch_size=None):
+        raise ImmutableAuditEntryError(
+            "Audit entries cannot be updated."
+        )
+    
 
 class TicketAuditEntry(models.Model):
     """One recorded change to a ticket (CA-02 onwards).
@@ -987,6 +1011,14 @@ class TicketAuditEntry(models.Model):
     ACTION_AUTO_CLOSED = "AUTO_CLOSED"
     ACTION_RETURNED_TO_QUEUE = "RETURNED_TO_QUEUE"
     ACTION_TRANSFERRED = "TRANSFERRED"
+    ACTION_TICKET_CREATED = "TICKET_CREATED"
+    ACTION_FIELD_EDITED = "FIELD_EDITED"
+    ACTION_REQUISITION_RAISED = "REQUISITION_RAISED"
+    ACTION_REQUISITION_APPROVED = "REQUISITION_APPROVED"
+    ACTION_REQUISITION_REJECTED = "REQUISITION_REJECTED"
+    ACTION_SLA_ESCALATED = "SLA_ESCALATED"
+    ACTION_TICKET_DELETED = "TICKET_DELETED"
+    ACTION_TICKET_RESTORED = "TICKET_RESTORED"
 
     incident = models.ForeignKey(
         Incident,
@@ -1004,22 +1036,36 @@ class TicketAuditEntry(models.Model):
     )
     actor = models.ForeignKey(
         settings.AUTH_USER_MODEL,
-        on_delete=models.SET_NULL,
+        on_delete=models.PROTECT,
         related_name="audit_entries",
         null=True,
         blank=True,
     )
+    # Snapshots, so the record still says who acted and on which ticket
+    # even if the profile or ticket later changes.
+    actor_name = models.CharField(max_length=150, blank=True)
+    actor_role = models.CharField(max_length=30, blank=True)
+    ticket_number = models.CharField(max_length=50, blank=True)
     action = models.CharField(max_length=40)
     field = models.CharField(max_length=60, blank=True)
     old_value = models.TextField(blank=True)
     new_value = models.TextField(blank=True)
     reason = models.TextField(blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
+    created_at = models.DateTimeField(default=timezone.now, editable=False) 
+    
+      
+    objects = AuditEntryQuerySet.as_manager()
 
     class Meta:
         verbose_name = "Ticket audit entry"
         verbose_name_plural = "Ticket audit entries"
         ordering = ["created_at", "id"]
+        indexes = [
+            models.Index(fields=["ticket_number", "created_at"], name="aud_ticket_created_idx"),
+            models.Index(fields=["action", "created_at"], name="aud_action_created_idx"),
+            models.Index(fields=["actor", "created_at"], name="aud_actor_created_idx"),
+            models.Index(fields=["created_at"], name="aud_created_idx"),
+        ]
         constraints = [
             models.CheckConstraint(
                 condition=(
@@ -1035,6 +1081,17 @@ class TicketAuditEntry(models.Model):
                 name="audit_entry_has_exactly_one_ticket",
             )
         ]
+
+    def save(self, *args, **kwargs):
+        # Only the first save (the insert) is allowed.
+        if not self._state.adding:
+            raise ImmutableAuditEntryError(
+                "Audit entries cannot be modified."
+            )
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ImmutableAuditEntryError("Audit entries cannot be deleted.")
 
     def __str__(self):
         return f"Audit #{self.pk}: {self.action}"
@@ -1795,3 +1852,25 @@ class StatusEmailLog(models.Model):
     status = models.CharField(max_length=30)
     sent = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
+
+    
+@receiver(post_save, sender=IncidentSlaEscalation)
+def audit_sla_escalation(sender, instance, created, raw=False, **kwargs):
+    """Write a ticket audit entry whenever a new SLA escalation is recorded."""
+    if not created or raw:
+        return
+    # Imported here because ismp.audit imports this module.
+    from ismp.audit import record_audit
+
+    record_audit(
+        "incident",
+        instance.incident,
+        None,
+        TicketAuditEntry.ACTION_SLA_ESCALATED,
+        field="sla_escalation",
+        new_value=instance.get_event_type_display(),
+        reason=(
+            f"{instance.event_type} escalation #{instance.pk}, "
+            f"episode {instance.episode}, tier {instance.tier}"
+        ),
+    )
