@@ -7,6 +7,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
+from django.db.models.signals import post_save
+from django.dispatch import receiver
 from django.utils import timezone
 
 
@@ -1049,7 +1051,9 @@ class TicketAuditEntry(models.Model):
     old_value = models.TextField(blank=True)
     new_value = models.TextField(blank=True)
     reason = models.TextField(blank=True)
-    created_at = models.DateTimeField(default=timezone.now, editable=False)   
+    created_at = models.DateTimeField(default=timezone.now, editable=False) 
+    
+      
     objects = AuditEntryQuerySet.as_manager()
 
     class Meta:
@@ -1848,3 +1852,25 @@ class StatusEmailLog(models.Model):
     status = models.CharField(max_length=30)
     sent = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
+
+    
+@receiver(post_save, sender=IncidentSlaEscalation)
+def audit_sla_escalation(sender, instance, created, raw=False, **kwargs):
+    """Write a ticket audit entry whenever a new SLA escalation is recorded."""
+    if not created or raw:
+        return
+    # Imported here because ismp.audit imports this module.
+    from ismp.audit import record_audit
+
+    record_audit(
+        "incident",
+        instance.incident,
+        None,
+        TicketAuditEntry.ACTION_SLA_ESCALATED,
+        field="sla_escalation",
+        new_value=instance.get_event_type_display(),
+        reason=(
+            f"{instance.event_type} escalation #{instance.pk}, "
+            f"episode {instance.episode}, tier {instance.tier}"
+        ),
+    )
