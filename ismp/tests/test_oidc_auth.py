@@ -4,6 +4,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.core.cache import cache
 from django.test import TestCase, override_settings
+from django.urls import reverse
 from rest_framework import exceptions
 from rest_framework.request import Request
 from rest_framework.test import APIClient, APIRequestFactory
@@ -236,4 +237,75 @@ class AuthenticationSwitchTests(TestCase):
 
         user.profile.role = "Staff"
         user.profile.save(update_fields=["role"])
+        self.assertFalse(ISMPAdminRequired().has_permission(request, None))
+
+    @override_settings(ISMP_AUTH_ENFORCED=True)
+    def test_django_staff_flags_do_not_unlock_the_admin_permission(self):
+        User = get_user_model()
+        for number, flags in enumerate(
+            (
+                {"is_staff": True},
+                {"is_superuser": True},
+                {"is_staff": True, "is_superuser": True},
+            )
+        ):
+            user = User.objects.create_user(
+                username=f"flag-only-{number}",
+                email=f"flag-only-{number}@greenhillacademy.ac.ug",
+                **flags,
+            )
+            UserProfile.objects.create(user=user, role="Staff")
+            request = self._request(auth="flag-token")
+            request.user = user
+
+            self.assertFalse(
+                ISMPAdminRequired().has_permission(request, None), flags
+            )
+
+            # Holding the role as well is the only thing that lets them in.
+            user.profile.role = "Administrator"
+            user.profile.save(update_fields=["role"])
+            self.assertTrue(
+                ISMPAdminRequired().has_permission(request, None), flags
+            )
+
+    @override_settings(ISMP_AUTH_ENFORCED=True)
+    def test_admin_endpoint_refuses_staff_and_superusers_without_the_role(self):
+        User = get_user_model()
+        url = reverse("department-list")
+        staffer = User.objects.create_user(
+            username="flag-staff",
+            email="flag-staff@greenhillacademy.ac.ug",
+            is_staff=True,
+            is_superuser=True,
+        )
+        UserProfile.objects.create(user=staffer, role="Staff")
+
+        client = APIClient()
+        client.force_authenticate(user=staffer, token="flag-token")
+        response = client.post(url, {"name": "Flag Department"}, format="json")
+
+        self.assertEqual(response.status_code, 403)
+
+        staffer.profile.role = "Administrator"
+        staffer.profile.save(update_fields=["role"])
+        response = client.post(url, {"name": "Flag Department"}, format="json")
+        self.assertEqual(response.status_code, 201)
+
+    @override_settings(ISMP_AUTH_ENFORCED=False)
+    def test_without_enforcement_the_django_staff_check_still_stands(self):
+        User = get_user_model()
+        staffer = User.objects.create_user(
+            username="local-staff",
+            email="local-staff@greenhillacademy.ac.ug",
+            is_staff=True,
+        )
+        UserProfile.objects.create(user=staffer, role="Staff")
+        request = self._request()
+        request.user = staffer
+
+        self.assertTrue(ISMPAdminRequired().has_permission(request, None))
+
+        staffer.is_staff = False
+        staffer.save(update_fields=["is_staff"])
         self.assertFalse(ISMPAdminRequired().has_permission(request, None))

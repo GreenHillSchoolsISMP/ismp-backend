@@ -5,6 +5,7 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import DatabaseError, connection
+from django.test import override_settings
 from rest_framework.test import APIClient
 
 from ismp.models import (
@@ -364,3 +365,139 @@ def test_concurrent_uploads_cannot_exceed_ticket_limit(attachment_world):
     assert IncidentAttachment.objects.filter(
         incident=attachment_world["incident"]
     ).count() == 3
+
+
+def scope_profile(user, role, *, campus=None, department=None):
+    """Give a user the ISMP role and queue scope GreenHill Auth would sync."""
+
+    profile, _created = UserProfile.objects.get_or_create(user=user)
+    profile.role = role
+    profile.campus = campus
+    profile.department = department
+    profile.save(update_fields=["role", "campus", "department"])
+    # The fixture may have cached the old profile on the user instance.
+    user.refresh_from_db()
+    return user
+
+
+def list_url(number="INC-ATTACH-0001"):
+    return f"/api/v1/tickets/{number}/attachments/"
+
+
+@override_settings(ISMP_AUTH_ENFORCED=True)
+@pytest.mark.django_db
+def test_enforced_requester_and_assignee_still_reach_attachments(
+    attachment_world,
+):
+    assert (
+        client_for(attachment_world["requester"]).get(list_url()).status_code
+        == 200
+    )
+    assert (
+        client_for(attachment_world["officer"]).get(list_url()).status_code
+        == 200
+    )
+
+
+@override_settings(ISMP_AUTH_ENFORCED=True)
+@pytest.mark.django_db
+def test_enforced_officer_reaches_the_queue_of_their_own_campus(
+    attachment_world,
+):
+    incident = attachment_world["incident"]
+    peer = scope_profile(
+        User.objects.create_user(username="peer_officer"),
+        "Campus Action Officer",
+        campus=incident.campus,
+        department=incident.department,
+    )
+    outsider = scope_profile(
+        User.objects.create_user(username="other_campus_officer"),
+        "Campus Action Officer",
+        campus=Campus.objects.create(name="Other Campus", location="Gulu"),
+        department=incident.department,
+    )
+
+    assert client_for(peer).get(list_url()).status_code == 200
+    assert client_for(outsider).get(list_url()).status_code == 404
+
+
+@override_settings(ISMP_AUTH_ENFORCED=True)
+@pytest.mark.django_db
+def test_enforced_supervisor_and_head_reach_their_own_department(
+    attachment_world,
+):
+    incident = attachment_world["incident"]
+    other_department = Department.objects.create(name="Estates")
+
+    supervisor = scope_profile(
+        attachment_world["supervisor"],
+        "Department Supervisor",
+        campus=incident.campus,
+        department=incident.department,
+    )
+    head = scope_profile(
+        User.objects.create_user(username="department_head"),
+        "Department Head",
+        department=incident.department,
+    )
+
+    assert client_for(supervisor).get(list_url()).status_code == 200
+    assert client_for(head).get(list_url()).status_code == 200
+
+    # The same roles outside the ticket's department see nothing.
+    scope_profile(
+        supervisor,
+        "Department Supervisor",
+        campus=incident.campus,
+        department=other_department,
+    )
+    scope_profile(
+        head,
+        "Department Head",
+        department=other_department,
+    )
+
+    assert client_for(supervisor).get(list_url()).status_code == 404
+    assert client_for(head).get(list_url()).status_code == 404
+
+
+@override_settings(ISMP_AUTH_ENFORCED=True)
+@pytest.mark.django_db
+def test_enforced_administrator_role_reaches_any_ticket(attachment_world):
+    administrator = scope_profile(
+        User.objects.create_user(username="role_administrator"),
+        "Administrator",
+    )
+
+    assert client_for(administrator).get(list_url()).status_code == 200
+
+
+@override_settings(ISMP_AUTH_ENFORCED=True)
+@pytest.mark.django_db
+def test_enforced_django_flags_alone_cannot_read_attachments(
+    attachment_world,
+):
+    for number, flags in enumerate(
+        ({"is_staff": True}, {"is_superuser": True, "is_staff": True})
+    ):
+        flag_holder = scope_profile(
+            User.objects.create_user(
+                username=f"flag_only_{number}", **flags
+            ),
+            "Staff",
+        )
+        assert client_for(flag_holder).get(list_url()).status_code == 404
+
+
+@override_settings(ISMP_AUTH_ENFORCED=False)
+@pytest.mark.django_db
+def test_without_enforcement_django_staff_keeps_attachment_access(
+    attachment_world,
+):
+    staffer = scope_profile(
+        User.objects.create_user(username="local_staff", is_staff=True),
+        "Staff",
+    )
+
+    assert client_for(staffer).get(list_url()).status_code == 200

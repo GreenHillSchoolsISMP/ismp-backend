@@ -1,6 +1,8 @@
 """Admin API for the SLA configuration.
 
-Endpoints (all admin only, same login rules as sla-targets/):
+Endpoints (all admin only, under the same rules as the admin views in
+``ismp/views.py``: an ISMP bearer token or ISMP session cookie plus the
+``Administrator`` profile role):
 
 * GET/PATCH  sla-config/                  everything in one call, time zone
 * GET/PUT    sla-config/default-targets/  the four default targets
@@ -16,11 +18,7 @@ from django.db import transaction
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import generics, serializers
-from rest_framework.authentication import (
-    BasicAuthentication,
-    SessionAuthentication,
-)
-from rest_framework.permissions import IsAdminUser
+from rest_framework.authentication import SessionAuthentication
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -30,6 +28,13 @@ from ismp.models import (
     SlaDefaultTarget,
     SlaHoliday,
     SlaWorkingDay,
+)
+from ismp.oidc_auth import (
+    ConditionalGreenHillTokenAuthentication,
+    ConditionalSsoSessionAuthentication,
+    GreenHillTokenAuthentication,
+    ISMPAdminRequired,
+    ISMPBearerRequired,
 )
 from ismp.sla_config import day_windows
 
@@ -281,9 +286,29 @@ def save_working_hours(days):
 
 # --- Views -----------------
 
-class AdminOnlyView(APIView):
-    authentication_classes = [BasicAuthentication, SessionAuthentication]
-    permission_classes = [IsAdminUser]
+class AdminOnlyRules:
+    """Auth and role rules shared by every SLA config endpoint.
+
+    Same rules as the admin views in ismp/views.py: the caller has to arrive
+    through GreenHill Auth (bearer token or ISMP session cookie) and hold the
+    Administrator role. Django's ``is_staff`` flag alone is not enough while
+    ``ISMP_AUTH_ENFORCED`` is on.
+
+    The bearer authenticator leads so that a request with no identity at all
+    gets a 401 challenge instead of a bare 403.
+    """
+
+    authentication_classes = [
+        GreenHillTokenAuthentication,
+        ConditionalSsoSessionAuthentication,
+        ConditionalGreenHillTokenAuthentication,
+        SessionAuthentication,
+    ]
+    permission_classes = [ISMPBearerRequired, ISMPAdminRequired]
+
+
+class AdminOnlyView(AdminOnlyRules, APIView):
+    pass
 
 
 class SlaConfigView(AdminOnlyView):
@@ -348,17 +373,13 @@ class SlaWorkingHoursView(AdminOnlyView):
 
 
 @extend_schema(tags=[API_TAG])
-class SlaHolidayListView(generics.ListCreateAPIView):
-    authentication_classes = [BasicAuthentication, SessionAuthentication]
-    permission_classes = [IsAdminUser]
+class SlaHolidayListView(AdminOnlyRules, generics.ListCreateAPIView):
     pagination_class = None
     queryset = SlaHoliday.objects.all()
     serializer_class = SlaHolidaySerializer
 
 
 @extend_schema(tags=[API_TAG])
-class SlaHolidayDetailView(generics.RetrieveUpdateDestroyAPIView):
-    authentication_classes = [BasicAuthentication, SessionAuthentication]
-    permission_classes = [IsAdminUser]
+class SlaHolidayDetailView(AdminOnlyRules, generics.RetrieveUpdateDestroyAPIView):
     queryset = SlaHoliday.objects.all()
     serializer_class = SlaHolidaySerializer
