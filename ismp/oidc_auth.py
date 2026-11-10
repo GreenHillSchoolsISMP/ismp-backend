@@ -10,8 +10,8 @@ import hashlib
 import os
 
 import requests
-from django.contrib.auth import get_user_model
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from rest_framework import authentication, exceptions

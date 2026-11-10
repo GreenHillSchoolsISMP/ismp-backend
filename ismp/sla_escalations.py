@@ -3,7 +3,6 @@
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
-from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import serializers, status
 from rest_framework.pagination import PageNumberPagination
@@ -11,10 +10,10 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ismp.oidc_auth import ISMPBearerRequired
 from ismp.audit import record_audit
 from ismp.campus_queue import ROLE_SUPERVISOR, get_queue_scope
 from ismp.models import Incident, IncidentSlaEscalation, TicketAuditEntry
+from ismp.oidc_auth import ISMPBearerRequired
 from ismp.ticket_status import KIND_INCIDENT
 
 ACTIVE_INCIDENT_STATUSES = {

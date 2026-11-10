@@ -376,7 +376,6 @@ class TicketPriorityChangeTests(APITestCase):
         )
 
         response = self.change_value(ticket, "CRITICAL")
-
         self.assertEqual(response.status_code, 200, response.content)
         ticket.refresh_from_db()
         self.assertEqual(ticket.urgency, "CRITICAL")

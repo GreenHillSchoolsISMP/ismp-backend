@@ -22,13 +22,13 @@ from ismp.models import (
 )
 from ismp.sla_clock import transition_clock
 from ismp.sla_service import transition_service_clock
+from ismp.throttles import TrackVerifyThrottle
 from ismp.ticket_closure import close_ticket
-from ismp.ticket_status import KIND_INCIDENT, KIND_SERVICE, UPDATED_FIELD
 from ismp.ticket_closure_info import (
     ACTION_REQUESTER_REOPENED,
     RESOLVED,
 )
-from ismp.throttles import TrackVerifyThrottle
+from ismp.ticket_status import KIND_INCIDENT, KIND_SERVICE, UPDATED_FIELD
 from ismp.tracking import (
     TRACK_FAILED,
     verify_incident_proof,

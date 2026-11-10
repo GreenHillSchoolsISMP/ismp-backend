@@ -126,7 +126,7 @@ class RequisitionAuditTests(APITestCase):
         requisition = self.make_requisition()
         with mock.patch(
             "ismp.requisitions.configured_approval_limit",
-            return_value=Decimal("1000"),
+            return_value=Decimal("1000.00"),
         ):
             response = self.decide(requisition, {"action": "APPROVE"})
         self.assertEqual(response.status_code, 200, response.content)
