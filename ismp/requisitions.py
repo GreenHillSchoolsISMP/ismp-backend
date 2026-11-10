@@ -35,6 +35,7 @@ from ismp.accounts import (
 )
 from ismp.audit import (
     MAX_HOLD_REASON_LENGTH,
+    record_audit,
     record_status_change,
     validate_status_transition_reason,
 )
@@ -43,6 +44,7 @@ from ismp.capital import is_capital
 from ismp.models import (
     PurchaseRequisition,
     PurchaseRequisitionAuditEntry,
+    TicketAuditEntry,
     UserProfile,
 )
 from ismp.oidc_auth import ISMPBearerRequired
@@ -429,6 +431,22 @@ class RequisitionDecisionView(APIView):
                 action=audit_action,
                 reason=reason,
             )
+
+            record_audit(
+                "incident" if requisition.incident_id else "service",
+                requisition.incident or requisition.service_request,
+                request.user,
+                (
+                    TicketAuditEntry.ACTION_REQUISITION_APPROVED
+                    if action == "APPROVE"
+                    else TicketAuditEntry.ACTION_REQUISITION_REJECTED
+                ),
+                field="requisition",
+                old_value=PurchaseRequisition.STATUS_PENDING,
+                new_value=new_status,
+                reason=reason,
+            )
+
             if requisition.requested_by is not None:
                 ticket_number = (
                     requisition.incident.ticket_number
@@ -619,6 +637,20 @@ class TicketRequisitionView(APIView):
                     campus=ticket.campus,
                     department=ticket.department,
                     **owner,
+                )
+
+                record_audit(
+                    kind,
+                    ticket,
+                    request.user,
+                    TicketAuditEntry.ACTION_REQUISITION_RAISED,
+                    field="requisition",
+                    new_value=(
+                        f"#{requisition.pk}: {requisition.item} "
+                        f"x{requisition.quantity}, "
+                        f"est. cost {requisition.estimated_cost}"
+                    ),
+                    reason=requisition.justification,
                 )
                 '''Campus Leads in scope are notified in the same transaction'''
                 notify_supervisors(kind, ticket, requisition)
