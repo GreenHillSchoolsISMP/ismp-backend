@@ -238,12 +238,72 @@ class AuditLogApiTests(APITestCase):
             ["PRIORITY_CHANGED", "REASSIGNED", "STATUS_CHANGED"],
         )
 
+    def test_actors_endpoint_lists_each_person_once(self):
+        self.make_three()
+        response = self.client.get(reverse("audit-log-actors"))
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(
+            response.data["actors"],
+            [
+                {
+                    "id": self.admin.pk,
+                    "name": "Ada Admin",
+                    "role": "Administrator",
+                },
+                {
+                    "id": self.officer.pk,
+                    "name": "Olu Officer",
+                    "role": "Campus Action Officer",
+                },
+            ],
+        )
+
+    def test_actors_use_latest_snapshot_and_survive_deactivation(self):
+        self.make_three()
+        UserProfile.objects.filter(user=self.officer).update(
+            full_name="Olu Renamed", role="Department Supervisor"
+        )
+        officer = User.objects.get(pk=self.officer.pk)
+        self.add(
+            self.incident,
+            officer,
+            TicketAuditEntry.ACTION_FIELD_EDITED,
+            field="title",
+            created_at=self.when(12),
+        )
+        officer.is_active = False
+        officer.save()
+
+        response = self.client.get(reverse("audit-log-actors"))
+        self.assertEqual(response.status_code, 200, response.content)
+        actors = response.data["actors"]
+        self.assertEqual(
+            [actor["name"] for actor in actors], ["Ada Admin", "Olu Renamed"]
+        )
+        self.assertEqual(actors[1]["id"], self.officer.pk)
+        self.assertEqual(actors[1]["role"], "Department Supervisor")
+
+    def test_actors_exclude_system_events(self):
+        self.add(
+            self.incident,
+            None,
+            TicketAuditEntry.ACTION_STATUS_CHANGED,
+            field="status",
+            old_value="OPEN",
+            new_value="CLOSED",
+            created_at=self.when(2),
+        )
+        response = self.client.get(reverse("audit-log-actors"))
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.data, {"actors": []})
+
     def test_non_administrators_are_refused(self):
         a, _b, _c = self.make_three()
         urls = (
             reverse("audit-log-list"),
             reverse("audit-log-detail", args=[a.id]),
             reverse("audit-log-actions"),
+            reverse("audit-log-actors"),
         )
         for user in (self.officer, self.staff):
             self.client.force_authenticate(user)

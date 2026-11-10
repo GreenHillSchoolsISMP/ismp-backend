@@ -3,6 +3,7 @@
 GET audit-log/           paginated list, newest first, with filters
 GET audit-log/<id>/      one entry, with a little ticket context
 GET audit-log/actions/   the action types that exist, for the filter dropdown
+GET audit-log/actors/    the people who appear in the log, for the actor dropdown
 
 Entries of tickets in the bin are included on purpose: the log must keep
 telling the story of a ticket after someone deletes it.
@@ -10,7 +11,7 @@ telling the story of a ticket after someone deletes it.
 
 from datetime import datetime, time, timedelta
 
-from django.db.models import Q
+from django.db.models import Max, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.dateparse import parse_date
@@ -262,3 +263,44 @@ class AuditLogActionsView(APIView):
                 ]
             }
         )
+
+
+class AuditLogActorsView(APIView):
+    permission_classes = [ISMPBearerRequired, ISMPAdminRequired]
+
+    @extend_schema(
+        tags=["Audit Log"],
+        summary="People who appear in the audit log (Administrator)",
+        description=(
+            "For the actor filter dropdown. One row per person, using the "
+            "name and role recorded on their most recent entry. System "
+            "events have no actor and are not listed."
+        ),
+        responses={
+            200: OpenApiTypes.OBJECT,
+            403: OpenApiResponse(description="Not an Administrator."),
+        },
+    )
+    def get(self, request):
+        latest_ids = [
+            row["latest_id"]
+            for row in TicketAuditEntry.objects.order_by()
+            .filter(actor_id__isnull=False)
+            .values("actor_id")
+            .annotate(latest_id=Max("id"))
+        ]
+        rows = TicketAuditEntry.objects.filter(id__in=latest_ids).values(
+            "actor_id", "actor_name", "actor_role"
+        )
+        actors = sorted(
+            (
+                {
+                    "id": row["actor_id"],
+                    "name": row["actor_name"] or f"User {row['actor_id']}",
+                    "role": row["actor_role"],
+                }
+                for row in rows
+            ),
+            key=lambda actor: (actor["name"].lower(), actor["id"]),
+        )
+        return Response({"actors": actors})
