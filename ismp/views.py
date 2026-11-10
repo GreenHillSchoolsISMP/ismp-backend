@@ -35,6 +35,7 @@ from ismp.accounts import (
     get_default_user,
     owned_tickets_query,
 )
+from ismp.audit import record_audit
 from ismp.auto_assignment import auto_assign
 from ismp.campus_queue import _assignee_name, get_queue_scope
 from ismp.filevalidation import attachment_rules
@@ -92,6 +93,7 @@ from .models import (
     ServiceRequestAttachment,
     SLATarget,
     Subcategory,
+    TicketAuditEntry,
     UserSession,
 )
 from .serializers import (
@@ -1880,12 +1882,29 @@ class TicketBinActionView(APIView):
             )
 
         target = incident if incident is not None else ticket
+        kind = "incident" if incident is not None else "service"
+        was_deleted = target.deleted_at is not None
         target.deleted_at = timezone.now() if action == "delete" else None
+        state_changed = (action == "delete") != was_deleted
+        with transaction.atomic():
+            target.save(update_fields=["deleted_at"])
+            if state_changed:
+                record_audit(
+                    kind,
+                    target,
+                    user,
+                    (
+                        TicketAuditEntry.ACTION_TICKET_DELETED
+                        if action == "delete"
+                        else TicketAuditEntry.ACTION_TICKET_RESTORED
+                    ),
+                    field="deleted_at",
+                    old_value="in bin" if was_deleted else "active",
+                    new_value="active" if was_deleted else "in bin",
+                )
         if incident is not None:
-            incident.save(update_fields=["deleted_at"])
             payload = serialize_bin_incident(incident)
         else:
-            ticket.save(update_fields=["deleted_at"])
             payload = serialize_bin_ticket(ticket)
         return Response(payload)
 
