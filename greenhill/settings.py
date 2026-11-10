@@ -348,6 +348,7 @@ SPECTACULAR_SETTINGS = {
         {"name": "SLA Targets"},
         {"name": "Executive Reports"},
         {"name": "Department Reports"},
+        {"name": "Audit Log"},
     ],
 }
 

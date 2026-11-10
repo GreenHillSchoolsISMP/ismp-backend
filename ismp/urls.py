@@ -1,12 +1,17 @@
 
 from django.urls import path
 
+from ismp.audit_log_api import (
+    AuditLogActionsView,
+    AuditLogDetailView,
+    AuditLogListView,
+)
 from ismp.availability import ResolverAvailabilityView
 from ismp.bff_views import SsoLogoutView, SsoSessionView
 from ismp.campus_queue import CampusQueueView
 from ismp.capital_approvals import CapitalRequisitionListView
-from ismp.department_report import DepartmentReportView
 from ismp.department_assignment import DepartmentAssignmentMethodView
+from ismp.department_report import DepartmentReportView
 from ismp.executive_report import ExecutiveReportView
 from ismp.queue_summary import QueueSummaryView
 from ismp.rca import (
@@ -15,6 +20,10 @@ from ismp.rca import (
     RcaReturnView,
     RcaSignOffView,
     RcaSubmitView,
+)
+from ismp.requester_ticket_actions import (
+    RequesterTicketConfirmView,
+    RequesterTicketReopenView,
 )
 from ismp.requisitions import (
     PendingRequisitionQueueView,
@@ -47,10 +56,6 @@ from ismp.ticket_attachments import (
 from ismp.ticket_export import TicketExportView
 from ismp.ticket_priority import TicketPriorityChangeView
 from ismp.ticket_progress import TicketProgressDetailsView
-from ismp.requester_ticket_actions import (
-    RequesterTicketConfirmView,
-    RequesterTicketReopenView,
-)
 from ismp.ticket_search import TicketSearchView
 from ismp.ticket_status import TicketStatusUpdateView
 from ismp.ticket_transfer import TicketTransferView
@@ -483,6 +488,17 @@ urlpatterns = [
         "reports/department/",
         DepartmentReportView.as_view(),
         name="department-report",
+    ),
+    path("audit-log/", AuditLogListView.as_view(), name="audit-log-list"),
+    path(
+        "audit-log/actions/",
+        AuditLogActionsView.as_view(),
+        name="audit-log-actions",
+    ),
+    path(
+        "audit-log/<int:pk>/",
+        AuditLogDetailView.as_view(),
+        name="audit-log-detail",
     ),
     path("auth/token/", SsoTokenExchangeView.as_view(), name="sso-token-exchange"),
     path("auth/session/", SsoSessionView.as_view(), name="sso-session"),

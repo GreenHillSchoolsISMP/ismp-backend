@@ -47,27 +47,40 @@ def record_audit(
 
     if kind == "incident":
         owner = {"incident": ticket}
+        ticket_number = ticket.ticket_number
     elif kind == "service":
         owner = {"service_request": ticket}
+        ticket_number = ticket.ticketNumber
     else:
         raise ValueError(f"Unsupported ticket kind: {kind!r}")
 
-    entry = TicketAuditEntry.objects.create(
+    # Snapshot who acted, so the entry stays readable even if the
+    # user's profile changes later.
+    actor_name = ""
+    actor_role = ""
+    if actor is not None:
+        profile = getattr(actor, "profile", None)
+        actor_name = (
+            (profile.full_name if profile is not None else "")
+            or actor.get_username()
+        )[:150]
+        actor_role = profile.role if profile is not None else ""
+
+    extra = {"created_at": created_at} if created_at is not None else {}
+
+    return TicketAuditEntry.objects.create(
         actor=actor,
+        actor_name=actor_name,
+        actor_role=actor_role,
+        ticket_number=ticket_number,
         action=action,
         field=field,
         old_value=old_value or "",
         new_value=new_value or "",
         reason=reason,
         **owner,
+        **extra,
     )
-    if created_at is not None:
-        TicketAuditEntry.objects.filter(pk=entry.pk).update(
-            created_at=created_at
-        )
-        entry.created_at = created_at
-    return entry
-
 
 def record_status_history_started(kind, ticket, initial_status=None):
     """Mark the beginning of complete, tracked status history for a ticket."""
@@ -117,3 +130,60 @@ def record_status_change(
     )
     notify_status_change(kind, ticket, entry)
     return entry
+
+def _audit_text(value):
+    """Turn a field value into the text stored in an audit entry."""
+    if value is None:
+        return ""
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    if hasattr(value, "get_username"):
+        return value.get_username()
+    return str(value)
+
+
+def record_ticket_created(kind, ticket, actor=None, reason=""):
+    """Record who created a ticket. Anonymous public reports have no actor."""
+
+    if kind == "incident":
+        created_at = ticket.created_at
+        number = ticket.ticket_number
+        default_reason = f"Reported via the {ticket.source} form"
+    else:
+        created_at = ticket.createdAt
+        number = ticket.ticketNumber
+        default_reason = "Service request submitted"
+    return record_audit(
+        kind,
+        ticket,
+        actor if actor is not None else ticket.requester,
+        TicketAuditEntry.ACTION_TICKET_CREATED,
+        field="ticket",
+        new_value=number,
+        reason=reason or default_reason,
+        created_at=created_at,
+    )
+
+
+def record_field_edits(kind, ticket, actor, previous, field_names, reason=""):
+    """Record one entry per field whose value really changed."""
+
+    entries = []
+    for name in field_names:
+        old_text = _audit_text(getattr(previous, name, None))
+        new_text = _audit_text(getattr(ticket, name, None))
+        if old_text == new_text:
+            continue
+        entries.append(
+            record_audit(
+                kind,
+                ticket,
+                actor,
+                TicketAuditEntry.ACTION_FIELD_EDITED,
+                field=name,
+                old_value=old_text,
+                new_value=new_text,
+                reason=reason,
+            )
+        )
+    return entries

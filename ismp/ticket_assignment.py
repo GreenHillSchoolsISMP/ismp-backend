@@ -13,8 +13,7 @@ the same ticket at the same moment the database lets exactly one of them win.
 """
 
 from django.db import transaction
-from django.db.models import Count, F
-from ismp.suggestions import close_suggestions, close_suggestions_on_reassign
+from django.db.models import Count, F, Q
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiResponse, extend_schema
@@ -22,8 +21,6 @@ from rest_framework import serializers, status
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from ismp.oidc_auth import ISMPBearerRequired
-from django.db.models import Count, Q
 
 from ismp.audit import record_audit, record_status_change
 from ismp.campus_queue import (
@@ -38,11 +35,13 @@ from ismp.models import (
     TicketAuditEntry,
     UserProfile,
 )
+from ismp.oidc_auth import ISMPBearerRequired
+from ismp.suggestions import close_suggestions, close_suggestions_on_reassign
 from ismp.ticket_status import (
     KIND_INCIDENT,
     KIND_SERVICE,
-    UPDATED_FIELD,
     NOT_STARTED_STATUSES,
+    UPDATED_FIELD,
     find_ticket,
     notify_requester,
 )
