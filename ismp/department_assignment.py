@@ -1,5 +1,6 @@
 """Department-level auto-assignment configuration."""
 
+from django.conf import settings
 from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiResponse, extend_schema
@@ -10,6 +11,7 @@ from rest_framework.views import APIView
 
 from ismp.campus_queue import (
     ROLE_ADMINISTRATOR,
+    ROLE_DEPARTMENT_HEAD,
     ROLE_SUPERVISOR,
     get_queue_scope,
 )
@@ -19,6 +21,17 @@ from ismp.serializers import DepartmentAssignmentMethodSerializer
 
 
 class CanConfigureDepartmentAssignment(BasePermission):
+    """Administrators anywhere; a Supervisor or Head only for their own department.
+
+    A Department Supervisor still needs the campus and department scope the
+    endpoint has always required, because they own one campus. A Department
+    Head owns the whole department, so the department alone is enough.
+
+    While sign-in is enforced the ISMP role decides and Django's ``is_staff``
+    and ``is_superuser`` flags grant nothing; with enforcement off they still do,
+    for local development.
+    """
+
     message = "You cannot configure assignment for this department."
 
     def has_permission(self, request, view):
@@ -28,7 +41,9 @@ class CanConfigureDepartmentAssignment(BasePermission):
         if not ISMPBearerRequired().has_permission(request, view):
             return False
 
-        if user.is_staff or user.is_superuser:
+        if not settings.ISMP_AUTH_ENFORCED and (
+            user.is_staff or user.is_superuser
+        ):
             return True
 
         try:
@@ -38,15 +53,18 @@ class CanConfigureDepartmentAssignment(BasePermission):
 
         if profile.role == ROLE_ADMINISTRATOR:
             return True
-        if profile.role != ROLE_SUPERVISOR:
+        if profile.role not in (ROLE_SUPERVISOR, ROLE_DEPARTMENT_HEAD):
             return False
 
         scoped = get_queue_scope(user)
-        return bool(
-            scoped
-            and profile.campus_id is not None
-            and profile.department_id == view.kwargs["pk"]
-        )
+        if scoped is None:
+            return False
+        if profile.department_id != view.kwargs["pk"]:
+            return False
+        if profile.role == ROLE_DEPARTMENT_HEAD:
+            return True
+
+        return profile.campus_id is not None
 
 
 class DepartmentAssignmentMethodView(APIView):

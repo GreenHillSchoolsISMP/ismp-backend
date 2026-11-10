@@ -2,6 +2,7 @@
 
 import logging
 
+from django.conf import settings
 from django.core import signing
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -16,6 +17,12 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp.campus_queue import (
+    ROLE_ADMINISTRATOR,
+    ROLE_OFFICER,
+    get_queue_scope,
+    role_for,
+)
 from ismp.filevalidation import (
     validate_attachment_count,
     validate_file,
@@ -26,7 +33,6 @@ from ismp.models import (
     IncidentAttachment,
     ServiceRequest,
     ServiceRequestAttachment,
-    UserProfile,
 )
 
 logger = logging.getLogger(__name__)
@@ -59,18 +65,39 @@ def find_ticket(ticket_number):
 
 
 def user_can_access_ticket(user, ticket):
-    """Allow only the requester, current assigned officer, or an admin."""
+    """Allow the people who own the ticket, and nobody else.
 
-    if user.is_staff:
-        return True
+    ``UserProfile.role`` — synced from GreenHill Auth — decides: the requester,
+    the officer the ticket is assigned to, anyone who can see the ticket's
+    campus and department queue (the Campus Action Officers there, its
+    Department Supervisor and its Department Head), and any Administrator.
+
+    Django's ``is_staff`` flag is not a role, so while sign-in is enforced it
+    grants nothing. With enforcement off there is no identity provider to ask,
+    so the old Django-staff shortcut stands for local development.
+    """
+
+    if user is None or not user.is_authenticated:
+        return False
     if ticket.requester_id == user.pk:
         return True
-    return (
-        ticket.assigned_to_id == user.pk
-        and UserProfile.objects.filter(
-            user=user,
-            role="Campus Action Officer",
-        ).exists()
+
+    if not settings.ISMP_AUTH_ENFORCED and user.is_staff:
+        return True
+
+    role = role_for(user)
+    if role == ROLE_ADMINISTRATOR:
+        return True
+    if role == ROLE_OFFICER and ticket.assigned_to_id == user.pk:
+        return True
+
+    scope = get_queue_scope(user)
+    if scope is None:
+        return False
+    _profile, filters = scope
+    return all(
+        getattr(ticket, field, None) == value
+        for field, value in filters.items()
     )
 
 

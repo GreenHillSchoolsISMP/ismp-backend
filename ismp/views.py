@@ -36,7 +36,12 @@ from ismp.accounts import (
     owned_tickets_query,
 )
 from ismp.auto_assignment import auto_assign
-from ismp.campus_queue import _assignee_name, get_queue_scope
+from ismp.campus_queue import (
+    ROLE_ADMINISTRATOR,
+    _assignee_name,
+    get_queue_scope,
+    role_for,
+)
 from ismp.filevalidation import attachment_rules
 from ismp.help_content import get_department_faqs, get_info_content
 from ismp.idempotency import (
@@ -539,6 +544,18 @@ class IncidentHistoryResponseSerializer(serializers.Serializer):
     results = IncidentSerializer(many=True)
 
 
+def sees_every_incident(user):
+    """Administrators see every incident, not just their own.
+
+    The ISMP role decides. A Django superuser only keeps the widening while
+    sign-in enforcement is off, for local development.
+    """
+
+    if role_for(user) == ROLE_ADMINISTRATOR:
+        return True
+    return not settings.ISMP_AUTH_ENFORCED and user.is_superuser
+
+
 class IncidentHistoryView(APIView):
     """Return the authenticated user's incident history."""
 
@@ -549,7 +566,7 @@ class IncidentHistoryView(APIView):
         responses=IncidentHistoryResponseSerializer,
     )
     def get(self, request):
-        if request.user.is_superuser:
+        if sees_every_incident(request.user):
             incidents = Incident.objects.all()
         else:
             incidents = Incident.objects.filter(
