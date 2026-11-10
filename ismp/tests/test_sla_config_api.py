@@ -1,10 +1,19 @@
 from datetime import date, time
+from unittest.mock import MagicMock, patch
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.test import override_settings
 from django.urls import reverse
-from rest_framework.test import APITestCase
+from rest_framework.test import APIClient, APITestCase
 
-from ismp.models import SlaBreak, SlaConfiguration, SlaDefaultTarget, SlaHoliday
+from ismp.models import (
+    SlaBreak,
+    SlaConfiguration,
+    SlaDefaultTarget,
+    SlaHoliday,
+    UserProfile,
+)
 from ismp.sla_config import load_calendar
 
 BREAKS = [
@@ -74,6 +83,168 @@ class AccessTests(AdminApiTestCase):
                 reverse("sla-config-working-hours"), week(), format="json"
             ).status_code,
             403,
+        )
+
+
+class AuthRoleAccessTests(APITestCase):
+    """Who may open the SLA config, decided by the GreenHill Auth role.
+
+    The same rules as every other admin endpoint: a caller has to arrive with
+    an ISMP bearer token (or ISMP session cookie) *and* hold the Administrator
+    role. Django's ``is_staff`` flag on its own is no longer a way in.
+    """
+
+    URL_NAMES = [
+        "sla-config",
+        "sla-config-default-targets",
+        "sla-config-working-hours",
+        "sla-config-holidays",
+    ]
+    EMAIL = "sla-auth-admin@greenhillacademy.ac.ug"
+
+    def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+        patcher = patch("ismp.oidc_auth.requests.get")
+        self.userinfo = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def sign_in_with_auth(self, *codes, email=None):
+        """Answer the token check the way GreenHill Auth would."""
+        claims = {
+            "sub": f"auth-subject-{email or self.EMAIL}",
+            "email": email or self.EMAIL,
+            "name": "SLA Auth Admin",
+            "authorized_systems": ["Incident Service Management"],
+            "roles": list(codes),
+        }
+        response = MagicMock()
+        response.status_code = 200
+        response.json.return_value = claims
+        self.userinfo.return_value = response
+        # The token check is cached, so each sign-in starts clean.
+        cache.clear()
+        self.client.credentials(HTTP_AUTHORIZATION="Bearer auth-token")
+
+    @override_settings(ISMP_AUTH_ENFORCED=True)
+    def test_an_auth_administrator_can_read_the_config(self):
+        self.sign_in_with_auth("ismp.administrator")
+
+        for name in self.URL_NAMES:
+            self.assertEqual(
+                self.client.get(reverse(name)).status_code, 200, name
+            )
+
+    @override_settings(ISMP_AUTH_ENFORCED=True)
+    def test_an_auth_administrator_can_change_the_config(self):
+        self.sign_in_with_auth("ismp.administrator")
+
+        changed = self.client.patch(
+            reverse("sla-config"),
+            {"time_zone": "Africa/Nairobi"},
+            format="json",
+        )
+        self.assertEqual(changed.status_code, 200)
+        self.assertEqual(SlaConfiguration.load().time_zone, "Africa/Nairobi")
+
+        added = self.client.post(
+            reverse("sla-config-holidays"),
+            {"date": "2026-12-25", "name": "Christmas Day"},
+            format="json",
+        )
+        self.assertEqual(added.status_code, 201)
+
+        retargeted = self.client.put(
+            reverse("sla-config-default-targets"),
+            [
+                {"priority": "P1", "target_minutes": 120},
+                {"priority": "P2", "target_minutes": 240},
+                {"priority": "P3", "target_minutes": 480},
+                {"priority": "P4", "target_minutes": 960},
+            ],
+            format="json",
+        )
+        self.assertEqual(retargeted.status_code, 200)
+
+        rescheduled = self.client.put(
+            reverse("sla-config-working-hours"), week(), format="json"
+        )
+        self.assertEqual(rescheduled.status_code, 200)
+
+        holiday = SlaHoliday.objects.get(date=date(2026, 12, 25))
+        self.assertEqual(
+            self.client.delete(
+                reverse("sla-config-holiday-detail", args=[holiday.pk])
+            ).status_code,
+            204,
+        )
+
+    @override_settings(ISMP_AUTH_ENFORCED=True)
+    def test_a_django_staff_user_without_the_auth_role_is_refused(self):
+        staffer = make_user("sla-django-staff", True)
+        UserProfile.objects.update_or_create(
+            user=staffer, defaults={"role": "Staff"}
+        )
+        self.client.force_login(staffer)
+
+        for name in self.URL_NAMES:
+            self.assertEqual(
+                self.client.get(reverse(name)).status_code, 403, name
+            )
+        self.assertEqual(
+            self.client.put(
+                reverse("sla-config-working-hours"), week(), format="json"
+            ).status_code,
+            403,
+        )
+
+    @override_settings(ISMP_AUTH_ENFORCED=True)
+    def test_other_roles_are_refused(self):
+        for number, role in enumerate(
+            (
+                "Staff",
+                "Teacher",
+                "Campus Action Officer",
+                "Department Supervisor",
+                "Department Head",
+            )
+        ):
+            user = make_user(f"sla-role-{number}", False)
+            UserProfile.objects.update_or_create(
+                user=user, defaults={"role": role}
+            )
+            client = APIClient()
+            client.force_authenticate(user=user, token="role-token")
+
+            for name in self.URL_NAMES:
+                self.assertEqual(
+                    client.get(reverse(name)).status_code, 403, f"{role} {name}"
+                )
+            self.assertEqual(
+                client.patch(
+                    reverse("sla-config"),
+                    {"time_zone": "Africa/Nairobi"},
+                    format="json",
+                ).status_code,
+                403,
+                role,
+            )
+
+    @override_settings(ISMP_AUTH_ENFORCED=True)
+    def test_anonymous_callers_get_401(self):
+        for name in self.URL_NAMES:
+            response = self.client.get(reverse(name))
+            self.assertEqual(response.status_code, 401, name)
+            self.assertIn("Bearer", response["WWW-Authenticate"], name)
+
+        holiday = SlaHoliday.objects.create(
+            date=date(2026, 8, 3), name="Holiday"
+        )
+        self.assertEqual(
+            self.client.get(
+                reverse("sla-config-holiday-detail", args=[holiday.pk])
+            ).status_code,
+            401,
         )
 
 
