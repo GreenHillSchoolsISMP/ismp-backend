@@ -1490,6 +1490,7 @@ def help_content_list(request):
     responses={200: OpenApiTypes.OBJECT},
 )
 @api_view(["GET"])
+@permission_classes([AllowAny])
 def department_faqs(request):
     """Return all department FAQs keyed by department name."""
     return Response(get_department_faqs())
@@ -1748,6 +1749,8 @@ This view allows users to retrieve application information, including version,
 build number, and other relevant details.
 '''
 class AppInfoView(APIView):
+    # Read by the public report page before sign-in.
+    permission_classes = [AllowAny]
 
     @extend_schema(tags=["Settings"], responses=AppInfoSerializer)
     def get(self, request):
@@ -1806,6 +1809,9 @@ class PopularDepartmentListView(APIView):
 
 class DepartmentSubcategoryListView(APIView):
     """Every subcategory that belongs to a department."""
+
+    # The public report form needs the chosen department's subcategories.
+    permission_classes = [AllowAny]
 
     @extend_schema(
         tags=["Incident Subcategories"],
