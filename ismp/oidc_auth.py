@@ -53,16 +53,25 @@ class ISMPStaffWriteRequired(ISMPBearerRequired):
 
 
 class ISMPAdminRequired(IsAdminUser):
+    """Administrator only, decided by the ISMP role Auth syncs to the profile.
+
+    While sign-in is enforced the Django ``is_staff`` and ``is_superuser``
+    flags grant nothing: the caller reaches this endpoint through GreenHill
+    Auth, and ``UserProfile.role`` — copied from the Auth roles on every
+    sign-in — decides. A Django staff or superuser account is therefore not a
+    way round the role, and a superuser with role ``Staff`` is refused.
+
+    With enforcement off there is no identity provider to ask, so the old
+    Django-staff check stands for local development.
+    """
+
     def has_permission(self, request, view):
         if not settings.ISMP_AUTH_ENFORCED:
             return super().has_permission(request, view)
         if not ISMPBearerRequired().has_permission(request, view):
             return False
-        user = request.user
-        if user.is_superuser or user.is_staff:
-            return True
         try:
-            return user.profile.role == "Administrator"
+            return request.user.profile.role == "Administrator"
         except UserProfile.DoesNotExist:
             return False
 
