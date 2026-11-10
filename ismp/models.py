@@ -964,6 +964,28 @@ class PurchaseRequisitionAuditEntry(models.Model):
     def __str__(self):
         return f"Requisition audit #{self.pk}: {self.action}"
 
+class ImmutableAuditEntryError(RuntimeError):
+    """Raised when code tries to change or delete a ticket audit entry."""
+
+
+class AuditEntryQuerySet(models.QuerySet):
+    """Blocks bulk edits and deletes. Creating entries is still allowed."""
+
+    def update(self, **kwargs):
+        raise ImmutableAuditEntryError(
+            "Audit entries cannot be updated."
+        )
+
+    def delete(self):
+        raise ImmutableAuditEntryError(
+            "Audit entries cannot be deleted."
+        )
+
+    def bulk_update(self, objs, fields, batch_size=None):
+        raise ImmutableAuditEntryError(
+            "Audit entries cannot be updated."
+        )
+    
 
 class TicketAuditEntry(models.Model):
     """One recorded change to a ticket (CA-02 onwards).
@@ -1019,7 +1041,8 @@ class TicketAuditEntry(models.Model):
     old_value = models.TextField(blank=True)
     new_value = models.TextField(blank=True)
     reason = models.TextField(blank=True)
-    created_at = models.DateTimeField(default=timezone.now, editable=False)   # <- was auto_now_add=True
+    created_at = models.DateTimeField(default=timezone.now, editable=False)   
+    objects = AuditEntryQuerySet.as_manager()
 
     class Meta:
         verbose_name = "Ticket audit entry"
@@ -1046,6 +1069,17 @@ class TicketAuditEntry(models.Model):
                 name="audit_entry_has_exactly_one_ticket",
             )
         ]
+
+    def save(self, *args, **kwargs):
+        # Only the first save (the insert) is allowed.
+        if not self._state.adding:
+            raise ImmutableAuditEntryError(
+                "Audit entries cannot be modified."
+            )
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ImmutableAuditEntryError("Audit entries cannot be deleted.")
 
     def __str__(self):
         return f"Audit #{self.pk}: {self.action}"
