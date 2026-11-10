@@ -47,27 +47,40 @@ def record_audit(
 
     if kind == "incident":
         owner = {"incident": ticket}
+        ticket_number = ticket.ticket_number
     elif kind == "service":
         owner = {"service_request": ticket}
+        ticket_number = ticket.ticketNumber
     else:
         raise ValueError(f"Unsupported ticket kind: {kind!r}")
 
-    entry = TicketAuditEntry.objects.create(
+    # Snapshot who acted, so the entry stays readable even if the
+    # user's profile changes later.
+    actor_name = ""
+    actor_role = ""
+    if actor is not None:
+        profile = getattr(actor, "profile", None)
+        actor_name = (
+            (profile.full_name if profile is not None else "")
+            or actor.get_username()
+        )[:150]
+        actor_role = profile.role if profile is not None else ""
+
+    extra = {"created_at": created_at} if created_at is not None else {}
+
+    return TicketAuditEntry.objects.create(
         actor=actor,
+        actor_name=actor_name,
+        actor_role=actor_role,
+        ticket_number=ticket_number,
         action=action,
         field=field,
         old_value=old_value or "",
         new_value=new_value or "",
         reason=reason,
         **owner,
+        **extra,
     )
-    if created_at is not None:
-        TicketAuditEntry.objects.filter(pk=entry.pk).update(
-            created_at=created_at
-        )
-        entry.created_at = created_at
-    return entry
-
 
 def record_status_history_started(kind, ticket, initial_status=None):
     """Mark the beginning of complete, tracked status history for a ticket."""

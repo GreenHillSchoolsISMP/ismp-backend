@@ -1004,22 +1004,33 @@ class TicketAuditEntry(models.Model):
     )
     actor = models.ForeignKey(
         settings.AUTH_USER_MODEL,
-        on_delete=models.SET_NULL,
+        on_delete=models.PROTECT,
         related_name="audit_entries",
         null=True,
         blank=True,
     )
+    # Snapshots, so the record still says who acted and on which ticket
+    # even if the profile or ticket later changes.
+    actor_name = models.CharField(max_length=150, blank=True)
+    actor_role = models.CharField(max_length=30, blank=True)
+    ticket_number = models.CharField(max_length=50, blank=True)
     action = models.CharField(max_length=40)
     field = models.CharField(max_length=60, blank=True)
     old_value = models.TextField(blank=True)
     new_value = models.TextField(blank=True)
     reason = models.TextField(blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
+    created_at = models.DateTimeField(default=timezone.now, editable=False)   # <- was auto_now_add=True
 
     class Meta:
         verbose_name = "Ticket audit entry"
         verbose_name_plural = "Ticket audit entries"
         ordering = ["created_at", "id"]
+        indexes = [
+            models.Index(fields=["ticket_number", "created_at"], name="aud_ticket_created_idx"),
+            models.Index(fields=["action", "created_at"], name="aud_action_created_idx"),
+            models.Index(fields=["actor", "created_at"], name="aud_actor_created_idx"),
+            models.Index(fields=["created_at"], name="aud_created_idx"),
+        ]
         constraints = [
             models.CheckConstraint(
                 condition=(
