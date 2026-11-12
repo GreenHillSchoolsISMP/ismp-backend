@@ -368,8 +368,8 @@ def test_anonymous_incident_action_requires_valid_ticket_proof(
     incident = data["incident"]
     incident.requester = None
     incident.source = "public"
-    incident.tracking_code = "K7M2-9QXA"
-    incident.save(update_fields=["requester", "source", "tracking_code"])
+    incident.reporter_email = "jane@example.com"
+    incident.save(update_fields=["requester", "source", "reporter_email"])
     payload = {"proof": "wrong"}
     if action == "reopen":
         payload["reason"] = REOPEN_REASON
@@ -379,7 +379,7 @@ def test_anonymous_incident_action_requires_valid_ticket_proof(
         action_url(action, incident), payload, format="json"
     )
     assert rejected.status_code == 403
-    payload["proof"] = "k7m2 9qxa"
+    payload["proof"] = " Jane@Example.com "
     accepted = client.post(
         action_url(action, incident), payload, format="json"
     )
@@ -392,8 +392,8 @@ def test_anonymous_action_with_missing_proof_is_rejected(
     incident = requester_action_tickets["incident"]
     incident.requester = None
     incident.source = "public"
-    incident.tracking_code = "K7M2-9QXA"
-    incident.save(update_fields=["requester", "source", "tracking_code"])
+    incident.reporter_email = "jane@example.com"
+    incident.save(update_fields=["requester", "source", "reporter_email"])
 
     response = APIClient().post(
         action_url("confirm", incident), {}, format="json"
@@ -408,8 +408,8 @@ def test_anonymous_action_proof_is_ticket_specific(requester_action_tickets):
     incident = requester_action_tickets["incident"]
     incident.requester = None
     incident.source = "public"
-    incident.tracking_code = "K7M2-9QXA"
-    incident.save(update_fields=["requester", "source", "tracking_code"])
+    incident.reporter_email = "jane@example.com"
+    incident.save(update_fields=["requester", "source", "reporter_email"])
     other = Incident.objects.create(
         category=incident.category,
         subcategory=incident.subcategory,
@@ -427,7 +427,7 @@ def test_anonymous_action_proof_is_ticket_specific(requester_action_tickets):
 
     response = APIClient().post(
         action_url("confirm", other),
-        {"proof": incident.tracking_code},
+        {"proof": incident.reporter_email},
         format="json",
     )
 
@@ -444,8 +444,8 @@ def test_anonymous_action_uses_shared_tracking_lockout(
     incident = requester_action_tickets["incident"]
     incident.requester = None
     incident.source = "public"
-    incident.tracking_code = "K7M2-9QXA"
-    incident.save(update_fields=["requester", "source", "tracking_code"])
+    incident.reporter_email = "jane@example.com"
+    incident.save(update_fields=["requester", "source", "reporter_email"])
     client = APIClient()
 
     for _ in range(4):
@@ -462,7 +462,7 @@ def test_anonymous_action_uses_shared_tracking_lockout(
     )
     correct_but_locked = client.post(
         action_url("confirm", incident),
-        {"proof": incident.tracking_code},
+        {"proof": incident.reporter_email},
         format="json",
     )
 
@@ -521,23 +521,18 @@ def test_public_tracking_timeline_displays_reopen_reason(
     incident = requester_action_tickets["incident"]
     incident.requester = None
     incident.source = "public"
-    incident.tracking_code = "K7M2-9QXA"
-    incident.save(update_fields=["requester", "source", "tracking_code"])
+    incident.reporter_email = "jane@example.com"
+    incident.save(update_fields=["requester", "source", "reporter_email"])
 
     response = APIClient().post(
         action_url("reopen", incident),
-        {"proof": incident.tracking_code, "reason": REOPEN_REASON},
+        {"proof": incident.reporter_email, "reason": REOPEN_REASON},
         format="json",
     )
     assert response.status_code == 200
 
-    tracked = APIClient().post(
-        reverse("track-verify"),
-        {
-            "ticket_number": incident.ticket_number,
-            "proof": incident.tracking_code,
-        },
-        format="json",
+    tracked = APIClient().get(
+        reverse("track-ticket", args=[incident.ticket_number])
     )
     assert tracked.status_code == 200
     reopened = next(
@@ -546,12 +541,6 @@ def test_public_tracking_timeline_displays_reopen_reason(
         if event["label"] == "Reopened by the requester"
     )
     assert reopened["note"] == f"Reason: {REOPEN_REASON}"
-
-    unverified = APIClient().get(
-        reverse("track-ticket", args=[incident.ticket_number])
-    )
-    assert unverified.status_code == 403
-    assert REOPEN_REASON not in str(unverified.data)
 
 
 @pytest.mark.django_db(transaction=True)

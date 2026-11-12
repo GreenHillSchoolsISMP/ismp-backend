@@ -12,7 +12,6 @@ from ismp.models import (
 )
 from ismp.status_email import deliver
 
-CODE = "K7M2-9QXA"
 
 
 @pytest.fixture(autouse=True)
@@ -59,7 +58,6 @@ def public_incident(make_incident):
         reporter_name="Jane Secretname",
         reporter_email="jane@example.com",
         consent_given=True,
-        tracking_code=CODE,
     )
 
 
@@ -103,14 +101,14 @@ def test_the_hold_reason_is_in_the_email(
     assert "Waiting for the replacement part." in mailoutbox[0].body
 
 
-def test_the_email_never_contains_the_code_the_name_or_the_report_text(
+def test_the_email_never_contains_the_name_or_the_report_text(
     public_incident, mailoutbox, django_capture_on_commit_callbacks
 ):
     with django_capture_on_commit_callbacks(execute=True):
         change(public_incident, "OPEN", "RESOLVED")
 
     body = mailoutbox[0].body
-    assert CODE not in body
+    assert "racking code" not in body
     assert "Secretname" not in body
     assert "UNIQUE-DESCRIPTION-TEXT" not in body
     assert (

@@ -2,7 +2,7 @@
 
 When a public report moves to In Progress, On Hold, Resolved or Closed, the
 reporter (if they gave an email and consented) gets a short update. The mail
-never contains the tracking code, the reporter's name, the report text,
+never contains the reporter's name, the report text,
 internal notes or staff details. The only staff-written text is the hold
 reason, which staff already write for the requester to read.
 
@@ -54,11 +54,9 @@ Hello,
 Ticket number: {ticket_number}
 Status: {label}
 
-To follow your report, open this link and enter your tracking code:
+To follow your report, open this link or enter your ticket number on the
+tracking page:
 {link}
-
-Your tracking code was shown when you made the report and in our first
-email. We do not repeat it here.
 
 You are receiving this because this address was given when the report was
 made. If that was not you, you can ignore this email.

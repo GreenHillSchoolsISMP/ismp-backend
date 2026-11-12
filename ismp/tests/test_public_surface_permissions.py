@@ -82,7 +82,6 @@ def test_app_info_loads_for_a_visitor():
     response = APIClient().get("/api/v1/app-info/")
 
     assert response.status_code == 200
-    assert response.json()["features"]["public_identity_check"] is True
 
 
 def test_ticket_tracking_is_reachable_for_a_visitor():
@@ -90,14 +89,6 @@ def test_ticket_tracking_is_reachable_for_a_visitor():
 
     # Reaching the lookup at all proves the permission check passed.
     assert response.status_code == 404
-
-
-def test_ticket_tracking_verification_is_reachable_for_a_visitor():
-    response = APIClient().post(
-        "/api/v1/tickets/track/verify/", {}, format="json"
-    )
-
-    assert response.status_code == 400
 
 
 def test_catalogue_writes_stay_closed_to_a_visitor(catalogue):

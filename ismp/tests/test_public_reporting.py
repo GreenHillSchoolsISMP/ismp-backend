@@ -240,44 +240,21 @@ def test_logged_in_users_are_not_rate_limited(
     for _ in range(3):
         assert client.post(OLD_URL, payload, format="json").status_code == 201
 
-def test_anonymous_report_returns_a_tracking_code(payload):
-    payload["is_anonymous"] = True
-    response = APIClient().post(URL, payload, format="json")
-
-    assert response.status_code == 201
-    code = response.data["tracking_code"]
-    assert re.fullmatch(r"[A-Z2-9]{4}-[A-Z2-9]{4}", code)
-    incident = Incident.objects.get(ticket_number=response.data["ticket_number"])
-    assert incident.tracking_code == code
-
-
-def test_each_anonymous_report_gets_a_different_code(payload):
-    payload["is_anonymous"] = True
+def test_public_reports_return_no_tracking_code(payload):
     client = APIClient()
-    first = client.post(URL, payload, format="json")
-    second = client.post(URL, payload, format="json")
+    anonymous = client.post(
+        URL, {**payload, "is_anonymous": True}, format="json"
+    )
+    named = client.post(
+        URL,
+        {**payload, "reporter_email": "jane@example.com", "consent_given": True},
+        format="json",
+    )
 
-    assert first.data["tracking_code"] != second.data["tracking_code"]
-
-
-def test_report_with_contact_details_also_gets_a_tracking_code(payload):
-    payload.update(reporter_email="jane@example.com", consent_given=True)
-    response = APIClient().post(URL, payload, format="json")
-
-    assert response.status_code == 201
-    assert response.data["tracking_code"]
-    incident = Incident.objects.get(ticket_number=response.data["ticket_number"])
-    assert incident.tracking_code == response.data["tracking_code"]
-
-
-def test_anonymous_report_that_sends_an_email_still_gets_a_code(payload):
-    payload.update(is_anonymous=True, reporter_email="jane@example.com")
-    response = APIClient().post(URL, payload, format="json")
-
-    assert response.status_code == 201
-    assert "tracking_code" in response.data
-    incident = Incident.objects.get(ticket_number=response.data["ticket_number"])
-    assert incident.reporter_email == ""
+    for response in (anonymous, named):
+        assert response.status_code == 201
+        assert response.data["ticket_number"]
+        assert "tracking_code" not in response.data
 
 
 def test_logged_in_report_gets_no_tracking_code(payload, django_user_model):
@@ -299,7 +276,6 @@ def test_old_route_needs_no_consent_for_contact_details(payload):
     assert "tracking_code" not in response.data
     incident = Incident.objects.get(ticket_number=response.data["ticket_number"])
     assert incident.source == "portal"
-    assert incident.tracking_code is None
 
 
 def test_old_route_ignores_the_honeypot(payload):
@@ -349,7 +325,7 @@ def test_named_reporter_gets_a_confirmation_email(payload, mailoutbox, settings)
     assert mail.to == ["jane@example.com"]
     assert response.data["ticket_number"] in mail.subject
     assert response.data["ticket_number"] in mail.body
-    assert response.data["tracking_code"] in mail.body
+    assert "racking code" not in mail.body
     assert (
         "https://ismp.example.com/report?ticket="
         + response.data["ticket_number"]
@@ -389,7 +365,7 @@ def test_the_confirmation_email_also_has_a_styled_html_version(
     html, mimetype = mailoutbox[0].alternatives[0]
     assert mimetype == "text/html"
     assert response.data["ticket_number"] in html
-    assert response.data["tracking_code"] in html
+    assert "racking code" not in html
     assert (
         "https://ismp.example.com/report?ticket="
         + response.data["ticket_number"]
@@ -434,7 +410,6 @@ def test_a_failing_mail_server_never_fails_the_report(payload, monkeypatch):
 
     assert response.status_code == 201
     assert response.data["email_sent"] is False
-    assert response.data["tracking_code"]
     assert Incident.objects.filter(
         ticket_number=response.data["ticket_number"]
     ).exists()

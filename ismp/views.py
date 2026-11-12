@@ -71,16 +71,11 @@ from ismp.services import (
 )
 from ismp.sla_clock import start_clock
 from ismp.sla_display import requester_sla_fields
-from ismp.throttles import PublicIncidentThrottle, TrackVerifyThrottle
+from ismp.throttles import PublicIncidentThrottle
 from ismp.ticket_attachments import download_attachment_for_current_user
 from ismp.ticket_closure_info import closure_fields
 from ismp.ticket_state import get_state, get_state_label
 from ismp.ticket_status import KIND_INCIDENT, KIND_SERVICE
-from ismp.tracking import (
-    TRACK_FAILED,
-    generate_tracking_code,
-    verify_incident_proof,
-)
 
 from .models import (
     Campus,
@@ -119,7 +114,6 @@ from .serializers import (
     SLATargetSerializer,
     SubcategorySerializer,
     TicketSerializer,
-    TrackVerifySerializer,
     UserProfileSerializer,
     UserProfileWriteSerializer,
     UserSessionSerializer,
@@ -786,8 +780,6 @@ class IncidentSubmissionView(APIView):
         )
         is_public = self.public_mode
         consent_given = serializer.validated_data.get("consent_given", False)
-        # Every public report gets a tracking code, named or anonymous.
-        needs_tracking_code = is_public
         incident = serializer.save(
             requester=(
                 request.user if request.user.is_authenticated else None
@@ -802,9 +794,6 @@ class IncidentSubmissionView(APIView):
             ticket_number=generate_ticket_number(),
             source="public" if is_public else "portal",
             consent_at=timezone.now() if consent_given else None,
-            tracking_code=(
-                generate_tracking_code() if needs_tracking_code else None
-            ),
         )
         auto_assign(KIND_INCIDENT, incident)
 
@@ -827,12 +816,8 @@ class IncidentSubmissionView(APIView):
             )
 
         data = IncidentSerializer(incident).data
-        if incident.tracking_code:
-            data["tracking_code"] = incident.tracking_code
         if is_public:
-            data["email_sent"] = send_report_confirmation(
-                incident, incident.tracking_code
-            )
+            data["email_sent"] = send_report_confirmation(incident)
         return Response(data, status=status.HTTP_201_CREATED)
 
     def get_permissions(self):
@@ -887,7 +872,7 @@ class PublicIncidentSubmissionView(IncidentSubmissionView):
     """Incident reports from people who are not signed in.
 
     Same form as the signed-in route, plus the public rules: consent,
-    honeypot, rate limit, tracking code, and verified tracking.
+    honeypot and rate limit.
     """
 
     public_mode = True
@@ -1040,22 +1025,25 @@ def _track_service_request(ticket_number, viewer=None):
         "last_updated": service_request.updatedAt,
     }
 
-VERIFICATION_REQUIRED = {
-    "error": "Please verify your identity to track this ticket.",
-    "verification_required": True,
-}
+def _public_safe(payload, ticket_number, viewer):
+    """Narrow a publicly reported incident's answer for anyone but staff.
 
-
-def _public_ticket_needs_verification(ticket_number, viewer):
-    """True for a publicly reported incident when the viewer is not staff."""
-    is_public = Incident.objects.filter(
+    The ticket number is all a visitor needs, so what they get back is
+    only the progress and a shortened title; nothing staff typed leaves.
+    """
+    if payload.get("kind") != "incident":
+        return payload
+    incident = Incident.objects.filter(
         ticket_number=ticket_number, source="public"
-    ).exists()
-    if not is_public:
-        return False
-    return not (
-        viewer.is_authenticated and get_queue_scope(viewer) is not None
-    )
+    ).first()
+    if incident is None:
+        return payload
+    if viewer.is_authenticated and get_queue_scope(viewer) is not None:
+        return payload
+    payload.update(public_progress(incident))
+    payload["title"] = public_title(incident)
+    return payload
+
 
 @extend_schema(
     operation_id="track_ticket",
@@ -1067,11 +1055,6 @@ def _public_ticket_needs_verification(ticket_number, viewer):
 def track_ticket(request, ticket_number):
     ticket_number = ticket_number.strip()
     prefix = ticket_number.upper()
-
-    if _public_ticket_needs_verification(ticket_number, request.user):
-        return Response(
-            VERIFICATION_REQUIRED, status=status.HTTP_403_FORBIDDEN
-        )
 
     # The prefix says which table to search; an unrecognised prefix
     # (for example an old-format number) falls back to searching both.
@@ -1085,52 +1068,14 @@ def track_ticket(request, ticket_number):
     for lookup in lookups:
         payload = lookup(ticket_number, request.user)
         if payload is not None:
-            return Response(payload)
+            return Response(
+                _public_safe(payload, ticket_number, request.user)
+            )
 
     return Response(
         {"error": "Ticket not found"},
         status=status.HTTP_404_NOT_FOUND,
     )
-
-@extend_schema(
-    operation_id="verify_and_track_ticket",
-    tags=["Tickets"],
-    request=TrackVerifySerializer,
-    responses={
-        200: OpenApiTypes.OBJECT,
-        403: OpenApiTypes.OBJECT,
-        429: OpenApiTypes.OBJECT,
-    },
-)
-@api_view(["POST"])
-@permission_classes([AllowAny])
-@throttle_classes([TrackVerifyThrottle])
-def verify_and_track_ticket(request):
-    serializer = TrackVerifySerializer(data=request.data)
-    serializer.is_valid(raise_exception=True)
-    ticket_number = serializer.validated_data["ticket_number"].strip()
-    proof = serializer.validated_data["proof"]
-
-    with transaction.atomic():
-        incident = (
-            Incident.objects.select_for_update()
-            .filter(ticket_number=ticket_number)
-            .first()
-        )
-        if incident is None:
-            # Same answer as a wrong code, so this endpoint cannot be used
-            # to find out which ticket numbers exist.
-            return Response(TRACK_FAILED, status=status.HTTP_403_FORBIDDEN)
-
-        proof_status, proof_response = verify_incident_proof(
-            incident, proof
-        )
-        if proof_status is None:
-            payload = _track_incident(ticket_number, request.user)
-            payload.update(public_progress(incident))
-            payload["title"] = public_title(incident)
-            return Response(payload)
-        return Response(proof_response, status=proof_status)
 
 '''
 This view allows administrators to retrieve the details of a specific incident by its ticket number.
@@ -1773,9 +1718,7 @@ class AppInfoView(APIView):
 
     @extend_schema(tags=["Settings"], responses=AppInfoSerializer)
     def get(self, request):
-        data = AppInfoSerializer(ensure_app_info()).data
-        data["features"] = {"public_identity_check": True}
-        return Response(data)
+        return Response(AppInfoSerializer(ensure_app_info()).data)
 
 
 '''

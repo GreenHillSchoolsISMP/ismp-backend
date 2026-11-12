@@ -278,9 +278,6 @@ class Incident(models.Model):
     source = models.CharField(
         max_length=20, choices=SOURCE_CHOICES, default="portal"
     )
-    tracking_code = models.CharField(
-        max_length=9, unique=True, null=True, blank=True, editable=False
-    )
     track_failed_attempts = models.PositiveSmallIntegerField(
         default=0, editable=False
     )
