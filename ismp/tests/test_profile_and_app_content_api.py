@@ -774,3 +774,59 @@ def test_incident_submitted_by_the_form_reaches_requests_and_the_bin(client):
         f"/api/v1/tickets/{ticket_number}/restore/"
     ).status_code == 200
     assert client.get("/api/v1/tickets/").json()["count"] == 1
+
+
+@pytest.mark.django_db
+def test_a_notification_problem_never_loses_or_fails_a_submitted_ticket(
+    client, monkeypatch
+):
+    from ismp.models import Incident
+
+    department = Department.objects.create(name="ICT")
+    category = Category.objects.create(name="ICT", department=department)
+    subcategory = Subcategory.objects.create(
+        category=category,
+        name="Individual Hardware",
+        priority="P3",
+        sla="24 hours",
+    )
+    campus = Campus.objects.create(name="Greenhill Kibuli", location="Kibuli")
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("notification table unavailable")
+
+    monkeypatch.setattr("ismp.accounts.Notification.objects.create", broken)
+
+    response = client.post(
+        "/api/v1/incidents/",
+        {
+            "subcategory": subcategory.id,
+            "campus": campus.id,
+            "title": "Projector not working",
+            "location": "Science Block",
+            "description": "The projector shows no signal.",
+        },
+        format="json",
+    )
+
+    # The person still gets their ticket number, and the ticket is stored.
+    assert response.status_code == 201
+    ticket_number = response.json()["ticket_number"]
+    assert Incident.objects.filter(ticket_number=ticket_number).exists()
+
+
+@pytest.mark.django_db
+def test_a_ticket_notification_carries_the_ticket_number_to_the_frontend(client):
+    from ismp.accounts import create_ticket_notification, get_default_user
+
+    user = get_default_user()
+    create_ticket_notification(
+        user=user,
+        ticket_number="INC-20261112-0099",
+        title="Projector",
+        category_name="ICT",
+    )
+
+    items = client.get("/api/v1/notifications/").json()
+
+    assert any(item["ticket_number"] == "INC-20261112-0099" for item in items)
