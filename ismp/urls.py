@@ -169,6 +169,11 @@ urlpatterns = [
         name="service-request-attachment-download",
     ),
     path(
+        "geocode/reverse/",
+        views.reverse_geocode_view,
+        name="reverse-geocode",
+    ),
+    path(
         "attachments/rules/",
         views.attachment_rules_view,
         name="attachment-rules",
