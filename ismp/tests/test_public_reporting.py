@@ -455,3 +455,19 @@ def test_the_logged_in_route_sends_no_email(
     assert response.status_code == 201
     assert "email_sent" not in response.data
     assert len(mailoutbox) == 0
+
+def test_the_confirmation_email_carries_the_logo_inline(payload, mailoutbox):
+    payload.update(reporter_email="jane@example.com", consent_given=True)
+
+    APIClient().post(URL, payload, format="json")
+
+    message = mailoutbox[0]
+    html, _ = message.alternatives[0]
+    assert "cid:ismp-logo" in html
+    logos = [
+        part
+        for part in message.attachments
+        if getattr(part, "get", None) and part.get("Content-ID") == "<ismp-logo>"
+    ]
+    assert len(logos) == 1
+    assert logos[0].get_content_type() == "image/png"

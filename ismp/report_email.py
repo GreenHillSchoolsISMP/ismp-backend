@@ -7,6 +7,8 @@ is logged (without the address) and reported back as "not sent".
 """
 
 import logging
+from email.message import MIMEPart
+from pathlib import Path
 from urllib.parse import quote
 
 from django.conf import settings
@@ -38,6 +40,28 @@ GreenHill ISMP
 
 
 HTML_TEMPLATE = "ismp/emails/report_received.html"
+
+
+LOGO_PATH = Path(__file__).resolve().parent / "email_assets" / "ismp-logo.png"
+
+
+def _attach_logo(message):
+    """Embed the ISMP logo so the HTML can show it as cid:ismp-logo.
+
+    Sent inside the email itself, so it shows without a hosted image and
+    without the reader having to "load images" from a server.
+    """
+    image = MIMEPart()
+    image.set_content(
+        LOGO_PATH.read_bytes(),
+        maintype="image",
+        subtype="png",
+        disposition="inline",
+        filename="ismp-logo.png",
+        cid="<ismp-logo>",
+    )
+    # The inline disposition and Content-ID let mail apps place it in the page.
+    message.attach(image)
 
 
 def tracking_link(ticket_number):
@@ -85,6 +109,7 @@ def send_report_confirmation(incident, tracking_code):
             ),
             "text/html",
         )
+        _attach_logo(message)
         sent = message.send(fail_silently=False)
     except Exception as error: # noqa: BLE001 - a mail failure must never fail the report
         # Log the type only: the message of a mail error can contain the
