@@ -12,6 +12,8 @@ ALLOWED_FILE_TYPES = {
     ".jpg": ("image/jpeg", b"\xff\xd8\xff"),
     ".jpeg": ("image/jpeg", b"\xff\xd8\xff"),
     ".png": ("image/png", b"\x89PNG\r\n\x1a\n"),
+    ".gif": ("image/gif", b"GIF8"),
+    ".webp": ("image/webp", b"RIFF"),
     ".pdf": ("application/pdf", b"%PDF-"),
     ".doc": ("application/msword", OLE_SIGNATURE),
     ".xls": ("application/vnd.ms-excel", OLE_SIGNATURE),
@@ -29,6 +31,9 @@ ALLOWED_FILE_TYPES = {
         ZIP_SIGNATURE,
     ),
 }
+
+# The picture formats a photo can come in. The public report takes only these.
+PHOTO_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".webp"}
 
 OFFICE_REQUIRED_MEMBERS = {
     ".docx": {"[Content_Types].xml", "word/document.xml"},
@@ -74,6 +79,14 @@ def validate_file(file):
                 "The file contents do not match the declared file type."
             )
 
+        if extension == ".webp":
+            # A WebP file is RIFF-wrapped: "RIFF", a length, then "WEBP".
+            file.seek(8)
+            if file.read(4) != b"WEBP":
+                raise ValidationError(
+                    "The file contents do not match the declared file type."
+                )
+
         if extension in OFFICE_REQUIRED_MEMBERS:
             file.seek(0)
 
@@ -99,6 +112,18 @@ def validate_file(file):
     finally:
         file.seek(position)
 
+    return True
+
+
+def validate_photo(file):
+    """Accept only a photo: a picture file in one of the photo formats."""
+    filename = (file.name or "").replace("\\", "/").rsplit("/", 1)[-1]
+    extension = PurePosixPath(filename).suffix.lower()
+    if extension not in PHOTO_EXTENSIONS:
+        labels = ", ".join(ext.lstrip(".").upper() for ext in sorted(PHOTO_EXTENSIONS))
+        raise ValidationError(
+            f"Only photos can be attached. Accepted photos: {labels}."
+        )
     return True
 
 
