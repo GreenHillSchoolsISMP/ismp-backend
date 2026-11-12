@@ -264,3 +264,22 @@ def test_invalid_file_type_error_lists_accepted_files():
 
     for extension in ALLOWED_FILE_TYPES:
         assert extension.lstrip(".").upper() in message
+
+
+def test_gif_and_webp_photos_are_accepted():
+    gif = SimpleUploadedFile("a.gif", b"GIF89a" + b"\x00" * 16, content_type="image/gif")
+    webp = SimpleUploadedFile(
+        "a.webp", b"RIFF\x10\x00\x00\x00WEBPVP8 " + b"\x00" * 16, content_type="image/webp"
+    )
+
+    assert validate_file(gif) is True
+    assert validate_file(webp) is True
+
+
+def test_a_riff_file_that_is_not_webp_is_refused():
+    fake = SimpleUploadedFile(
+        "a.webp", b"RIFF\x10\x00\x00\x00WAVEfmt " + b"\x00" * 16, content_type="image/webp"
+    )
+
+    with pytest.raises(ValidationError):
+        validate_file(fake)

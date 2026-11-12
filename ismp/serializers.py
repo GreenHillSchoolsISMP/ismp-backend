@@ -11,6 +11,7 @@ from ismp.audit import record_status_history_started, record_ticket_created
 from ismp.filevalidation import (
     validate_attachment_count,
     validate_file,
+    validate_photo,
     validate_total_attachment_size,
 )
 
@@ -315,6 +316,9 @@ class IncidentSerializer(serializers.ModelSerializer):
 
         for uploaded_file in files:
             try:
+                # The public report takes photos only.
+                if self.context.get("public_mode"):
+                    validate_photo(uploaded_file)
                 validate_file(uploaded_file)
             except ValidationError as error:
                 raise serializers.ValidationError(error.messages) from error
