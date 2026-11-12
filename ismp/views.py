@@ -71,7 +71,8 @@ from ismp.services import (
 )
 from ismp.sla_clock import start_clock
 from ismp.sla_display import requester_sla_fields
-from ismp.throttles import PublicIncidentThrottle
+from ismp.geocoding import reverse_geocode
+from ismp.throttles import GeocodeThrottle, PublicIncidentThrottle
 from ismp.ticket_attachments import download_attachment_for_current_user
 from ismp.ticket_closure_info import closure_fields
 from ismp.ticket_state import get_state, get_state_label
@@ -1150,6 +1151,38 @@ def attachment_rules_view(request):
     and to show users exactly which files the system accepts.
     """
     return Response(attachment_rules())
+
+
+@extend_schema(
+    tags=["Tickets"],
+    summary="Name the place at a GPS reading",
+    description=(
+        "Returns `{\"place\": \"...\"}` using Google Maps, or `place: null` "
+        "when it is not set up or cannot tell. Used by the public report form."
+    ),
+    responses={200: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT},
+)
+@api_view(["GET"])
+@permission_classes([AllowAny])
+@throttle_classes([GeocodeThrottle])
+def reverse_geocode_view(request):
+    try:
+        latitude = float(request.query_params.get("lat", ""))
+        longitude = float(request.query_params.get("lng", ""))
+    except ValueError:
+        return Response(
+            {"detail": "lat and lng must be numbers."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+        return Response(
+            {"detail": "lat or lng is out of range."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    place = reverse_geocode(
+        latitude, longitude, request.query_params.get("accuracy")
+    )
+    return Response({"place": place})
 
 '''
 This view allows users to list available services and create service tickets.

@@ -14,3 +14,9 @@ class TrackVerifyThrottle(AnonRateThrottle):
     """Slow down anyone scanning ticket numbers from one address."""
 
     scope = "track_verify"
+
+
+class GeocodeThrottle(AnonRateThrottle):
+    """Limit place-name lookups per address, since each one costs a Maps call."""
+
+    scope = "geocode"

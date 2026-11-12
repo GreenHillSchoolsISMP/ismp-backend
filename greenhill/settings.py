@@ -291,8 +291,15 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_RATES": {
         "public_incident": os.environ.get("PUBLIC_INCIDENT_RATE", "20/hour"),
         "track_verify": os.environ.get("TRACK_VERIFY_RATE", "30/hour"),
+        "geocode": os.environ.get("GEOCODE_RATE", "120/hour"),
     },
 }
+
+# Names the place behind a report's GPS reading using OpenStreetMap (free, no
+# key). Both services ask apps to identify themselves.
+ISMP_GEOCODE_USER_AGENT = os.environ.get(
+    "ISMP_GEOCODE_USER_AGENT", "GreenHill-ISMP/1.0"
+)
 
 # Confirmation emails for public reports.
 ISMP_PUBLIC_URL = os.environ.get("ISMP_PUBLIC_URL", "http://localhost:5173")
