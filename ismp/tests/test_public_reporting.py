@@ -373,6 +373,32 @@ def test_the_email_never_contains_the_report_text_or_the_name(
     assert "Secretname" not in body
 
 
+def test_the_confirmation_email_also_has_a_styled_html_version(
+    payload, mailoutbox, settings
+):
+    settings.ISMP_PUBLIC_URL = "https://ismp.example.com"
+    payload.update(
+        reporter_name="Jane Secretname",
+        reporter_email="jane@example.com",
+        consent_given=True,
+        description="UNIQUE-DESCRIPTION-TEXT",
+    )
+
+    response = APIClient().post(URL, payload, format="json")
+
+    html, mimetype = mailoutbox[0].alternatives[0]
+    assert mimetype == "text/html"
+    assert response.data["ticket_number"] in html
+    assert response.data["tracking_code"] in html
+    assert (
+        "https://ismp.example.com/report?ticket="
+        + response.data["ticket_number"]
+    ) in html
+    assert "UNIQUE-DESCRIPTION-TEXT" not in html
+    assert "Secretname" not in html
+    assert "{{" not in html
+
+
 def test_an_anonymous_report_is_never_emailed(payload, mailoutbox):
     payload.update(is_anonymous=True, reporter_email="jane@example.com")
 
@@ -401,7 +427,7 @@ def test_a_failing_mail_server_never_fails_the_report(payload, monkeypatch):
     def broken(*args, **kwargs):
         raise smtplib.SMTPException("mail server down for jane@example.com")
 
-    monkeypatch.setattr("ismp.report_email.send_mail", broken)
+    monkeypatch.setattr("ismp.report_email.EmailMultiAlternatives.send", broken)
     payload.update(reporter_email="jane@example.com", consent_given=True)
 
     response = APIClient().post(URL, payload, format="json")
