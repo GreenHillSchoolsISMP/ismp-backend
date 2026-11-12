@@ -446,3 +446,46 @@ def test_the_confirmation_email_carries_the_logo_inline(payload, mailoutbox):
     ]
     assert len(logos) == 1
     assert logos[0].get_content_type() == "image/png"
+
+
+# ---- photos only on the public report ------------------------------------
+
+PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+PDF_BYTES = b"%PDF-1.7\n" + b"\x00" * 32
+
+
+def _upload(name, content, content_type):
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    return SimpleUploadedFile(name, content, content_type=content_type)
+
+
+def test_public_report_accepts_a_photo(payload):
+    payload["attachments"] = [_upload("leak.png", PNG_BYTES, "image/png")]
+
+    response = APIClient().post(URL, payload, format="multipart")
+
+    assert response.status_code == 201
+
+
+def test_public_report_refuses_a_document(payload):
+    payload["attachments"] = [_upload("notes.pdf", PDF_BYTES, "application/pdf")]
+
+    response = APIClient().post(URL, payload, format="multipart")
+
+    assert response.status_code == 400
+    assert "Only photos can be attached" in str(response.data)
+    assert not Incident.objects.filter(title="Laptop problem").exists()
+
+
+def test_signed_in_report_still_takes_a_document(payload, django_user_model):
+    user = django_user_model.objects.create_user(
+        username="staff5", password="pass12345"
+    )
+    client = APIClient()
+    client.force_authenticate(user)
+    payload["attachments"] = [_upload("notes.pdf", PDF_BYTES, "application/pdf")]
+
+    response = client.post(OLD_URL, payload, format="multipart")
+
+    assert response.status_code == 201
