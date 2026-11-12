@@ -7,8 +7,11 @@ notifications. Everything the profile, settings, notifications and bin screens
 need therefore has a real backend row to read back.
 """
 
+import logging
+
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import NotAuthenticated
@@ -23,6 +26,8 @@ from ismp.models import (
     UserProfile,
     UserSession,
 )
+
+logger = logging.getLogger(__name__)
 
 DEMO_USERNAME = "okello.john"
 DEMO_EMAIL = "okello.john@greenhill.edu"
@@ -256,19 +261,30 @@ def seed_notifications(user):
 
 
 def create_ticket_notification(user, ticket_number, title, category_name):
-    """Add the "we received your ticket" notification on submit."""
+    """Add the "we received your ticket" notification on submit.
 
-    notification = Notification.objects.create(
-        user=user,
-        kind="ticket",
-        title=f"Ticket {ticket_number} received",
-        message=(
-            f'We received "{title}" and routed it to {category_name}. '
-            "You can track it any time."
-        ),
-        ticket_number=ticket_number or "",
-    )
-    return notification
+    The ticket is already saved when this runs, so a problem with the
+    notification must never turn a stored ticket into a failed request: it is
+    logged and skipped, and the person still gets their ticket number.
+    """
+
+    try:
+        with transaction.atomic():
+            return Notification.objects.create(
+                user=user,
+                kind="ticket",
+                title=f"Ticket {ticket_number} received",
+                message=(
+                    f'We received "{title}" and routed it to {category_name}. '
+                    "You can track it any time."
+                ),
+                ticket_number=ticket_number or "",
+            )
+    except Exception:  # noqa: BLE001 - a notification must never fail a saved ticket
+        logger.exception(
+            "The notification for ticket %s could not be saved.", ticket_number
+        )
+        return None
 
 def create_status_notification(
     user,
