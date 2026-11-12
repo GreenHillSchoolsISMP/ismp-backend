@@ -10,7 +10,8 @@ import logging
 from urllib.parse import quote
 
 from django.conf import settings
-from django.core.mail import send_mail
+from django.core.mail import EmailMultiAlternatives
+from django.template.loader import render_to_string
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,9 @@ GreenHill ISMP
 """
 
 
+HTML_TEMPLATE = "ismp/emails/report_received.html"
+
+
 def tracking_link(ticket_number):
     """The tracking page, with the ticket number filled in. Never the code."""
     base = settings.ISMP_PUBLIC_URL.rstrip("/")
@@ -53,17 +57,35 @@ def send_report_confirmation(incident, tracking_code):
         return False
 
     try:
-        sent = send_mail(
-            subject=SUBJECT.format(ticket_number=incident.ticket_number),
-            message=BODY.format(
-                ticket_number=incident.ticket_number,
+        ticket_number = incident.ticket_number
+        link = tracking_link(ticket_number)
+        message = EmailMultiAlternatives(
+            subject=SUBJECT.format(ticket_number=ticket_number),
+            body=BODY.format(
+                ticket_number=ticket_number,
                 tracking_code=tracking_code,
-                link=tracking_link(incident.ticket_number),
+                link=link,
             ),
             from_email=settings.DEFAULT_FROM_EMAIL,
-            recipient_list=[address],
-            fail_silently=False,
+            to=[address],
         )
+        # The styled version. Django escapes every value, and the context
+        # holds only the same details the plain text carries.
+        message.attach_alternative(
+            render_to_string(
+                HTML_TEMPLATE,
+                {
+                    "ticket_number": ticket_number,
+                    "tracking_code": tracking_code,
+                    "track_url": link,
+                    "department_name": getattr(
+                        incident.department, "name", ""
+                    ),
+                },
+            ),
+            "text/html",
+        )
+        sent = message.send(fail_silently=False)
     except Exception as error: # noqa: BLE001 - a mail failure must never fail the report
         # Log the type only: the message of a mail error can contain the
         # reporter's address.
