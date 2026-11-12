@@ -4,7 +4,6 @@ from zipfile import BadZipFile, ZipFile
 
 from django.core.exceptions import ValidationError
 
-
 OLE_SIGNATURE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 ZIP_SIGNATURE = b"PK\x03\x04"
 
