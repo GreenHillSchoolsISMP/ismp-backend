@@ -47,11 +47,11 @@ def incident_payload(db):
     }
 
 
-def pdf_upload(name="evidence.pdf", content=b"%PDF-1.7\n"):
+def photo_upload(name="evidence.png", content=b"\x89PNG\r\n\x1a\n"):
     return SimpleUploadedFile(
         name,
         content,
-        content_type="application/pdf",
+        content_type="image/png",
     )
 
 @pytest.mark.django_db
@@ -65,7 +65,7 @@ def test_multipart_upload_is_stored_and_linked_to_created_incident(
             {
                 **incident_payload,
                 "attachments": [
-                    pdf_upload(),
+                    photo_upload(),
                     SimpleUploadedFile(
                         "photo.png",
                         b"\x89PNG\r\n\x1a\n",
@@ -79,12 +79,12 @@ def test_multipart_upload_is_stored_and_linked_to_created_incident(
     assert response.status_code == 201
     incident = Incident.objects.get(pk=response.json()["id"])
     attachments = IncidentAttachment.objects.filter(incident=incident)
-    attachment = attachments.get(original_name="evidence.pdf")
-    assert attachment.original_name == "evidence.pdf"
-    assert attachment.content_type == "application/pdf"
-    assert attachment.size == len(b"%PDF-1.7\n")
+    attachment = attachments.get(original_name="evidence.png")
+    assert attachment.original_name == "evidence.png"
+    assert attachment.content_type == "image/png"
+    assert attachment.size == len(b"\x89PNG\r\n\x1a\n")
     assert attachment.file.name.startswith("incident-evidence/")
-    assert "evidence.pdf" not in attachment.file.name
+    assert "evidence.png" not in attachment.file.name
     assert attachments.count() == 2
     assert response.json()["attachment_count"] == 2
     assert "attachments" not in response.json()
@@ -104,7 +104,7 @@ def test_malware_is_rejected_without_creating_incident(incident_payload, monkeyp
     monkeypatch.setattr("ismp.serializers.scan_uploaded_file", infected)
     response = APIClient().post(
         "/api/v1/incidents/",
-        {**incident_payload, "attachments": [pdf_upload()]},
+        {**incident_payload, "attachments": [photo_upload()]},
         format="multipart",
     )
 
@@ -122,7 +122,7 @@ def test_scanner_unavailability_fails_closed(incident_payload, monkeypatch):
     monkeypatch.setattr("ismp.serializers.scan_uploaded_file", unavailable)
     response = APIClient().post(
         "/api/v1/incidents/",
-        {**incident_payload, "attachments": [pdf_upload()]},
+        {**incident_payload, "attachments": [photo_upload()]},
         format="multipart",
     )
 
@@ -138,9 +138,9 @@ def test_spoofed_file_is_rejected_before_scanning(incident_payload):
             **incident_payload,
             "attachments": [
                 SimpleUploadedFile(
-                    "evidence.pdf",
+                    "evidence.png",
                     b"not a PDF",
-                    content_type="application/pdf",
+                    content_type="image/png",
                 )
             ],
         },
@@ -169,7 +169,7 @@ def test_only_staff_can_download_attachment(incident_payload, tmp_path):
     with override_settings(MEDIA_ROOT=str(tmp_path)):
         created = APIClient().post(
             "/api/v1/incidents/",
-            {**incident_payload, "attachments": [pdf_upload()]},
+            {**incident_payload, "attachments": [photo_upload()]},
             format="multipart",
         )
         attachment = IncidentAttachment.objects.get(
@@ -187,7 +187,7 @@ def test_only_staff_can_download_attachment(incident_payload, tmp_path):
     assert response.status_code == 200
     assert response["Content-Disposition"].startswith("attachment;")
     assert response["X-Content-Type-Options"] == "nosniff"
-    assert b"".join(response.streaming_content) == b"%PDF-1.7\n"
+    assert b"".join(response.streaming_content) == b"\x89PNG\r\n\x1a\n"
 
 
 def test_clean_clamav_result_is_accepted_and_file_is_rewound(monkeypatch):
@@ -196,14 +196,14 @@ def test_clean_clamav_result_is_accepted_and_file_is_rewound(monkeypatch):
             assert kwargs["port"] > 0
 
         def instream(self, uploaded_file):
-            assert uploaded_file.read().startswith(b"%PDF-")
+            assert uploaded_file.read().startswith(b"\x89PNG")
             return {"stream": ("OK", None)}
 
     monkeypatch.setattr(
         "ismp.malware_scanning.clamd.ClamdNetworkSocket",
         Scanner,
     )
-    uploaded_file = pdf_upload()
+    uploaded_file = photo_upload()
 
     scan_uploaded_file(uploaded_file)
 
@@ -224,7 +224,7 @@ def test_clamav_infected_result_is_rejected(monkeypatch):
     )
 
     with pytest.raises(MalwareDetected, match="Eicar-Test-Signature"):
-        scan_uploaded_file(pdf_upload())
+        scan_uploaded_file(photo_upload())
 
 
 def test_clamav_connection_errors_are_unavailable(monkeypatch):
@@ -241,4 +241,4 @@ def test_clamav_connection_errors_are_unavailable(monkeypatch):
     )
 
     with pytest.raises(MalwareScannerUnavailable):
-        scan_uploaded_file(pdf_upload())
+        scan_uploaded_file(photo_upload())
