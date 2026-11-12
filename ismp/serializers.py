@@ -1209,8 +1209,3 @@ class SLATargetSerializer(serializers.ModelSerializer):
                 }
             )
         return attrs
-
-
-class TrackVerifySerializer(serializers.Serializer):
-    ticket_number = serializers.CharField(max_length=30)
-    proof = serializers.CharField(max_length=254)
