@@ -1499,6 +1499,34 @@ class GeneralFaq(models.Model):
     def __str__(self):
         return self.question
 
+class DepartmentFaq(models.Model):
+    """A FAQ shown for one department. Admins manage these through the API."""
+
+    department = models.ForeignKey(
+        "Department",
+        on_delete=models.CASCADE,
+        related_name="department_faqs",
+    )
+    question = models.CharField(max_length=300)
+    answer = models.TextField()
+    position = models.PositiveIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Department FAQ"
+        verbose_name_plural = "Department FAQs"
+        ordering = ["department_id", "position", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["department", "question"],
+                name="uniq_department_faq_question",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.department}: {self.question}"
 
 class PopularDepartment(models.Model):
     """Departments highlighted in the Popular Category row."""

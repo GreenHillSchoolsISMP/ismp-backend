@@ -45,7 +45,7 @@ from ismp.campus_queue import (
 )
 from ismp.filevalidation import attachment_rules
 from ismp.geocoding import reverse_geocode
-from ismp.help_content import get_department_faqs, get_info_content
+from ismp.help_content import get_info_content
 from ismp.idempotency import (
     IDEMPOTENCY_HEADER,
     REPLAY_HEADER,
@@ -85,6 +85,7 @@ from .models import (
     Campus,
     Category,
     Department,
+    DepartmentFaq,
     GeneralFaq,
     Incident,
     IncidentAttachment,
@@ -104,6 +105,7 @@ from .serializers import (
     AppInfoSerializer,
     CampusSerializer,
     CategorySerializer,
+    DepartmentFaqAdminSerializer,
     DepartmentSerializer,
     GeneralFaqSerializer,
     IncidentSerializer,
@@ -1527,8 +1529,16 @@ def help_content_list(request):
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def department_faqs(request):
-    """Return all department FAQs keyed by department name."""
-    return Response(get_department_faqs())
+    """Return all active department FAQs keyed by department name."""
+    rows = DepartmentFaq.objects.filter(is_active=True).select_related(
+        "department"
+    )
+    data = {}
+    for faq in rows:
+        data.setdefault(faq.department.name, []).append(
+            {"question": faq.question, "answer": faq.answer}
+        )
+    return Response(data)
 
 
 # This view allows users to retrieve their profile information, including account facts, and update their profile settings.
@@ -1806,6 +1816,32 @@ class GeneralFaqListView(APIView):
         faqs = GeneralFaq.objects.all()
         return Response(GeneralFaqSerializer(faqs, many=True).data)
 
+@extend_schema(tags=["FAQs"])
+class DepartmentFaqAdminListCreateView(generics.ListCreateAPIView):
+    """Admins list (all, including inactive) and add department FAQs."""
+
+    permission_classes = [ISMPBearerRequired, ISMPAdminRequired]
+    serializer_class = DepartmentFaqAdminSerializer
+
+    def get_queryset(self):
+        queryset = DepartmentFaq.objects.select_related("department")
+        department = self.request.query_params.get("department")
+        if department:
+            queryset = queryset.filter(department_id=department)
+        return queryset
+
+
+@extend_schema(tags=["FAQs"])
+class DepartmentFaqAdminDetailView(generics.RetrieveUpdateDestroyAPIView):
+    """Admins edit a FAQ. DELETE only deactivates it, so nothing is lost."""
+
+    permission_classes = [ISMPBearerRequired, ISMPAdminRequired]
+    serializer_class = DepartmentFaqAdminSerializer
+    queryset = DepartmentFaq.objects.select_related("department")
+
+    def perform_destroy(self, instance):
+        instance.is_active = False
+        instance.save(update_fields=["is_active", "updated_at"])
 
 '''
 This view allows users to retrieve a list of popular departments that are highlighted in the "Popular Category" row.

@@ -26,6 +26,7 @@ from ismp.models import (
     Campus,
     Category,
     Department,
+    DepartmentFaq,
     GeneralFaq,
     Incident,
     IncidentAttachment,
@@ -983,6 +984,23 @@ class GeneralFaqSerializer(serializers.ModelSerializer):
     class Meta:
         model = GeneralFaq
         fields = ["id", "question", "answer"]
+
+class DepartmentFaqAdminSerializer(serializers.ModelSerializer):
+    department_name = serializers.CharField(
+        source="department.name", read_only=True
+    )
+
+    class Meta:
+        model = DepartmentFaq
+        fields = [
+            "id",
+            "department",
+            "department_name",
+            "question",
+            "answer",
+            "position",
+            "is_active",
+        ]
 
 
 class PopularDepartmentSerializer(serializers.ModelSerializer):

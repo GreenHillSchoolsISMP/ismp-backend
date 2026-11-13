@@ -7,6 +7,7 @@ surface rather than only the endpoints reported from production.
 """
 
 import pytest
+from django.core.management import call_command
 from rest_framework.test import APIClient
 
 from ismp.models import Campus, Category, Department, Subcategory
@@ -38,10 +39,12 @@ def test_department_cards_load_for_a_visitor(catalogue):
 
 def test_department_faqs_load_for_a_visitor(catalogue):
     """The "About the system" panel's Questions section reads this."""
+    call_command("seed_department_faqs")
+
     response = APIClient().get("/api/v1/faqs/")
 
     assert response.status_code == 200
-    assert response.json()["ICT"]
+    assert response.json()["ICT Department"]
 
 
 def test_campuses_load_for_a_visitor(catalogue):

@@ -267,6 +267,16 @@ urlpatterns = [
         name="department-faqs",
     ),
     path(
+        "faq-admin/",
+        views.DepartmentFaqAdminListCreateView.as_view(),
+        name="department-faq-admin-list",
+    ),
+    path(
+        "faq-admin/<int:pk>/",
+        views.DepartmentFaqAdminDetailView.as_view(),
+        name="department-faq-admin-detail",
+    ),
+    path(
         "faqs/popular/",
         views.GeneralFaqListView.as_view(),
         name="general-faq-list",
