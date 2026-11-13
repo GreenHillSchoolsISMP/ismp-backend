@@ -26,6 +26,7 @@ from ismp.models import (
     Campus,
     Category,
     Department,
+    DepartmentFaq,
     GeneralFaq,
     Incident,
     IncidentAttachment,
@@ -37,6 +38,7 @@ from ismp.models import (
     ServiceCategory,
     ServiceRequest,
     ServiceRequestAttachment,
+    ServiceTitleOption,
     SLATarget,
     Subcategory,
     UserProfile,
@@ -111,6 +113,7 @@ class ServiceSerializer(serializers.ModelSerializer):
             "department_name",
             "approval_person",
             "fulfilment_target",
+            "advance_notice",
             "requirements",
             "eligibility",
             "requires_purchase",
@@ -187,13 +190,13 @@ class SubcategorySerializer(serializers.ModelSerializer):
             "name",
             "priority",
             "sla",
+            "is_active",
             "description",
             "category",
             "category_name",
             "department",
             "department_name",
         ]
-
 
 class CampusSerializer(serializers.ModelSerializer):
     class Meta:
@@ -333,6 +336,19 @@ class IncidentSerializer(serializers.ModelSerializer):
 
         return files
 
+    def validate_subcategory(self, value):
+        # Retired categories stay valid for tickets that already use them,
+        # but cannot be chosen for new reports.
+        unchanged = (
+            self.instance is not None
+            and self.instance.subcategory_id == value.pk
+        )
+        if not value.is_active and not unchanged:
+            raise serializers.ValidationError(
+                "This category is no longer available for new reports."
+            )
+        return value
+    
     def to_representation(self, instance):
         data = super().to_representation(instance)
         data.update(closure_fields(instance))
@@ -437,6 +453,11 @@ class IncidentSerializer(serializers.ModelSerializer):
 class IncidentTitleOptionSerializer(serializers.ModelSerializer):
     class Meta:
         model = IncidentTitleOption
+        fields = ["id", "title"]
+
+class ServiceTitleOptionSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ServiceTitleOption
         fields = ["id", "title"]
         
 class ServiceRequestHistorySerializer(serializers.ModelSerializer):
@@ -963,6 +984,23 @@ class GeneralFaqSerializer(serializers.ModelSerializer):
     class Meta:
         model = GeneralFaq
         fields = ["id", "question", "answer"]
+
+class DepartmentFaqAdminSerializer(serializers.ModelSerializer):
+    department_name = serializers.CharField(
+        source="department.name", read_only=True
+    )
+
+    class Meta:
+        model = DepartmentFaq
+        fields = [
+            "id",
+            "department",
+            "department_name",
+            "question",
+            "answer",
+            "position",
+            "is_active",
+        ]
 
 
 class PopularDepartmentSerializer(serializers.ModelSerializer):

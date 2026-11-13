@@ -21,6 +21,8 @@ def test_initial_incident_departments_exist(seeded_configuration):
         "HR",
         "Marketing & Communication",
         "Boarding & Pastoral",
+        "Sickbay (Infirmary)",
+        "Kitchen & Catering",
     }
 
     actual_departments = set(
@@ -42,7 +44,9 @@ def test_ict_has_initial_subcategories(seeded_configuration):
         "Campus Outage",
         "Classroom Tech Failure",
         "Individual Hardware",
-        "Access/Software Provisioning",
+        "Access to school systems",
+        "Camera system",
+        "Executive Meeting Logistics",
     }
 
     actual_subcategories = set(
@@ -63,13 +67,16 @@ def test_initial_subcategories_have_correct_priority_and_sla(
             "Campus Outage": ("P1", "2–4 hours"),
             "Classroom Tech Failure": ("P2", "4–8 hours"),
             "Individual Hardware": ("P3", "24 hours"),
-            "Access/Software Provisioning": ("P4", "48 hours"),
+            "Access to school systems": ("P1", "2–4 hours"),
+            "Camera system": ("P3", "24 hours"),
+            "Executive Meeting Logistics": ("P2", "4 hours"),
         },
         "Facilities Management": {
             "Critical Utility Breakdown": ("P1", "2–4 hours"),
             "Health & Structural Hazard": ("P2", "6–8 hours"),
             "Routine Maintenance/Repair": ("P3", "24–48 hours"),
             "Minor Aesthetic Requests": ("P4", "3–5 days"),
+            "Venue bookings": ("P3", "24–48 hours"),
         },
         "Security": {
             "Active Safety Breach": ("P1", "Immediate (< 1 hour)"),
@@ -109,12 +116,33 @@ def test_initial_subcategories_have_correct_priority_and_sla(
             "Severe Brand/PR Emergency": ("P1", "1–2 hours"),
             "Escalated Parent Relations": ("P2", "4–8 hours"),
             "Digital Platform Outage": ("P2", "4 hours"),
+            "Routine Communications Incident": ("P3", "1 business day"),
+            "Low-Risk Content or Information Issue": ("P4", "3 business days"),
         },
         "Boarding & Pastoral": {
             "Residential Emergency": ("P1", "Immediate (< 30 min)"),
             "Living Condition Failure": ("P1", "2–4 hours"),
             "Pastoral & Matron Care Issue": ("P2", "8–12 hours"),
             "Boarder Welfare/Conflict": ("P3", "24–48 hours"),
+        },
+        "Sickbay (Infirmary)": {
+            "Acute Medical Crisis": ("P1", "Immediate (< 30 min)"),
+            "Infectious Outbreak": ("P1", "Immediate (< 30 min)"),
+            "Emergency Coordination": ("P1", "Immediate (< 30 min)"),
+            "Emergency Supply/Equipment Failure": ("P2", "1–2 hours"),
+            "Referrals & Isolation": ("P2", "1–2 hours"),
+            "Routine Minor Injuries & Ailments": ("P3", "4–8 hours"),
+            "Medical Records & Equipment Checks": ("P4", "24 hours"),
+        },
+        "Kitchen & Catering": {
+            "Food Safety & Hazards": ("P1", "Immediate (< 1 hour)"),
+            "Storage & Infrastructure Failure": ("P1", "Immediate (< 1 hour)"),
+            "Safety Emergencies": ("P1", "Immediate (< 1 hour)"),
+            "Prep Equipment Failure": ("P2", "2–4 hours"),
+            "Utilities & Hygiene": ("P2", "2–4 hours"),
+            "Sanitation": ("P2", "2–4 hours"),
+            "Meal Service Disruption": ("P3", "4–8 hours"),
+            "Dining Hall Upkeep": ("P4", "24–48 hours"),
         },
     }
 
@@ -182,8 +210,8 @@ def test_old_subcategory_names_are_renamed_in_place():
     assert not Subcategory.objects.filter(
         name="Internet or network down across campus"
     ).exists()
-    assert Subcategory.objects.filter(category__department=ict).count() == 4
+    assert Subcategory.objects.filter(category__department=ict).count() == 6
 
     # A second run changes nothing.
     call_command("seed_initial_configuration")
-    assert Subcategory.objects.filter(category__department=ict).count() == 4
+    assert Subcategory.objects.filter(category__department=ict).count() == 6

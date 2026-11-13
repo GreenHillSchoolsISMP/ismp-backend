@@ -114,7 +114,10 @@ def test_missing_or_invalid_subcategory_returns_400(api_client, params):
 def test_seed_command_loads_default_options_once():
     call_command(SEED_COMMAND)
 
-    expected = sum(len(titles) for titles in INCIDENT_TITLE_DEFAULTS.values())
+    expected = sum(
+        len(titles) * Subcategory.objects.filter(name=name).count()
+        for name, titles in INCIDENT_TITLE_DEFAULTS.items()
+    )
     assert IncidentTitleOption.objects.count() == expected
 
     campus_outage = Subcategory.objects.get(name="Campus Outage")

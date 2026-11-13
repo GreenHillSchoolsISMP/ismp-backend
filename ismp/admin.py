@@ -23,6 +23,7 @@ from ismp.models import (
     Campus,
     Category,
     Department,
+    DepartmentFaq,
     GeneralFaq,
     Incident,
     IncidentAttachment,
@@ -360,7 +361,12 @@ class ServiceRequestAttachmentInline(admin.TabularInline):
         )
         return format_html('<a href="{}">Download evidence</a>', url)
 
-
+@admin.register(DepartmentFaq)
+class DepartmentFaqAdmin(admin.ModelAdmin):
+    list_display = ("department", "question", "position", "is_active")
+    list_filter = ("department", "is_active")
+    search_fields = ("question", "answer")
+    
 @admin.register(ServiceRequest)
 class ServiceRequestAdmin(admin.ModelAdmin):
     inlines = [ServiceRequestAttachmentInline]
