@@ -478,7 +478,7 @@ def test_public_report_refuses_a_document(payload):
     assert not Incident.objects.filter(title="Laptop problem").exists()
 
 
-def test_signed_in_report_still_takes_a_document(payload, django_user_model):
+def test_signed_in_incident_report_takes_photos_only_too(payload, django_user_model):
     user = django_user_model.objects.create_user(
         username="staff5", password="pass12345"
     )
@@ -486,6 +486,12 @@ def test_signed_in_report_still_takes_a_document(payload, django_user_model):
     client.force_authenticate(user)
     payload["attachments"] = [_upload("notes.pdf", PDF_BYTES, "application/pdf")]
 
-    response = client.post(OLD_URL, payload, format="multipart")
+    refused = client.post(OLD_URL, payload, format="multipart")
 
-    assert response.status_code == 201
+    assert refused.status_code == 400
+    assert "Only photos can be attached" in str(refused.data)
+
+    payload["attachments"] = [_upload("leak.png", PNG_BYTES, "image/png")]
+    accepted = client.post(OLD_URL, payload, format="multipart")
+
+    assert accepted.status_code == 201

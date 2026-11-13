@@ -316,10 +316,9 @@ class IncidentSerializer(serializers.ModelSerializer):
 
         for uploaded_file in files:
             try:
-                # The public report takes photos only.
-                if self.context.get("public_mode"):
-                    validate_photo(uploaded_file)
                 validate_file(uploaded_file)
+                # An incident report takes photos only, public or signed in.
+                validate_photo(uploaded_file)
             except ValidationError as error:
                 raise serializers.ValidationError(error.messages) from error
 # TEMPORARILY DISABLED: ClamAV is not available on the deployed backend.
