@@ -44,6 +44,7 @@ from ismp.campus_queue import (
     role_for,
 )
 from ismp.filevalidation import attachment_rules
+from ismp.geocoding import reverse_geocode
 from ismp.help_content import get_department_faqs, get_info_content
 from ismp.idempotency import (
     IDEMPOTENCY_HEADER,
@@ -53,7 +54,10 @@ from ismp.idempotency import (
     request_fingerprint,
 )
 from ismp.malware_scanning import MalwareScannerUnavailable
-from ismp.models import IncidentTitleOption
+from ismp.models import (
+    IncidentTitleOption,
+    ServiceTitleOption,
+)
 from ismp.oidc_auth import (
     ConditionalGreenHillTokenAuthentication,
     ISMPAdminRequired,
@@ -62,7 +66,7 @@ from ismp.oidc_auth import (
 )
 from ismp.public_tracking import public_progress, public_title
 from ismp.report_email import send_report_confirmation
-from ismp.serializers import IncidentTitleOptionSerializer
+from ismp.serializers import IncidentTitleOptionSerializer, ServiceTitleOptionSerializer
 from ismp.services import (
     determine_priority_and_sla,
     generate_ticket_number,
@@ -71,7 +75,6 @@ from ismp.services import (
 )
 from ismp.sla_clock import start_clock
 from ismp.sla_display import requester_sla_fields
-from ismp.geocoding import reverse_geocode
 from ismp.throttles import GeocodeThrottle, PublicIncidentThrottle
 from ismp.ticket_attachments import download_attachment_for_current_user
 from ismp.ticket_closure_info import closure_fields
@@ -420,6 +423,12 @@ class SubcategoryListView(APIView):
     )
     def get(self, request, category_id):
         subcategories = Subcategory.objects.filter(category_id=category_id)
+        show_all = (
+            request.query_params.get("include_inactive") == "true"
+            and ISMPAdminRequired().has_permission(request, self)
+        )
+        if not show_all:
+            subcategories = subcategories.filter(is_active=True)
         serializer = SubcategorySerializer(subcategories, many=True)
         return Response(serializer.data)
 
@@ -868,6 +877,35 @@ class IncidentTitleOptionListView(generics.ListAPIView):
             )
         return IncidentTitleOption.objects.filter(
             subcategory_id=subcategory_id, is_active=True
+        )
+
+@extend_schema(
+    tags=["Services"],
+    parameters=[
+        OpenApiParameter(
+            "service",
+            int,
+            required=True,
+            description="Id of the service to list title options for.",
+        )
+    ],
+    responses=ServiceTitleOptionSerializer(many=True),
+)
+class ServiceTitleOptionListView(generics.ListAPIView):
+    serializer_class = ServiceTitleOptionSerializer
+    permission_classes = [AllowAny]  # public request page needs it
+    pagination_class = None
+
+    def get_queryset(self):
+        raw = self.request.query_params.get("service")
+        try:
+            service_id = int(raw)
+        except (TypeError, ValueError):
+            raise ValidationError(
+                {"service": "A numeric service id is required."}
+            )
+        return ServiceTitleOption.objects.filter(
+            service_id=service_id, is_active=True
         )
 class PublicIncidentSubmissionView(IncidentSubmissionView):
     """Incident reports from people who are not signed in.
@@ -1817,6 +1855,7 @@ class DepartmentSubcategoryListView(APIView):
             Subcategory.objects.select_related("category", "category__department")
             .filter(category__department_id=pk)
             .order_by("category__name", "name")
+            .filter(category__department_id=pk, is_active=True)
         )
         return Response(SubcategorySerializer(subcategories, many=True).data)
 
