@@ -88,6 +88,7 @@ class Subcategory(models.Model):
     )
     sla = models.CharField(max_length=100)
     description = models.TextField(blank=True)
+    is_active = models.BooleanField(default=True)
 
     class Meta:
         constraints = [
@@ -200,6 +201,7 @@ class Service(models.Model):
 
     approval_person = models.CharField(max_length=150)
     fulfilment_target = models.CharField(max_length=100)
+    advance_notice = models.CharField(max_length=100, blank=True)
     requirements = models.TextField(blank=True)
     eligibility = models.TextField(blank=True)
     requires_purchase = models.BooleanField(default=False)
@@ -228,7 +230,28 @@ class Service(models.Model):
     def __str__(self):
         return self.name
 
-
+class ServiceTitleOption(models.Model):
+    service = models.ForeignKey(
+        Service,
+        on_delete=models.CASCADE,
+        related_name="title_options",
+    )
+    title = models.CharField(max_length=200)
+    sort_order = models.PositiveSmallIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+ 
+    class Meta:
+        ordering = ["sort_order", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["service", "title"],
+                name="unique_service_title_option",
+            )
+        ]
+ 
+    def __str__(self):
+        return f"{self.service.name}: {self.title}"
+ 
 class Campus(models.Model):
     name = models.CharField(max_length=100, unique=True)
     location = models.CharField(max_length=150, blank=True)

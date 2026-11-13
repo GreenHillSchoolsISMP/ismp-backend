@@ -22,8 +22,10 @@ INITIAL_CONFIGURATION = {
         "Hardware & Devices": [
             ("Individual Hardware", "P3", "24 hours"),
         ],
-        "Accounts & Software": [
-            ("Access/Software Provisioning", "P4", "48 hours"),
+        "Systems & Cameras": [
+            ("Access to school systems", "P1", "2–4 hours"),
+            ("Camera system", "P3", "24 hours"),
+            ("Executive Meeting Logistics", "P2", "4 hours"),
         ],
     },
 
@@ -39,6 +41,9 @@ INITIAL_CONFIGURATION = {
         ],
         "Appearance & Improvements": [
             ("Minor Aesthetic Requests", "P4", "3–5 days"),
+        ],
+         "Venues & Bookings": [
+            ("Venue bookings", "P3", "24–48 hours"),
         ],
     },
 
@@ -128,6 +133,10 @@ INITIAL_CONFIGURATION = {
         "Digital Platforms": [
             ("Digital Platform Outage", "P2", "4 hours"),
         ],
+           "Routine Communications": [
+            ("Routine Communications Incident", "P3", "1 business day"),
+            ("Low-Risk Content or Information Issue", "P4", "3 business days"),
+        ],
     },
 
     "Boarding & Pastoral": {
@@ -140,6 +149,39 @@ INITIAL_CONFIGURATION = {
         ],
         "Boarder Welfare": [
             ("Boarder Welfare/Conflict", "P3", "24–48 hours"),
+        ],
+    },
+
+    "Sickbay (Infirmary)": {
+        "Medical Emergencies": [
+            ("Acute Medical Crisis", "P1", "Immediate (< 30 min)"),
+            ("Infectious Outbreak", "P1", "Immediate (< 30 min)"),
+            ("Emergency Coordination", "P1", "Immediate (< 30 min)"),
+        ],
+        "Supplies & Referrals": [
+            ("Emergency Supply/Equipment Failure", "P2", "1–2 hours"),
+            ("Referrals & Isolation", "P2", "1–2 hours"),
+        ],
+        "Routine Care": [
+            ("Routine Minor Injuries & Ailments", "P3", "4–8 hours"),
+            ("Medical Records & Equipment Checks", "P4", "24 hours"),
+        ],
+    },
+ 
+    "Kitchen & Catering": {
+        "Food Safety & Emergencies": [
+            ("Food Safety & Hazards", "P1", "Immediate (< 1 hour)"),
+            ("Storage & Infrastructure Failure", "P1", "Immediate (< 1 hour)"),
+            ("Safety Emergencies", "P1", "Immediate (< 1 hour)"),
+        ],
+        "Equipment & Hygiene": [
+            ("Prep Equipment Failure", "P2", "2–4 hours"),
+            ("Utilities & Hygiene", "P2", "2–4 hours"),
+            ("Sanitation", "P2", "2–4 hours"),
+        ],
+        "Service & Dining Hall": [
+            ("Meal Service Disruption", "P3", "4–8 hours"),
+            ("Dining Hall Upkeep", "P4", "24–48 hours"),
         ],
     },
 }
@@ -298,9 +340,27 @@ DEPARTMENT_PRESENTATION = {
             "students, families and staff."
         ),
     },
+    "Sickbay (Infirmary)": {
+        "short_name": "Sickbay",
+        "tagline": "Health, first aid and medical care",
+        "about": (
+            "The Sickbay looks after student and staff health: emergencies, "
+            "first aid, medication, health screenings and medical letters."
+        ),
+    },
+    "Kitchen & Catering": {
+        "short_name": "Kitchen",
+        "tagline": "Meals, catering and dining hall",
+        "about": (
+            "Kitchen & Catering prepares school meals and looks after food "
+            "safety, event catering, special diets and the dining hall."
+        ),
+    },
 }
 
-
+RETIRED_SUBCATEGORIES = {
+    "ICT": ["Access/Software Provisioning"],
+}
 class Command(BaseCommand):
     help = (
         "Seed initial Greenhill departments, categories, "
@@ -363,7 +423,16 @@ class Command(BaseCommand):
                     created += was_created
         return created
 
-
+    def retire_subcategories(self):
+        retired = 0
+        for department_name, names in RETIRED_SUBCATEGORIES.items():
+            retired += Subcategory.objects.filter(
+                category__department__name=department_name,
+                name__in=names,
+                is_active=True,
+            ).update(is_active=False)
+        return retired
+    
     def handle(self, *args, **options):
         total_renamed = 0
 
@@ -380,6 +449,7 @@ class Command(BaseCommand):
                         **presentation,
                     },
                 )
+            
 
                 # Keep one parent Category for each department.
                 parent, _ = Category.objects.get_or_create(
@@ -387,7 +457,7 @@ class Command(BaseCommand):
                     name=department_name,
                     defaults={"description": ""},
                 )
-
+                total_retired = self.retire_subcategories()
                 # Step 1: rename existing rows BEFORE creating anything, so
                 # the create step below finds them under their new names
                 # and does not insert duplicates.
@@ -443,6 +513,7 @@ class Command(BaseCommand):
                 "Initial departments, categories, subcategories, "
                 "and campuses are configured. "
                 f"Subcategories renamed: {total_renamed}. "
-                f"Title options created: {titles_created}."
+                f"Title options created: {titles_created}. "
+                f"Subcategories retired: {total_retired}."
             )
         )
