@@ -280,7 +280,7 @@ def create_ticket_notification(user, ticket_number, title, category_name):
                 ),
                 ticket_number=ticket_number or "",
             )
-    except Exception:  # noqa: BLE001 - a notification must never fail a saved ticket
+    except Exception:  
         logger.exception(
             "The notification for ticket %s could not be saved.", ticket_number
         )
