@@ -34,16 +34,42 @@ ACTIVE_INCIDENT_STATUSES = {
     for value, _ in Incident.STATUS_CHOICES
     if value not in {"RESOLVED", "CLOSED"}
 }
-
-
 class CanManageSlaEscalations(BasePermission):
-    message = "Only a Department Supervisor can manage SLA escalations."
+    message = (
+        "Only supervisors, department heads and administrators can "
+        "manage SLA escalations."
+    )
 
     def has_permission(self, request, view):
         scope = get_queue_scope(request.user)
-        return scope is not None and scope[0].role == ROLE_SUPERVISOR
+        return scope is not None and scope[0].role in {
+            ROLE_SUPERVISOR,
+            ROLE_DEPARTMENT_HEAD,
+            ROLE_ADMINISTRATOR,
+        }
 
 
+def scoped_escalations(profile):
+    """Current-episode escalations of live, unresolved incidents that
+    the profile's role may see."""
+
+    escalations = IncidentSlaEscalation.objects.filter(
+        incident__deleted_at__isnull=True,
+        incident__status__in=ACTIVE_INCIDENT_STATUSES,
+        episode=F("incident__sla_escalation_episode"),
+    )
+    if profile.role == ROLE_SUPERVISOR:
+        return escalations.filter(
+            incident__campus_id=profile.campus_id,
+            incident__department_id=profile.department_id,
+        )
+    if profile.role == ROLE_DEPARTMENT_HEAD:
+        # Tier 3 is the Head's tier, across every campus of the department.
+        return escalations.filter(
+            incident__department_id=profile.department_id,
+            tier__gte=3,
+        )
+    return escalations  
 class SlaEscalationSerializer(serializers.ModelSerializer):
     incident_ticket_number = serializers.CharField(
         source="incident.ticket_number",
@@ -70,6 +96,11 @@ class SlaEscalationSerializer(serializers.ModelSerializer):
         read_only=True,
         allow_null=True,
     )
+    incident_campus = serializers.CharField(
+        source="incident.campus.name", read_only=True
+    )
+    note = serializers.CharField(source="reason", read_only=True)
+    escalated_by_name = serializers.SerializerMethodField()
 
     class Meta:
         model = IncidentSlaEscalation
@@ -86,12 +117,25 @@ class SlaEscalationSerializer(serializers.ModelSerializer):
             "sla_due_at",
             "incident_status",
             "acknowledged",
+            "incident_campus",
+            "note",
+            "escalated_by_name",
             "acknowledged_at",
             "acknowledged_by_id",
         ]
 
     def get_acknowledged(self, obj):
         return obj.acknowledged_at is not None
+
+    def get_escalated_by_name(self, obj):
+        user = obj.escalated_by
+        if user is None:
+            return ""
+        profile = getattr(user, "profile", None)
+        return (
+            (profile.full_name if profile is not None else "")
+            or user.get_username()
+        )
 
 
 class SlaEscalationPagination(PageNumberPagination):
@@ -124,14 +168,8 @@ class SlaEscalationQueueView(APIView):
     def get(self, request):
         profile, _ = get_queue_scope(request.user)
         escalations = (
-            IncidentSlaEscalation.objects.filter(
-                incident__campus_id=profile.campus_id,
-                incident__department_id=profile.department_id,
-                incident__deleted_at__isnull=True,
-                incident__status__in=ACTIVE_INCIDENT_STATUSES,
-                episode=F("incident__sla_escalation_episode"),
-            )
-            .select_related("incident", "acknowledged_by")
+            scoped_escalations(profile)
+            .select_related("incident", "incident__campus", "acknowledged_by")
             .order_by("-created_at", "-id")
         )
         paginator = SlaEscalationPagination()
@@ -163,14 +201,7 @@ class SlaEscalationAcknowledgeView(APIView):
     )
     def post(self, request, pk):
         profile, _ = get_queue_scope(request.user)
-        scoped = IncidentSlaEscalation.objects.filter(
-            pk=pk,
-            incident__campus_id=profile.campus_id,
-            incident__department_id=profile.department_id,
-            incident__deleted_at__isnull=True,
-            incident__status__in=ACTIVE_INCIDENT_STATUSES,
-            episode=F("incident__sla_escalation_episode"),
-        )
+        scoped = scoped_escalations(profile).filter(pk=pk)
         now = timezone.now()
         with transaction.atomic():
             acknowledged = scoped.filter(
