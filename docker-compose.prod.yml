@@ -39,6 +39,19 @@ services:
     restart: unless-stopped
     networks: [internal, ismp_net]
 
+    sla-evaluator:
+    build: .
+    container_name: ismp-sla-evaluator
+    command: python manage.py run_sla_evaluator --interval 60
+    env_file: .env
+    depends_on:
+      db:
+        condition: service_healthy
+      backend:
+        condition: service_started
+    restart: unless-stopped
+    networks: [internal]
+
 networks:
   internal:
   ismp_net:

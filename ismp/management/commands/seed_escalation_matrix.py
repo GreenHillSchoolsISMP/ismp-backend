@@ -1,8 +1,12 @@
-"""Seed the client's escalation matrix into the SLA targets.
+"""Seed the escalation rules into the SLA targets.
 
-Each row is (assign, tier2, tier3) in minutes since the ticket was raised.
-``assign`` is the Tier 1 "assigned within" time, stored as the unpicked wait.
-``None`` means the matrix gives no timed step for that tier.
+Three parts, all in minutes:
+
+* ``unpicked_wait_minutes``: how long a ticket may sit unpicked before Tier 2
+  is told. Baseline for every department: P1 30, P2 45, P3 and P4 24 hours.
+  Life-safety P1 departments keep the faster times from the client matrix.
+* ``tier2_elapsed_minutes`` / ``tier3_elapsed_minutes``: the client matrix
+  steps, counted from when the ticket was raised. Emergencies (P1, P2) only.
 
 A row is created only where the department has no target for the priority,
 and it copies the platform default target minutes, so the SLA clock does not
@@ -15,57 +19,35 @@ from django.db import transaction
 
 from ismp.models import Category, Department, SlaDefaultTarget, SLATarget
 
-STUDENT_AND_BOARDING = {
-    "P1": (15, 20, 45),
-    "P2": (30, 120, 240),
-    "P3": (None, 1440, None),
+PRIORITIES = ("P1", "P2", "P3", "P4")
+
+UNPICKED_BASELINE = {"P1": 30, "P2": 45, "P3": 1440, "P4": 1440}
+
+# Faster "assigned within" times for P1 where life safety is involved.
+FAST_P1_ASSIGN = {
+    "Security": 10,
+    "Transport": 5,
+    "Sickbay (Infirmary)": 5,
+    "Student Affairs": 15,
+    "Boarding & Pastoral": 15,
 }
 
-MATRIX = {
-    "ICT": {
-        "P1": (15, 45, 120),
-        "P2": (30, 120, 240),
-    },
-    "Facilities Management": {
-        "P1": (15, 30, 90),
-        "P2": (60, 180, 360),
-        "P3": (None, 2880, None),
-        "P4": (None, 2880, None),
-    },
-    "Security": {
-        "P1": (10, 15, 20),
-        "P2": (15, 60, 120),
-        "P3": (720, 1440, None),
-    },
-    "Transport": {
-        "P1": (5, 15, 30),
-        "P2": (30, 45, None),
-        "P3": (None, 1440, None),
-    },
+STUDENT_AND_BOARDING = {"P1": (20, 45), "P2": (120, 240)}
+ADMIN_AND_HR = {"P1": (30, 60), "P2": (30, None)}
+
+# (tier2, tier3) minutes since the ticket was raised. None = no timed step.
+ELAPSED = {
+    "ICT": {"P1": (45, 120), "P2": (120, 240)},
+    "Facilities Management": {"P1": (30, 90), "P2": (180, 360)},
+    "Security": {"P1": (15, 20), "P2": (60, 120)},
+    "Transport": {"P1": (15, 30), "P2": (45, None)},
     "Student Affairs": STUDENT_AND_BOARDING,
     "Boarding & Pastoral": STUDENT_AND_BOARDING,
-    "Sickbay (Infirmary)": {
-        "P1": (5, 10, 15),
-        "P2": (None, 120, None),
-        "P3": (None, 180, None),
-    },
-    "Kitchen & Catering": {
-        "P1": (None, 15, 30),
-        "P2": (None, 60, None),
-        "P3": (None, 30, None),
-    },
-    "Administration": {
-        "P1": (None, 30, 60),
-        "P2": (None, 30, None),
-    },
-    "HR": {
-        "P1": (None, 30, 60),
-        "P2": (None, 30, None),
-    },
-    "Marketing & Communication": {
-        "P1": (None, 15, 30),
-        "P2": (None, 120, None),
-    },
+    "Sickbay (Infirmary)": {"P1": (10, 15), "P2": (120, None)},
+    "Kitchen & Catering": {"P1": (15, 30), "P2": (60, None)},
+    "Administration": ADMIN_AND_HR,
+    "HR": ADMIN_AND_HR,
+    "Marketing & Communication": {"P1": (15, 30), "P2": (120, None)},
 }
 
 ESCALATION_FIELDS = (
@@ -77,13 +59,23 @@ ESCALATION_FIELDS = (
 )
 
 
+def rule_for(department_name, priority):
+    """Return (unpicked, tier2, tier3) minutes for a department and priority."""
+
+    unpicked = UNPICKED_BASELINE[priority]
+    if priority == "P1":
+        unpicked = FAST_P1_ASSIGN.get(department_name, unpicked)
+    tier2, tier3 = ELAPSED.get(department_name, {}).get(priority, (None, None))
+    return unpicked, tier2, tier3
+
+
 class Command(BaseCommand):
-    help = "Seed the client escalation matrix into the SLA targets."
+    help = "Seed the escalation rules into the SLA targets."
 
     def add_arguments(self, parser):
         parser.add_argument(
             "--priorities",
-            default="P1,P2,P3,P4",
+            default=",".join(PRIORITIES),
             help="Comma separated priorities to seed (default: all).",
         )
 
@@ -100,7 +92,7 @@ class Command(BaseCommand):
         created = updated = left_alone = 0
         problems = []
 
-        for department_name, rows in MATRIX.items():
+        for department_name in ELAPSED:
             department = Department.objects.filter(name=department_name).first()
             categories = (
                 list(Category.objects.filter(department=department))
@@ -108,13 +100,16 @@ class Command(BaseCommand):
                 else []
             )
             if not categories:
-                problems.append(f"No department or category for '{department_name}'.")
+                problems.append(
+                    f"No department or category for '{department_name}'."
+                )
                 continue
 
             for category in categories:
-                for priority, (assign, tier2, tier3) in rows.items():
+                for priority in PRIORITIES:
                     if priority not in wanted:
                         continue
+                    unpicked, tier2, tier3 = rule_for(department_name, priority)
                     target = SLATarget.objects.filter(
                         category=category, priority=priority
                     ).first()
@@ -139,7 +134,7 @@ class Command(BaseCommand):
                         left_alone += 1
                         continue
 
-                    target.unpicked_wait_minutes = assign
+                    target.unpicked_wait_minutes = unpicked
                     target.tier2_elapsed_minutes = tier2
                     target.tier3_elapsed_minutes = tier3
                     target.save()
@@ -150,7 +145,7 @@ class Command(BaseCommand):
 
         self.stdout.write(
             self.style.SUCCESS(
-                f"Escalation matrix ready: {created} created, "
+                f"Escalation rules ready: {created} created, "
                 f"{updated} updated, {left_alone} left as configured."
             )
         )
