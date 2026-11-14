@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core import mail
 from django.core.management import call_command
 from django.test import TestCase
 from django.urls import reverse
@@ -264,6 +265,232 @@ class SlaEscalationTests(APITestCase):
                 .values_list("user_id", flat=True)
             ),
             {administrator.pk},
+        )
+
+    def make_elapsed_target(self, **extra):
+        return SLATarget.objects.create(
+            category=self.category,
+            priority="P3",
+            target_minutes=1440,
+            tier2_elapsed_minutes=30,
+            tier3_elapsed_minutes=60,
+            **extra,
+        )
+
+    def make_elapsed_incident(self, started_minutes_ago, now, **overrides):
+        # Due far in the future, so only the matrix times can fire.
+        incident = self.make_incident(
+            sla_due_at=now + timedelta(days=2), **overrides
+        )
+        Incident.objects.filter(pk=incident.pk).update(
+            sla_clock_started_at=now - timedelta(minutes=started_minutes_ago),
+            sla_paused_seconds=0,
+        )
+        incident.refresh_from_db()
+        return incident
+
+    def test_matrix_tier2_fires_at_its_elapsed_time_and_not_before(self):
+        now = timezone.now()
+        self.make_elapsed_target()
+        incident = self.make_elapsed_incident(29, now)
+
+        self.run_check(now)
+        self.assertFalse(
+            incident.sla_escalations.filter(
+                event_type=IncidentSlaEscalation.EVENT_TIER2_ELAPSED
+            ).exists()
+        )
+
+        self.run_check(now + timedelta(minutes=1))
+        tier2 = incident.sla_escalations.get(
+            event_type=IncidentSlaEscalation.EVENT_TIER2_ELAPSED
+        )
+        self.assertEqual(tier2.tier, 2)
+        self.assertSetEqual(
+            set(
+                Notification.objects.filter(sla_escalation=tier2)
+                .values_list("user_id", flat=True)
+            ),
+            {self.supervisor.pk, self.other_supervisor.pk},
+        )
+
+    def test_automatic_escalation_emails_each_recipient_once(self):
+        now = timezone.now()
+        self.make_elapsed_target()
+        User.objects.filter(pk=self.supervisor.pk).update(
+            email="supervisor@example.com"
+        )
+        User.objects.filter(pk=self.other_supervisor.pk).update(
+            email="supervisor2@example.com"
+        )
+        incident = self.make_elapsed_incident(29, now)
+        mail.outbox.clear()
+
+        self.run_check(now + timedelta(minutes=1))
+
+        self.assertEqual(
+            sorted(message.to[0] for message in mail.outbox),
+            ["supervisor2@example.com", "supervisor@example.com"],
+        )
+        for message in mail.outbox:
+            self.assertIn(incident.ticket_number, message.subject)
+            self.assertIn("Tier 2", message.subject)
+
+        # A later evaluator run must not send them again.
+        self.run_check(now + timedelta(minutes=2))
+        self.assertEqual(len(mail.outbox), 2)
+
+    def test_mail_failure_never_stops_an_escalation(self):
+        now = timezone.now()
+        self.make_elapsed_target()
+        User.objects.filter(pk=self.supervisor.pk).update(
+            email="supervisor@example.com"
+        )
+        incident = self.make_elapsed_incident(29, now)
+
+        with patch(
+            "ismp.escalation_email.EmailMultiAlternatives.send",
+            side_effect=OSError("smtp down"),
+        ):
+            self.run_check(now + timedelta(minutes=1))
+
+        tier2 = incident.sla_escalations.get(
+            event_type=IncidentSlaEscalation.EVENT_TIER2_ELAPSED
+        )
+        self.assertIsNotNone(tier2.notifications_sent_at)
+        self.assertTrue(
+            Notification.objects.filter(
+                sla_escalation=tier2, user=self.supervisor
+            ).exists()
+        )
+
+    def test_matrix_tier3_notifies_department_heads_and_administrators(self):
+        now = timezone.now()
+        self.make_elapsed_target()
+        head = make_user(
+            "sla.head", "Department Head", self.campus, self.department
+        )
+        make_user(
+            "sla.head.other",
+            "Department Head",
+            self.other_campus,
+            self.other_department,
+        )
+        administrator = make_user("sla.admin.elapsed", "Administrator")
+        incident = self.make_elapsed_incident(59, now)
+
+        self.run_check(now + timedelta(minutes=1))
+
+        tier3 = incident.sla_escalations.get(
+            event_type=IncidentSlaEscalation.EVENT_TIER3_ELAPSED
+        )
+        self.assertEqual(tier3.tier, 3)
+        self.assertSetEqual(
+            set(
+                Notification.objects.filter(sla_escalation=tier3)
+                .values_list("user_id", flat=True)
+            ),
+            {head.pk, administrator.pk},
+        )
+
+    def test_matrix_events_are_created_only_once(self):
+        now = timezone.now()
+        self.make_elapsed_target()
+        incident = self.make_elapsed_incident(40, now)
+
+        self.run_check(now)
+        self.run_check(now + timedelta(minutes=5))
+
+        self.assertEqual(
+            incident.sla_escalations.filter(
+                event_type=IncidentSlaEscalation.EVENT_TIER2_ELAPSED
+            ).count(),
+            1,
+        )
+
+    def test_matrix_times_replace_the_after_breach_tiers(self):
+        now = timezone.now()
+        self.make_elapsed_target(
+            tier2_wait_minutes=10, tier3_wait_minutes=20
+        )
+        incident = self.make_incident(sla_due_at=now - timedelta(hours=1))
+        Incident.objects.filter(pk=incident.pk).update(
+            sla_clock_started_at=now - timedelta(minutes=5),
+            sla_paused_seconds=0,
+        )
+
+        self.run_check(now)
+        breach = incident.sla_escalations.get(
+            event_type=IncidentSlaEscalation.EVENT_BREACHED
+        )
+        self.run_check(breach.created_at + timedelta(minutes=25))
+
+        self.assertFalse(
+            incident.sla_escalations.filter(
+                event_type__in=[
+                    IncidentSlaEscalation.EVENT_TIER2_OVERDUE,
+                    IncidentSlaEscalation.EVENT_TIER3_OVERDUE,
+                ]
+            ).exists()
+        )
+
+    def test_matrix_clock_does_not_count_paused_time(self):
+        now = timezone.now()
+        self.make_elapsed_target()
+        incident = self.make_elapsed_incident(45, now)
+        # 30 of those 45 minutes were spent on hold.
+        Incident.objects.filter(pk=incident.pk).update(
+            sla_paused_seconds=1800
+        )
+
+        self.run_check(now)
+        self.assertFalse(
+            incident.sla_escalations.filter(
+                event_type=IncidentSlaEscalation.EVENT_TIER2_ELAPSED
+            ).exists()
+        )
+
+        self.run_check(now + timedelta(minutes=15))
+        self.assertTrue(
+            incident.sla_escalations.filter(
+                event_type=IncidentSlaEscalation.EVENT_TIER2_ELAPSED
+            ).exists()
+        )
+
+    def test_matrix_escalation_waits_while_the_ticket_is_paused(self):
+        now = timezone.now()
+        self.make_elapsed_target()
+        incident = self.make_elapsed_incident(90, now)
+        Incident.objects.filter(pk=incident.pk).update(
+            sla_paused_at=now - timedelta(minutes=1)
+        )
+
+        self.run_check(now)
+
+        self.assertFalse(
+            incident.sla_escalations.filter(
+                event_type__in=[
+                    IncidentSlaEscalation.EVENT_TIER2_ELAPSED,
+                    IncidentSlaEscalation.EVENT_TIER3_ELAPSED,
+                ]
+            ).exists()
+        )
+
+    def test_matrix_escalation_stops_once_the_ticket_is_resolved(self):
+        now = timezone.now()
+        self.make_elapsed_target()
+        incident = self.make_elapsed_incident(90, now)
+        Incident.objects.filter(pk=incident.pk).update(status="RESOLVED")
+
+        self.run_check(now)
+
+        self.assertFalse(
+            incident.sla_escalations.filter(
+                event_type__in=[
+                    IncidentSlaEscalation.EVENT_TIER2_ELAPSED,
+                    IncidentSlaEscalation.EVENT_TIER3_ELAPSED,
+                ]
+            ).exists()
         )
 
     def test_reassignment_preserves_breach_anchor_without_duplicate_breach(self):

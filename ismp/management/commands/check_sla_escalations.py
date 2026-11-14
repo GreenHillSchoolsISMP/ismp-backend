@@ -8,7 +8,12 @@ from django.db.models import F, Q
 from django.utils import timezone
 
 from ismp.accounts import create_sla_escalation_notification
-from ismp.campus_queue import ROLE_ADMINISTRATOR, ROLE_SUPERVISOR
+from ismp.campus_queue import (
+    ROLE_ADMINISTRATOR,
+    ROLE_DEPARTMENT_HEAD,
+    ROLE_SUPERVISOR,
+)
+from ismp.escalation_email import send_escalation_email
 from ismp.models import (
     Incident,
     IncidentSlaEscalation,
@@ -18,6 +23,8 @@ from ismp.models import (
 from ismp.sla_thresholds import (
     at_risk_window,
     at_risk_windows,
+    elapsed_since,
+    elapsed_waits,
     escalation_waits,
     remaining_time,
 )
@@ -64,10 +71,26 @@ def tier_recipients(event):
     """Return active recipients for the event's management tier."""
 
     incident = event.incident
+    if event.event_type == IncidentSlaEscalation.EVENT_TIER3_ELAPSED:
+        # Matrix Tier 3: the department's heads. Administrators are kept on
+        # the list so they still see everything they saw before.
+        user_ids = UserProfile.objects.filter(
+            Q(role=ROLE_ADMINISTRATOR)
+            | Q(
+                role=ROLE_DEPARTMENT_HEAD,
+                department_id=incident.department_id,
+            )
+        ).values_list("user_id", flat=True)
+        return list(
+            get_user_model()
+            .objects.filter(pk__in=user_ids, is_active=True)
+            .order_by("pk")
+        )
     if event.event_type == IncidentSlaEscalation.EVENT_TIER3_OVERDUE:
         profile_filter = {"role": ROLE_ADMINISTRATOR}
     elif event.event_type in {
         IncidentSlaEscalation.EVENT_TIER2_OVERDUE,
+        IncidentSlaEscalation.EVENT_TIER2_ELAPSED,
         IncidentSlaEscalation.EVENT_UNPICKED,
     }:
         profile_filter = {
@@ -88,7 +111,9 @@ def tier_recipients(event):
     )
 
 
-def escalation_event_is_current(event, incident, now, windows, waits):
+def escalation_event_is_current(
+    event, incident, now, windows, waits, elapsed=None
+):
     """Recheck event eligibility while holding the Incident row lock."""
 
     if (
@@ -114,6 +139,25 @@ def escalation_event_is_current(event, incident, now, windows, waits):
             and now
             >= incident.unpicked_since
             + timedelta(minutes=unpicked_minutes)
+        )
+
+    if event.event_type in {
+        IncidentSlaEscalation.EVENT_TIER2_ELAPSED,
+        IncidentSlaEscalation.EVENT_TIER3_ELAPSED,
+    }:
+        tier2_elapsed, tier3_elapsed = (elapsed or {}).get(
+            (incident.category_id, incident.priority),
+            (None, None),
+        )
+        minutes = (
+            tier2_elapsed
+            if event.event_type == IncidentSlaEscalation.EVENT_TIER2_ELAPSED
+            else tier3_elapsed
+        )
+        return (
+            incident.sla_paused_at is None
+            and minutes is not None
+            and now >= elapsed_since(incident) + timedelta(minutes=minutes)
         )
 
     if incident.sla_due_at is None:
@@ -172,6 +216,7 @@ class Command(BaseCommand):
         now = timezone.now()
         windows = at_risk_windows()
         waits = escalation_waits()
+        elapsed = elapsed_waits()
 
         active_statuses = {
             value
@@ -184,6 +229,8 @@ class Command(BaseCommand):
             IncidentSlaEscalation.EVENT_TIER2_OVERDUE: 0,
             IncidentSlaEscalation.EVENT_TIER3_OVERDUE: 0,
             IncidentSlaEscalation.EVENT_UNPICKED: 0,
+            IncidentSlaEscalation.EVENT_TIER2_ELAPSED: 0,
+            IncidentSlaEscalation.EVENT_TIER3_ELAPSED: 0,
         }
         incident_ids = list(
             Incident.objects.filter(
@@ -222,6 +269,18 @@ class Command(BaseCommand):
                         (incident.category_id, incident.priority),
                         (None, None, None),
                     )
+                    tier2_elapsed, tier3_elapsed = elapsed.get(
+                        (incident.category_id, incident.priority),
+                        (None, None),
+                    )
+                    uses_elapsed = (
+                        tier2_elapsed is not None or tier3_elapsed is not None
+                    )
+                    if uses_elapsed:
+                        # The client matrix times replace the older
+                        # "after the breach" tiers for this target.
+                        tier2_minutes = None
+                        tier3_minutes = None
 
                     remaining = remaining_time(incident, now)
                     if remaining is not None:
@@ -377,6 +436,36 @@ class Command(BaseCommand):
                             events_created[
                                 IncidentSlaEscalation.EVENT_UNPICKED
                             ] += 1
+
+                    if uses_elapsed:
+                        started = elapsed_since(incident)
+                        for event_type, minutes, tier in (
+                            (
+                                IncidentSlaEscalation.EVENT_TIER2_ELAPSED,
+                                tier2_elapsed,
+                                2,
+                            ),
+                            (
+                                IncidentSlaEscalation.EVENT_TIER3_ELAPSED,
+                                tier3_elapsed,
+                                3,
+                            ),
+                        ):
+                            if minutes is None or now < started + timedelta(
+                                minutes=minutes
+                            ):
+                                continue
+                            _, created = (
+                                IncidentSlaEscalation.objects.get_or_create(
+                                    incident=incident,
+                                    episode=incident.sla_escalation_episode,
+                                    event_type=event_type,
+                                    tier=tier,
+                                    unpicked_episode=1,
+                                )
+                            )
+                            if created:
+                                events_created[event_type] += 1
             except Exception:
                 errors += 1
                 logger.exception(
@@ -443,7 +532,7 @@ class Command(BaseCommand):
                         event is None
                         or event.incident_id != incident.pk
                         or not escalation_event_is_current(
-                            event, incident, now, windows, waits
+                            event, incident, now, windows, waits, elapsed
                         )
                     ):
                         continue
@@ -478,6 +567,8 @@ class Command(BaseCommand):
                     ).update(notifications_sent_at=now)
                 notifications_attempted += event_notifications_attempted
                 notifications_created += event_notifications_created
+                for recipient in recipients:
+                    send_escalation_email(recipient, event)
             except Exception:
                 notifications_attempted += event_notifications_attempted
                 errors += 1
@@ -508,4 +599,11 @@ class Command(BaseCommand):
             f"notifications_attempted={notifications_attempted}, "
             f"notifications_created={notifications_created}, "
             f"errors={errors}"
+        )
+        self.stdout.write(
+            "Matrix escalation events created: "
+            f"tier2_elapsed="
+            f"{events_created[IncidentSlaEscalation.EVENT_TIER2_ELAPSED]}, "
+            f"tier3_elapsed="
+            f"{events_created[IncidentSlaEscalation.EVENT_TIER3_ELAPSED]}"
         )

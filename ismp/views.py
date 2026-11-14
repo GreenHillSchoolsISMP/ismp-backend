@@ -64,6 +64,7 @@ from ismp.oidc_auth import (
     ISMPBearerRequired,
     ISMPStaffWriteRequired,
 )
+from ismp.outbreak import check_outbreak
 from ismp.public_tracking import public_progress, public_title
 from ismp.report_email import send_report_confirmation
 from ismp.serializers import IncidentTitleOptionSerializer, ServiceTitleOptionSerializer
@@ -808,6 +809,10 @@ class IncidentSubmissionView(APIView):
             consent_at=timezone.now() if consent_given else None,
         )
         auto_assign(KIND_INCIDENT, incident)
+        try:
+            check_outbreak(incident)
+        except Exception:
+            logger.exception("Outbreak rule failed for %s", incident.pk)
 
         # Create a notification for the incident reporter.
         notification_owner = (

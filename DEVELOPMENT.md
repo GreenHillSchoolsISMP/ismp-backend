@@ -54,13 +54,12 @@ If the requested key does not exist, the endpoint returns HTTP `404` with this r
 
 ### Department FAQs
 
-Department FAQ content is maintained in `ismp/help_content.py` in the `DEPARTMENT_FAQS` dictionary.
-
-The current FAQ collections cover ICT, Facilities, Security, Transport, Student Affairs, Administration, HR, Marketing & Communication, and Boarding & Pastoral.
-
-The helper function `get_department_faqs()` returns all department FAQs, while `get_department_faqs(department)` returns the FAQs for a specified department. An unknown department returns `None`.
-
-**Note:** The department FAQ data currently has no dedicated API endpoint. The functions provide access to the content within the backend.
+Department FAQs are stored in the database (`DepartmentFaq`) and seeded with
+`python manage.py seed_department_faqs`. The seed covers all eleven
+departments and never overwrites an existing question. Any signed-in staff
+member can read them through the FAQ endpoint. Only administrators can add,
+edit or delete them, through `faq-admin/` and `faq-admin/<id>/`. Deleting is a
+soft delete (`is_active=false`).
 
 ### Maintaining help content
 
@@ -251,9 +250,9 @@ Run this command periodically from the deployment platform's scheduler,
 using the same application image and database environment as the web process.
 A five-minute interval is recommended; escalation occurs on the first run at
 or after the configured wait expires, so actual delivery can lag by up to one
-scheduler interval plus job runtime. The current Docker Compose and CI
-configurations do not configure a recurring scheduler; production deployment
-must provide one.
+scheduler interval plus job runtime. `docker-compose.prod.yml` runs the
+evaluator as the `sla-evaluator` service. Local Docker Compose and CI do not,
+so run it manually when testing.
 
 If the platform has no scheduler, run the evaluator as a long-lived process
 instead. It runs `check_sla_escalations` every five minutes by default and keeps
@@ -267,7 +266,8 @@ python manage.py run_sla_evaluator --interval 60
 Use `--max-runs N` to stop after N checks, for example when testing. One
 evaluator process per environment is enough.
 
-Department Supervisors can list active escalation events with
+Supervisors, Department Heads and administrators can list active escalation
+events (the scope depends on the role, see below) with
 `GET /api/v1/technician/sla-escalations/` and acknowledge an event with
 `POST /api/v1/technician/sla-escalations/<id>/acknowledge/`. Reassign tickets
 through the existing `POST /api/v1/technician/tickets/<ticket_number>/reassign/`
@@ -312,6 +312,10 @@ queue items return null and an empty array for these Incident-only fields.
 `notifications_sent_at` for active queue events. The frontend should render
 these backend values directly rather than recalculating escalation status or
 storing an authoritative tier/history in local storage.
+
+Escalation events can also be `MANUAL_TIER2` or `MANUAL_TIER3`. The
+`sla-escalations` list now returns `incident_campus`, `note` (the reason a
+person typed, empty for automatic events) and `escalated_by_name`.
 
 ## Ticket progress timeline
 
@@ -415,6 +419,105 @@ Review the relevant GitHub Actions results before merging.
 
 The backend includes category and subcategory retrieval, incident submission and retrieval, ticket tracking, service requests, and help-content retrieval.
 
-The department FAQs are currently available through backend helper functions rather than a dedicated API endpoint.
-
 Authentication, authorization, and production deployment configuration must be reviewed and completed as the project evolves. The Docker image currently uses Django's development server, so it should not be treated as a production deployment configuration.
+
+## Escalation matrix and manual escalation
+
+### Tiers
+
+| Tier | Who | Gets it when |
+|------|-----|--------------|
+| 1 | The assigned resolver | The ticket is raised. |
+| 2 | Department Supervisors of the ticket's campus and department | Automatic rules below, or a manual escalation by an officer. |
+| 3 | The department's Department Head and Administrators | Automatic rules below, or a manual escalation by a supervisor. |
+
+There is no Tier 4: Tier 3 is the executive level.
+
+### How an escalation is triggered
+
+1. **Elapsed time (P1 and P2).** Each department's matrix row has
+   `tier2_elapsed_minutes` and `tier3_elapsed_minutes`. They are measured in
+   clock time since the SLA clock started, minus any paused time. When a
+   target has these set, the older after-breach tiers are suppressed for it.
+2. **Unpicked tickets.** A ticket nobody has picked up escalates to Tier 2
+   after 30 minutes (P1), 45 minutes (P2), or 24 hours (P3 and P4).
+3. **Near the deadline.** An unresolved ticket nearing its SLA deadline
+   raises the at-risk and breached events.
+4. **Manually.** `POST /api/v1/technician/tickets/<ticket_number>/escalate/`
+   with `{"reason": "..."}`. Officers escalate to Tier 2, supervisors to
+   Tier 3, and administrators choose with `"tier": 2 or 3`. The reason is
+   required. Resolved and closed tickets are refused, and the same tier cannot
+   be used twice in one episode. Manual escalations are separate events
+   (`MANUAL_TIER2`, `MANUAL_TIER3`), so they never block the automatic ones.
+
+Resolution targets use working time on the school calendar. Elapsed-time
+escalation steps and the unpicked rule use clock time.
+
+### Who sees the escalation queue
+
+`GET /api/v1/technician/sla-escalations/` and its `acknowledge/` action:
+
+- Department Supervisor: own campus and department, all tiers.
+- Department Head: own department, every campus, Tier 3 only.
+- Administrator: everything.
+- Officers and other roles: refused.
+
+Every new escalation event writes one audit entry and one in-app notification
+per recipient. Notifications are in-app only for now; escalation emails are
+not sent yet.
+
+### Seeding the matrix
+
+`python manage.py seed_escalation_matrix` creates or fills the matrix rows for
+every department. It is idempotent and never overwrites a row that already has
+any escalation field set, so values changed by an administrator are kept. It
+runs on deploy (`build.sh` and `docker-compose.prod.yml`). The per-department
+values live in `ismp/management/commands/seed_escalation_matrix.py`, which is
+the source of truth. Thresholds are per department and priority, not per
+subcategory.
+
+### Escalation emails
+
+Every recipient of an in-app escalation alert is also emailed
+(`ismp/escalation_email.py`), in the same style as the public confirmation
+email. The email shows the ticket number, title, priority, department,
+campus, status, SLA deadline, why it escalated (or who escalated it and what
+they wrote) and a button to the escalation queue. It never includes the report
+description. Each person is emailed at most once per escalation
+(`EscalationEmailLog`); a failed send is logged and never stops the
+escalation. Automatic escalations send from the evaluator, manual ones in the
+background after the escalation is saved.
+
+Settings: `ISMP_ESCALATION_EMAILS` (default on), `ISMP_STAFF_ESCALATIONS_PATH`
+(default `/sla-escalations`) and `ISMP_PUBLIC_URL`, which must be the real
+frontend address in production or the links point to localhost. Mail also
+needs the usual `EMAIL_HOST`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD` and
+`DEFAULT_FROM_EMAIL`; without `EMAIL_HOST` emails only print to the console.
+
+### The evaluator
+
+Escalations only fire while the evaluator runs:
+
+```bash
+python manage.py run_sla_evaluator --interval 60
+```
+
+In production this is the `sla-evaluator` service in
+`docker-compose.prod.yml`. Without it no automatic escalation happens.
+
+### Gastroenteritis rule
+
+`ismp/outbreak.py`. When 3 or more Sickbay reports of vomiting, diarrhoea or
+suspected food poisoning arrive for the same campus within 2 hours, the system
+creates a P1 ticket under Kitchen & Catering, Food Safety & Hazards and a P1
+ticket under Facilities Management, Water Quality Testing, and records an
+`OutbreakAlert`. Reports count when their title is the dedicated Sickbay title
+or, for free-text titles, contains a gastro keyword. After an alert, the same
+campus is quiet for 24 hours. The rule runs after a report is saved and can
+never stop a report from being saved.
+
+### Priority changes in the catalogue
+
+Crime Scene Management (Security) is P2 with "8 working hours". The seed
+updates an existing P3 row to this once and leaves later manual edits alone
+(`PRIORITY_CHANGES` in `seed_initial_configuration.py`).

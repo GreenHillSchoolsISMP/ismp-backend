@@ -131,6 +131,14 @@ INCIDENT_TITLE_DEFAULTS = {
         "CCTV review for a lost wallet, books or uniform",
         "Parking-lot vehicle scrape",
     ],
+    "Water Quality Testing": [
+        "Water testing after a suspected food-poisoning cluster",
+        "Drinking water quality check",
+        "Kitchen water supply sample for testing",
+        "Borehole or storage tank water testing",
+        "Suspected contaminated water in dormitory taps",
+        "Water source inspection and sampling",
+    ],
     # Transport
     "Active Transit Breakdown": [
         "School bus breakdown with students on route",
@@ -393,6 +401,7 @@ INCIDENT_TITLE_DEFAULTS = {
         "Dressing change",
         "Routine bed-rest monitoring",
         "Minor cut or bruise",
+        "Vomiting, diarrhoea or suspected food poisoning",
     ],
     "Medical Records & Equipment Checks": [
         "Discrepant medical log entry",

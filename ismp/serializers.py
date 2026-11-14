@@ -1165,6 +1165,8 @@ class SLATargetSerializer(serializers.ModelSerializer):
             "tier2_wait_minutes",
             "tier3_wait_minutes",
             "unpicked_wait_minutes",
+            "tier2_elapsed_minutes",
+            "tier3_elapsed_minutes",
             "is_active",
             "created_at",
             "updated_at",
@@ -1203,6 +1205,12 @@ class SLATargetSerializer(serializers.ModelSerializer):
 
     def validate_unpicked_wait_minutes(self, value):
         return self._validate_positive_wait(value, "unpicked_wait_minutes")
+
+    def validate_tier2_elapsed_minutes(self, value):
+        return self._validate_positive_wait(value, "tier2_elapsed_minutes")
+
+    def validate_tier3_elapsed_minutes(self, value):
+        return self._validate_positive_wait(value, "tier3_elapsed_minutes")
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -1249,4 +1257,30 @@ class SLATargetSerializer(serializers.ModelSerializer):
                     )
                 }
             )
+        tier2_elapsed = attrs.get(
+            "tier2_elapsed_minutes",
+            getattr(self.instance, "tier2_elapsed_minutes", None),
+        )
+        tier3_elapsed = attrs.get(
+            "tier3_elapsed_minutes",
+            getattr(self.instance, "tier3_elapsed_minutes", None),
+        )
+        if tier3_elapsed is not None:
+            if tier2_elapsed is None:
+                raise serializers.ValidationError(
+                    {
+                        "tier2_elapsed_minutes": (
+                            "Configure Tier 2 before enabling Tier 3."
+                        )
+                    }
+                )
+            if tier3_elapsed <= tier2_elapsed:
+                raise serializers.ValidationError(
+                    {
+                        "tier3_elapsed_minutes": (
+                            "Tier 3 must come after Tier 2, so it needs "
+                            "more minutes."
+                        )
+                    }
+                )
         return attrs

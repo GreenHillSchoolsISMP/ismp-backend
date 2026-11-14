@@ -430,12 +430,20 @@ class IncidentSlaEscalation(models.Model):
     EVENT_TIER2_OVERDUE = "TIER2_OVERDUE"
     EVENT_TIER3_OVERDUE = "TIER3_OVERDUE"
     EVENT_UNPICKED = "UNPICKED"
+    EVENT_TIER2_ELAPSED = "TIER2_ELAPSED"
+    EVENT_TIER3_ELAPSED = "TIER3_ELAPSED"
+    EVENT_MANUAL_TIER2 = "MANUAL_TIER2"
+    EVENT_MANUAL_TIER3 = "MANUAL_TIER3"
     EVENT_CHOICES = (
         (EVENT_AT_RISK, "At risk"),
         (EVENT_BREACHED, "Breached"),
         (EVENT_TIER2_OVERDUE, "Tier 2 overdue"),
         (EVENT_TIER3_OVERDUE, "Tier 3 overdue"),
         (EVENT_UNPICKED, "Unpicked assignment"),
+        (EVENT_TIER2_ELAPSED, "Tier 2 escalation"),
+        (EVENT_TIER3_ELAPSED, "Tier 3 escalation"),
+        (EVENT_MANUAL_TIER2, "Escalated to Tier 2 manually"),
+        (EVENT_MANUAL_TIER3, "Escalated to Tier 3 manually"),
     )
 
     incident = models.ForeignKey(
@@ -457,6 +465,14 @@ class IncidentSlaEscalation(models.Model):
         blank=True,
     )
     notifications_sent_at = models.DateTimeField(null=True, blank=True)
+    reason = models.TextField(blank=True)
+    escalated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="manual_sla_escalations",
+        null=True,
+        blank=True,
+    )
 
     class Meta:
         ordering = ["-created_at", "-id"]
@@ -480,6 +496,10 @@ class IncidentSlaEscalation(models.Model):
             self.EVENT_TIER2_OVERDUE: 2,
             self.EVENT_TIER3_OVERDUE: 3,
             self.EVENT_UNPICKED: 2,
+            self.EVENT_TIER2_ELAPSED: 2,
+            self.EVENT_TIER3_ELAPSED: 3,
+            self.EVENT_MANUAL_TIER2: 2,
+            self.EVENT_MANUAL_TIER3: 3,
         }[self.event_type]
         super().save(*args, **kwargs)
 
@@ -1611,6 +1631,10 @@ class SLATarget(models.Model):
     at_risk_minutes = models.PositiveIntegerField(null=True, blank=True)
     tier2_wait_minutes = models.PositiveIntegerField(null=True, blank=True)
     tier3_wait_minutes = models.PositiveIntegerField(null=True, blank=True)
+        # Client escalation matrix: minutes since the ticket was raised (not
+    # since the breach). Null means the older after-breach tiers apply.
+    tier2_elapsed_minutes = models.PositiveIntegerField(null=True, blank=True)
+    tier3_elapsed_minutes = models.PositiveIntegerField(null=True, blank=True)
     unpicked_wait_minutes = models.PositiveIntegerField(
         null=True, blank=True
     )
@@ -1910,15 +1934,70 @@ def audit_sla_escalation(sender, instance, created, raw=False, **kwargs):
     # Imported here because ismp.audit imports this module.
     from ismp.audit import record_audit
 
+    manual = instance.escalated_by_id is not None
     record_audit(
         "incident",
         instance.incident,
-        None,
+        instance.escalated_by if manual else None,
         TicketAuditEntry.ACTION_SLA_ESCALATED,
         field="sla_escalation",
         new_value=instance.get_event_type_display(),
         reason=(
-            f"{instance.event_type} escalation #{instance.pk}, "
-            f"episode {instance.episode}, tier {instance.tier}"
+            instance.reason
+            if manual
+            else (
+                f"{instance.event_type} escalation #{instance.pk}, "
+                f"episode {instance.episode}, tier {instance.tier}"
+            )
         ),
     )
+class OutbreakAlert(models.Model):
+    """One automatic gastroenteritis alert for a campus."""
+
+    campus = models.ForeignKey(
+        Campus, on_delete=models.PROTECT, related_name="outbreak_alerts"
+    )
+    case_count = models.PositiveSmallIntegerField()
+    sickbay_incidents = models.ManyToManyField(
+        Incident, related_name="outbreak_alerts", blank=True
+    )
+    kitchen_incident = models.ForeignKey(
+        Incident, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="+",
+    )
+    facilities_incident = models.ForeignKey(
+        Incident, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="+",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+class EscalationEmailLog(models.Model):
+    """One row per escalation and recipient, so nobody is emailed twice.
+
+    ``sent`` says whether the mail server accepted the message. A row with
+    ``sent=False`` is retried while the escalation is still pending.
+    """
+
+    escalation = models.ForeignKey(
+        IncidentSlaEscalation,
+        on_delete=models.CASCADE,
+        related_name="emails",
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="escalation_emails",
+    )
+    sent = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["escalation", "user"],
+                name="unique_escalation_email_per_user",
+            )
+        ]
