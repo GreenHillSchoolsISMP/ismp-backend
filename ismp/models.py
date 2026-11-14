@@ -1932,3 +1932,26 @@ def audit_sla_escalation(sender, instance, created, raw=False, **kwargs):
             f"episode {instance.episode}, tier {instance.tier}"
         ),
     )
+
+class OutbreakAlert(models.Model):
+    """One automatic gastroenteritis alert for a campus."""
+
+    campus = models.ForeignKey(
+        Campus, on_delete=models.PROTECT, related_name="outbreak_alerts"
+    )
+    case_count = models.PositiveSmallIntegerField()
+    sickbay_incidents = models.ManyToManyField(
+        Incident, related_name="outbreak_alerts", blank=True
+    )
+    kitchen_incident = models.ForeignKey(
+        Incident, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="+",
+    )
+    facilities_incident = models.ForeignKey(
+        Incident, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="+",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]

@@ -82,7 +82,7 @@ def test_initial_subcategories_have_correct_priority_and_sla(
             "Active Safety Breach": ("P1", "Immediate (< 1 hour)"),
             "Electronic Access Failure": ("P2", "2–4 hours"),
             "Parking Management": ("P2", "2–4 hours"),
-            "Crime Scene Management": ("P3", "24 hours"),
+            "Crime Scene Management": ("P2", "8 working hours"),
         },
         "Transport": {
             "Active Transit Breakdown": ("P1", "Immediate (< 1 hour)"),

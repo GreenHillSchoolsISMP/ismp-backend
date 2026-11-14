@@ -32,6 +32,7 @@ INITIAL_CONFIGURATION = {
     "Facilities Management": {
         "Utilities": [
             ("Critical Utility Breakdown", "P1", "2–4 hours"),
+            ("Water Quality Testing", "P1", "2–4 hours"),
         ],
         "Health & Safety": [
             ("Health & Structural Hazard", "P2", "6–8 hours"),
@@ -50,7 +51,7 @@ INITIAL_CONFIGURATION = {
     "Security": {
         "Safety & Emergencies": [
             ("Active Safety Breach", "P1", "Immediate (< 1 hour)"),
-            ("Crime Scene Management", "P3", "24 hours"),
+            ("Crime Scene Management", "P2", "8 working hours"),
         ],
         "Access Control": [
             ("Electronic Access Failure", "P2", "2–4 hours"),
@@ -361,6 +362,10 @@ DEPARTMENT_PRESENTATION = {
 RETIRED_SUBCATEGORIES = {
     "ICT": ["Access/Software Provisioning"],
 }
+PRIORITY_CHANGES = [
+    # (department, subcategory, old priority, new priority, new sla text)
+    ("Security", "Crime Scene Management", "P3", "P2", "8 working hours"),
+]
 class Command(BaseCommand):
     help = (
         "Seed initial Greenhill departments, categories, "
@@ -432,7 +437,16 @@ class Command(BaseCommand):
                 is_active=True,
             ).update(is_active=False)
         return retired
-    
+
+    def apply_priority_changes(self):
+        changed = 0
+        for department_name, name, old, new, sla in PRIORITY_CHANGES:
+            changed += Subcategory.objects.filter(
+                category__department__name=department_name,
+                name=name,
+                priority=old,
+            ).update(priority=new, sla=sla)
+        return changed
     def handle(self, *args, **options):
         total_renamed = 0
 
@@ -506,6 +520,7 @@ class Command(BaseCommand):
                         "location": campus_data["location"],
                     },
                 )
+            self.apply_priority_changes()
             titles_created = self.seed_title_options()
 
         self.stdout.write(
