@@ -432,6 +432,8 @@ class IncidentSlaEscalation(models.Model):
     EVENT_UNPICKED = "UNPICKED"
     EVENT_TIER2_ELAPSED = "TIER2_ELAPSED"
     EVENT_TIER3_ELAPSED = "TIER3_ELAPSED"
+    EVENT_MANUAL_TIER2 = "MANUAL_TIER2"
+    EVENT_MANUAL_TIER3 = "MANUAL_TIER3"
     EVENT_CHOICES = (
         (EVENT_AT_RISK, "At risk"),
         (EVENT_BREACHED, "Breached"),
@@ -440,6 +442,8 @@ class IncidentSlaEscalation(models.Model):
         (EVENT_UNPICKED, "Unpicked assignment"),
         (EVENT_TIER2_ELAPSED, "Tier 2 escalation"),
         (EVENT_TIER3_ELAPSED, "Tier 3 escalation"),
+        (EVENT_MANUAL_TIER2, "Escalated to Tier 2 manually"),
+        (EVENT_MANUAL_TIER3, "Escalated to Tier 3 manually"),
     )
 
     incident = models.ForeignKey(
@@ -461,6 +465,14 @@ class IncidentSlaEscalation(models.Model):
         blank=True,
     )
     notifications_sent_at = models.DateTimeField(null=True, blank=True)
+    reason = models.TextField(blank=True)
+    escalated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="manual_sla_escalations",
+        null=True,
+        blank=True,
+    )
 
     class Meta:
         ordering = ["-created_at", "-id"]
@@ -486,6 +498,8 @@ class IncidentSlaEscalation(models.Model):
             self.EVENT_UNPICKED: 2,
             self.EVENT_TIER2_ELAPSED: 2,
             self.EVENT_TIER3_ELAPSED: 3,
+            self.EVENT_MANUAL_TIER2: 2,
+            self.EVENT_MANUAL_TIER3: 3,
         }[self.event_type]
         super().save(*args, **kwargs)
 
@@ -1920,19 +1934,23 @@ def audit_sla_escalation(sender, instance, created, raw=False, **kwargs):
     # Imported here because ismp.audit imports this module.
     from ismp.audit import record_audit
 
+    manual = instance.escalated_by_id is not None
     record_audit(
         "incident",
         instance.incident,
-        None,
+        instance.escalated_by if manual else None,
         TicketAuditEntry.ACTION_SLA_ESCALATED,
         field="sla_escalation",
         new_value=instance.get_event_type_display(),
         reason=(
-            f"{instance.event_type} escalation #{instance.pk}, "
-            f"episode {instance.episode}, tier {instance.tier}"
+            instance.reason
+            if manual
+            else (
+                f"{instance.event_type} escalation #{instance.pk}, "
+                f"episode {instance.episode}, tier {instance.tier}"
+            )
         ),
     )
-
 class OutbreakAlert(models.Model):
     """One automatic gastroenteritis alert for a campus."""
 

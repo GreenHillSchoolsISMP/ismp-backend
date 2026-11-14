@@ -39,6 +39,7 @@ from ismp.sla_config_api import (
     SlaWorkingHoursView,
 )
 from ismp.sla_escalations import (
+    EscalateTicketView,
     SlaEscalationAcknowledgeView,
     SlaEscalationQueueView,
 )
@@ -409,6 +410,11 @@ urlpatterns = [
         "technician/queue/",
         CampusQueueView.as_view(),
         name="campus-queue"),
+        path(
+        "technician/tickets/<str:ticket_number>/escalate/",
+        EscalateTicketView.as_view(),
+        name="ticket-escalate",
+    ),
     path(
         "technician/queue/summary/",
         QueueSummaryView.as_view(),

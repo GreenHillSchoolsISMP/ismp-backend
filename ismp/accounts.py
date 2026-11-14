@@ -377,13 +377,26 @@ def create_sla_escalation_notification(user, escalation):
         "TIER2_ELAPSED",
         "TIER3_ELAPSED",
         "UNPICKED",
+        "MANUAL_TIER2",
+        "MANUAL_TIER3",
     }:
         if escalation.event_type == "UNPICKED":
             reason = "the ticket has not been picked up"
+        elif escalation.event_type in {"MANUAL_TIER2", "MANUAL_TIER3"}:
+            who = escalation.escalated_by
+            name = (
+                (who.get_full_name() or who.get_username())
+                if who is not None
+                else "a team member"
+            )
+            reason = (
+                f"it was escalated manually by {name}: {escalation.reason}"
+            )
         elif escalation.event_type in {"TIER2_ELAPSED", "TIER3_ELAPSED"}:
             reason = "the ticket is still unresolved"
         else:
             reason = "the ticket is overdue"
+
         message = (
             f'"{incident.title}" ({incident.ticket_number}) reached '
             f"Tier {escalation.tier}: {reason}."
