@@ -476,6 +476,24 @@ values live in `ismp/management/commands/seed_escalation_matrix.py`, which is
 the source of truth. Thresholds are per department and priority, not per
 subcategory.
 
+### Escalation emails
+
+Every recipient of an in-app escalation alert is also emailed
+(`ismp/escalation_email.py`), in the same style as the public confirmation
+email. The email shows the ticket number, title, priority, department,
+campus, status, SLA deadline, why it escalated (or who escalated it and what
+they wrote) and a button to the escalation queue. It never includes the report
+description. Each person is emailed at most once per escalation
+(`EscalationEmailLog`); a failed send is logged and never stops the
+escalation. Automatic escalations send from the evaluator, manual ones in the
+background after the escalation is saved.
+
+Settings: `ISMP_ESCALATION_EMAILS` (default on), `ISMP_STAFF_ESCALATIONS_PATH`
+(default `/sla-escalations`) and `ISMP_PUBLIC_URL`, which must be the real
+frontend address in production or the links point to localhost. Mail also
+needs the usual `EMAIL_HOST`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD` and
+`DEFAULT_FROM_EMAIL`; without `EMAIL_HOST` emails only print to the console.
+
 ### The evaluator
 
 Escalations only fire while the evaluator runs:
