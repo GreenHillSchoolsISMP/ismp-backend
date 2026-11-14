@@ -77,3 +77,33 @@ def escalation_waits():
             "unpicked_wait_minutes",
         )
     }
+
+def elapsed_waits():
+    """Map each active target to its matrix tier 2 and tier 3 elapsed minutes."""
+
+    return {
+        (category_id, priority): (tier2_minutes, tier3_minutes)
+        for (
+            category_id,
+            priority,
+            tier2_minutes,
+            tier3_minutes,
+        ) in SLATarget.objects.filter(is_active=True)
+        .exclude(
+            tier2_elapsed_minutes__isnull=True,
+            tier3_elapsed_minutes__isnull=True,
+        )
+        .values_list(
+            "category_id",
+            "priority",
+            "tier2_elapsed_minutes",
+            "tier3_elapsed_minutes",
+        )
+    }
+
+
+def elapsed_since(incident):
+    """The moment the matrix elapsed times count from, minus paused time."""
+
+    started = incident.sla_clock_started_at or incident.created_at
+    return started + timedelta(seconds=incident.sla_paused_seconds or 0)

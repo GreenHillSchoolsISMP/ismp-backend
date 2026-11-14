@@ -430,12 +430,16 @@ class IncidentSlaEscalation(models.Model):
     EVENT_TIER2_OVERDUE = "TIER2_OVERDUE"
     EVENT_TIER3_OVERDUE = "TIER3_OVERDUE"
     EVENT_UNPICKED = "UNPICKED"
+    EVENT_TIER2_ELAPSED = "TIER2_ELAPSED"
+    EVENT_TIER3_ELAPSED = "TIER3_ELAPSED"
     EVENT_CHOICES = (
         (EVENT_AT_RISK, "At risk"),
         (EVENT_BREACHED, "Breached"),
         (EVENT_TIER2_OVERDUE, "Tier 2 overdue"),
         (EVENT_TIER3_OVERDUE, "Tier 3 overdue"),
         (EVENT_UNPICKED, "Unpicked assignment"),
+        (EVENT_TIER2_ELAPSED, "Tier 2 escalation"),
+        (EVENT_TIER3_ELAPSED, "Tier 3 escalation"),
     )
 
     incident = models.ForeignKey(
@@ -480,6 +484,8 @@ class IncidentSlaEscalation(models.Model):
             self.EVENT_TIER2_OVERDUE: 2,
             self.EVENT_TIER3_OVERDUE: 3,
             self.EVENT_UNPICKED: 2,
+            self.EVENT_TIER2_ELAPSED: 2,
+            self.EVENT_TIER3_ELAPSED: 3,
         }[self.event_type]
         super().save(*args, **kwargs)
 
@@ -1611,6 +1617,10 @@ class SLATarget(models.Model):
     at_risk_minutes = models.PositiveIntegerField(null=True, blank=True)
     tier2_wait_minutes = models.PositiveIntegerField(null=True, blank=True)
     tier3_wait_minutes = models.PositiveIntegerField(null=True, blank=True)
+        # Client escalation matrix: minutes since the ticket was raised (not
+    # since the breach). Null means the older after-breach tiers apply.
+    tier2_elapsed_minutes = models.PositiveIntegerField(null=True, blank=True)
+    tier3_elapsed_minutes = models.PositiveIntegerField(null=True, blank=True)
     unpicked_wait_minutes = models.PositiveIntegerField(
         null=True, blank=True
     )

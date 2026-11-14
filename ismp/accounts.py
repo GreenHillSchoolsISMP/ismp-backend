@@ -374,13 +374,16 @@ def create_sla_escalation_notification(user, escalation):
     if escalation.event_type in {
         "TIER2_OVERDUE",
         "TIER3_OVERDUE",
+        "TIER2_ELAPSED",
+        "TIER3_ELAPSED",
         "UNPICKED",
     }:
-        reason = (
-            "the ticket is overdue"
-            if escalation.event_type != "UNPICKED"
-            else "the ticket has not been picked up"
-        )
+        if escalation.event_type == "UNPICKED":
+            reason = "the ticket has not been picked up"
+        elif escalation.event_type in {"TIER2_ELAPSED", "TIER3_ELAPSED"}:
+            reason = "the ticket is still unresolved"
+        else:
+            reason = "the ticket is overdue"
         message = (
             f'"{incident.title}" ({incident.ticket_number}) reached '
             f"Tier {escalation.tier}: {reason}."
@@ -408,7 +411,6 @@ def create_sla_escalation_notification(user, escalation):
             "ticket_number": incident.ticket_number,
         },
     )
-
 
 def create_approval_request_notification(
     user, ticket_number, ticket_title, item, quantity, estimated_cost,
