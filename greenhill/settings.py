@@ -305,6 +305,11 @@ ISMP_GEOCODE_USER_AGENT = os.environ.get(
 ISMP_PUBLIC_URL = os.environ.get("ISMP_PUBLIC_URL", "http://localhost:5173")
 # Set to false to stop status-update emails without redeploying.
 ISMP_STATUS_EMAILS = _env_flag("ISMP_STATUS_EMAILS", True)
+ISMP_ESCALATION_EMAILS = _env_flag("ISMP_ESCALATION_EMAILS", True)
+# Where staff manage escalations in the frontend, appended to ISMP_PUBLIC_URL.
+ISMP_STAFF_ESCALATIONS_PATH = os.environ.get(
+    "ISMP_STAFF_ESCALATIONS_PATH", "/sla-escalations"
+)
 
 EMAIL_HOST = os.environ.get("EMAIL_HOST", "")
 EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))

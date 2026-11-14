@@ -1973,3 +1973,31 @@ class OutbreakAlert(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+
+class EscalationEmailLog(models.Model):
+    """One row per escalation and recipient, so nobody is emailed twice.
+
+    ``sent`` says whether the mail server accepted the message. A row with
+    ``sent=False`` is retried while the escalation is still pending.
+    """
+
+    escalation = models.ForeignKey(
+        IncidentSlaEscalation,
+        on_delete=models.CASCADE,
+        related_name="emails",
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="escalation_emails",
+    )
+    sent = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["escalation", "user"],
+                name="unique_escalation_email_per_user",
+            )
+        ]

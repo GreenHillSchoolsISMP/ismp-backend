@@ -20,6 +20,7 @@ from ismp.campus_queue import (
     ROLE_SUPERVISOR,
     get_queue_scope,
 )
+from ismp.escalation_email import send_in_background
 from ismp.models import (
     Incident,
     IncidentSlaEscalation,
@@ -371,10 +372,15 @@ class EscalateTicketView(APIView):
                     status=status.HTTP_409_CONFLICT,
                 )
 
-            for user in manual_recipients(incident, tier, request.user):
+            recipients = manual_recipients(incident, tier, request.user)
+            for user in recipients:
                 create_sla_escalation_notification(user, escalation)
             escalation.notifications_sent_at = timezone.now()
             escalation.save(update_fields=["notifications_sent_at"])
+            recipient_ids = [user.pk for user in recipients]
+            transaction.on_commit(
+                lambda: send_in_background(escalation.pk, recipient_ids)
+            )
 
         return Response(
             SlaEscalationSerializer(escalation).data,

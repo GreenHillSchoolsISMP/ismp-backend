@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core import mail
 from django.core.management import call_command
 from django.test import TestCase
 from django.urls import reverse
@@ -311,6 +312,56 @@ class SlaEscalationTests(APITestCase):
                 .values_list("user_id", flat=True)
             ),
             {self.supervisor.pk, self.other_supervisor.pk},
+        )
+
+    def test_automatic_escalation_emails_each_recipient_once(self):
+        now = timezone.now()
+        self.make_elapsed_target()
+        User.objects.filter(pk=self.supervisor.pk).update(
+            email="supervisor@example.com"
+        )
+        User.objects.filter(pk=self.other_supervisor.pk).update(
+            email="supervisor2@example.com"
+        )
+        incident = self.make_elapsed_incident(29, now)
+        mail.outbox.clear()
+
+        self.run_check(now + timedelta(minutes=1))
+
+        self.assertEqual(
+            sorted(message.to[0] for message in mail.outbox),
+            ["supervisor2@example.com", "supervisor@example.com"],
+        )
+        for message in mail.outbox:
+            self.assertIn(incident.ticket_number, message.subject)
+            self.assertIn("Tier 2", message.subject)
+
+        # A later evaluator run must not send them again.
+        self.run_check(now + timedelta(minutes=2))
+        self.assertEqual(len(mail.outbox), 2)
+
+    def test_mail_failure_never_stops_an_escalation(self):
+        now = timezone.now()
+        self.make_elapsed_target()
+        User.objects.filter(pk=self.supervisor.pk).update(
+            email="supervisor@example.com"
+        )
+        incident = self.make_elapsed_incident(29, now)
+
+        with patch(
+            "ismp.escalation_email.EmailMultiAlternatives.send",
+            side_effect=OSError("smtp down"),
+        ):
+            self.run_check(now + timedelta(minutes=1))
+
+        tier2 = incident.sla_escalations.get(
+            event_type=IncidentSlaEscalation.EVENT_TIER2_ELAPSED
+        )
+        self.assertIsNotNone(tier2.notifications_sent_at)
+        self.assertTrue(
+            Notification.objects.filter(
+                sla_escalation=tier2, user=self.supervisor
+            ).exists()
         )
 
     def test_matrix_tier3_notifies_department_heads_and_administrators(self):

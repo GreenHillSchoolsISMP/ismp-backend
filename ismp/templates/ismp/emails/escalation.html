@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Escalated to Tier {{ tier }}: {{ ticket_number }}</title>
+</head>
+<body style="margin:0;padding:0;background:#eef1f7;">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:#eef1f7;">
+  {{ ticket_number }} needs attention: it has reached Tier {{ tier }}.
+</div>
+
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#eef1f7;">
+<tr><td align="center" style="padding:24px 12px;">
+
+  <table role="presentation" width="600" cellspacing="0" cellpadding="0" border="0" style="width:100%;max-width:600px;background:#ffffff;border-radius:18px;overflow:hidden;font-family:'Montserrat','Segoe UI',Arial,Helvetica,sans-serif;color:#16203a;">
+
+    <tr>
+      <td style="background:#0b1f5c;padding:14px 28px;font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:#f5c518;">
+        GreenHill Schools &nbsp;&middot;&nbsp; Escalation
+      </td>
+    </tr>
+
+    <tr>
+      <td align="center" style="padding:44px 36px 8px;">
+        <img src="cid:ismp-logo" width="88" height="88" alt="GreenHill ISMP" style="display:block;margin:0 auto;width:88px;height:88px;border:0;outline:none;">
+        <h1 style="margin:20px 0 0;font-size:28px;line-height:1.25;font-weight:800;color:#0b1f5c;">
+          Ticket escalated<br>to Tier {{ tier }}.
+        </h1>
+      </td>
+    </tr>
+
+    <tr>
+      <td align="center" style="padding:14px 44px 0;font-size:15px;line-height:1.65;color:#4a5570;">
+        {{ reason }}
+      </td>
+    </tr>
+
+    <!-- Ticket card -->
+    <tr>
+      <td style="padding:30px 36px 0;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#f4f6fb;border:1px solid #dfe5f1;border-radius:14px;">
+          <tr>
+            <td align="center" valign="top" style="padding:22px 22px 6px;">
+              <div style="font-size:11px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;color:#4a5570;">Ticket number</div>
+              <div style="margin-top:8px;font-size:22px;font-weight:800;letter-spacing:1px;color:#0b1f5c;">{{ ticket_number }}</div>
+              <div style="margin-top:12px;">
+                {% if priority == "P1" %}<span style="display:inline-block;background:#c62828;color:#ffffff;font-size:12px;font-weight:800;letter-spacing:1px;padding:5px 14px;border-radius:999px;">{{ priority }}</span>{% elif priority == "P2" %}<span style="display:inline-block;background:#e65100;color:#ffffff;font-size:12px;font-weight:800;letter-spacing:1px;padding:5px 14px;border-radius:999px;">{{ priority }}</span>{% else %}<span style="display:inline-block;background:#0b1f5c;color:#ffffff;font-size:12px;font-weight:800;letter-spacing:1px;padding:5px 14px;border-radius:999px;">{{ priority }}</span>{% endif %}
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:14px 22px 22px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="font-size:14px;line-height:1.5;color:#16203a;">
+                <tr><td style="padding:6px 0;color:#4a5570;" width="120">Title</td><td style="padding:6px 0;font-weight:700;">{{ title }}</td></tr>
+                <tr><td style="padding:6px 0;color:#4a5570;">Department</td><td style="padding:6px 0;font-weight:700;">{{ department }}</td></tr>
+                <tr><td style="padding:6px 0;color:#4a5570;">Campus</td><td style="padding:6px 0;font-weight:700;">{{ campus }}</td></tr>
+                <tr><td style="padding:6px 0;color:#4a5570;">Status</td><td style="padding:6px 0;font-weight:700;">{{ status }}</td></tr>
+                <tr><td style="padding:6px 0;color:#4a5570;">SLA deadline</td><td style="padding:6px 0;font-weight:700;">{{ deadline }}</td></tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+
+    <!-- Button -->
+    <tr>
+      <td align="center" style="padding:30px 36px 6px;">
+        <a href="{{ queue_url }}" style="display:inline-block;background:#f5c518;color:#0b1f5c;font-size:14px;font-weight:800;letter-spacing:1px;text-transform:uppercase;text-decoration:none;padding:16px 34px;border-radius:999px;">
+          Open the escalation queue &rarr;
+        </a>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" style="padding:6px 44px 0;font-size:12px;color:#4a5570;">
+        Or open this link: <a href="{{ queue_url }}" style="color:#2c5be0;word-break:break-all;">{{ queue_url }}</a>
+      </td>
+    </tr>
+
+    <!-- Note -->
+    <tr>
+      <td style="padding:30px 36px 0;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#fff8de;border-radius:12px;">
+          <tr>
+            <td style="padding:16px 20px;font-size:13px;line-height:1.6;color:#5b4a00;">
+              <strong>Please acknowledge it.</strong> Acknowledging an escalation in the queue tells your team that someone has taken it on.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+
+    <!-- Footer -->
+    <tr><td style="padding:36px 0 0;font-size:0;line-height:0;">&nbsp;</td></tr>
+    <tr><td style="height:4px;background:#f5c518;font-size:0;line-height:4px;">&nbsp;</td></tr>
+    <tr>
+      <td align="center" style="background:#0b1f5c;padding:30px 36px 8px;">
+        <div style="font-size:17px;font-weight:800;color:#ffffff;letter-spacing:1px;">GreenHill ISMP</div>
+        <div style="margin-top:4px;font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:#f5c518;">Incident &amp; Service Management Platform</div>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" style="background:#0b1f5c;padding:22px 44px 0;">
+        <div style="height:1px;background:#27397a;line-height:1px;font-size:1px;">&nbsp;</div>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" style="background:#0b1f5c;padding:18px 44px 30px;font-size:12px;line-height:1.7;color:#aab4d6;">
+        You are receiving this email because your role receives Tier {{ tier }} escalations for {{ department }}.
+        <div style="margin-top:12px;font-size:11px;color:#7f8cbd;">&copy; {% now "Y" %} GreenHill Schools. All rights reserved.</div>
+      </td>
+    </tr>
+
+  </table>
+
+</td></tr>
+</table>
+</body>
+</html>

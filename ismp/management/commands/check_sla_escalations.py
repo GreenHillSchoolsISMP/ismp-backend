@@ -13,6 +13,7 @@ from ismp.campus_queue import (
     ROLE_DEPARTMENT_HEAD,
     ROLE_SUPERVISOR,
 )
+from ismp.escalation_email import send_escalation_email
 from ismp.models import (
     Incident,
     IncidentSlaEscalation,
@@ -566,6 +567,8 @@ class Command(BaseCommand):
                     ).update(notifications_sent_at=now)
                 notifications_attempted += event_notifications_attempted
                 notifications_created += event_notifications_created
+                for recipient in recipients:
+                    send_escalation_email(recipient, event)
             except Exception:
                 notifications_attempted += event_notifications_attempted
                 errors += 1
