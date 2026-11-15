@@ -25,9 +25,9 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ismp.oidc_auth import ISMPBearerRequired
 from ismp.campus_queue import ROLE_ADMINISTRATOR, ROLE_DEPARTMENT_HEAD
 from ismp.models import Campus, Incident, ServiceRequest
+from ismp.oidc_auth import ISMPBearerRequired
 
 DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 

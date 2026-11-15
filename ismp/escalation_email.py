@@ -21,6 +21,7 @@ from django.template.loader import render_to_string
 from django.utils import timezone
 
 from ismp.models import EscalationEmailLog, IncidentSlaEscalation
+from ismp.priority_labels import priority_display
 from ismp.report_email import _attach_logo
 
 logger = logging.getLogger(__name__)
@@ -105,6 +106,7 @@ def _context(escalation):
         "ticket_number": incident.ticket_number,
         "title": incident.title,
         "priority": incident.priority,
+        "priority_display": priority_display(incident.priority),
         "priority_color": PRIORITY_COLORS.get(
             incident.priority, DEFAULT_PRIORITY_COLOR
         ),
@@ -120,7 +122,7 @@ def _send(address, escalation):
     context = _context(escalation)
     message = EmailMultiAlternatives(
         subject=SUBJECT.format(
-            priority=context["priority"],
+            priority=context["priority_display"],
             tier=context["tier"],
             ticket_number=context["ticket_number"],
         ),
@@ -129,7 +131,7 @@ def _send(address, escalation):
             reason=context["reason"],
             ticket_number=context["ticket_number"],
             title=context["title"],
-            priority=context["priority"],
+            priority=context["priority_display"],
             department=context["department"],
             campus=context["campus"],
             status=context["status"],

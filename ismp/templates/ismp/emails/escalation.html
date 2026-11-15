@@ -46,8 +46,7 @@
               <div style="font-size:11px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;color:#4a5570;">Ticket number</div>
               <div style="margin-top:8px;font-size:22px;font-weight:800;letter-spacing:1px;color:#0b1f5c;">{{ ticket_number }}</div>
               <div style="margin-top:12px;">
-                {% if priority == "P1" %}<span style="display:inline-block;background:#c62828;color:#ffffff;font-size:12px;font-weight:800;letter-spacing:1px;padding:5px 14px;border-radius:999px;">{{ priority }}</span>{% elif priority == "P2" %}<span style="display:inline-block;background:#e65100;color:#ffffff;font-size:12px;font-weight:800;letter-spacing:1px;padding:5px 14px;border-radius:999px;">{{ priority }}</span>{% else %}<span style="display:inline-block;background:#0b1f5c;color:#ffffff;font-size:12px;font-weight:800;letter-spacing:1px;padding:5px 14px;border-radius:999px;">{{ priority }}</span>{% endif %}
-              </div>
+              {% if priority == "P1" %}<span style="display:inline-block;background:#c62828;color:#ffffff;font-size:12px;font-weight:800;letter-spacing:1px;padding:5px 14px;border-radius:999px;">{{ priority_display }}</span>{% elif priority == "P2" %}<span style="display:inline-block;background:#e65100;color:#ffffff;font-size:12px;font-weight:800;letter-spacing:1px;padding:5px 14px;border-radius:999px;">{{ priority_display }}</span>{% else %}<span style="display:inline-block;background:#0b1f5c;color:#ffffff;font-size:12px;font-weight:800;letter-spacing:1px;padding:5px 14px;border-radius:999px;">{{ priority_display }}</span>{% endif %}
             </td>
           </tr>
           <tr>

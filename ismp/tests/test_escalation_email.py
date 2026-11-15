@@ -78,7 +78,7 @@ class EscalationEmailTests(TestCase):
         message = mail.outbox[0]
         self.assertEqual(message.to, ["supervisor@example.com"])
         self.assertEqual(
-            message.subject, "[P1] Escalated to Tier 2: INC-EMAIL-1"
+            message.subject, "[P1 · Critical] Escalated to Tier 2: INC-EMAIL-1"
         )
         self.assertIn("Power outage in Block A", message.body)
         self.assertIn("Kibuli", message.body)

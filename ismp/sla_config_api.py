@@ -36,17 +36,12 @@ from ismp.oidc_auth import (
     ISMPAdminRequired,
     ISMPBearerRequired,
 )
+from ismp.priority_labels import PRIORITY_LABELS
 from ismp.sla_config import day_windows
 
 API_TAG = "SLA Targets"
 
 PRIORITIES = ("P1", "P2", "P3", "P4")
-PRIORITY_LABELS = {
-    "P1": "Critical",
-    "P2": "High",
-    "P3": "Medium",
-    "P4": "Low",
-}
 WEEKDAY_LABELS = dict(SlaWorkingDay.WEEKDAY_CHOICES)
 
 
