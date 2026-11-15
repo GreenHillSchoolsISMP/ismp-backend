@@ -564,6 +564,15 @@ def sees_every_incident(user):
         return True
     return not settings.ISMP_AUTH_ENFORCED and user.is_superuser
 
+def wants_everything(request):
+    """Administrators can ask for every ticket with ?scope=all.
+
+    Everyone else, and everyone who does not ask, gets only their own.
+    """
+    return (
+        request.query_params.get("scope") == "all"
+        and sees_every_incident(request.user)
+    )
 
 class IncidentHistoryView(APIView):
     """Return the authenticated user's incident history."""
@@ -575,7 +584,7 @@ class IncidentHistoryView(APIView):
         responses=IncidentHistoryResponseSerializer,
     )
     def get(self, request):
-        if sees_every_incident(request.user):
+        if wants_everything(request):
             incidents = Incident.objects.all()
         else:
             incidents = Incident.objects.filter(
@@ -663,16 +672,19 @@ class ServiceRequestHistoryView(APIView):
     )
     def get(self, request):
         service_requests = ServiceRequest.objects.filter(
-            requester=request.user,
             ticket_type="SERVICE",
             deleted_at__isnull=True,
-        ).select_related(
+        )
+        if not wants_everything(request):
+            service_requests = service_requests.filter(
+                requester=request.user,
+            )
+        service_requests = service_requests.select_related(
             "service",
             "campus",
         ).annotate(
             attachment_count=Count("attachments"),
         ).order_by("-createdAt", "-id")
-
         status_filter = request.query_params.get(
             "status", ""
         ).strip().upper()
@@ -1477,16 +1489,19 @@ def service_request_details(request, ticket_number):
 def service_request_history_details(request, ticket_number):
     """Retrieve one service request owned by the authenticated user."""
 
+    tickets = ServiceRequest.objects.select_related(
+        "service",
+        "campus",
+    ).filter(
+        ticketNumber=ticket_number,
+        ticket_type="SERVICE",
+        deleted_at__isnull=True,
+    )
+    if not sees_every_incident(request.user):
+        tickets = tickets.filter(requester=request.user)
+
     try:
-        ticket = ServiceRequest.objects.select_related(
-            "service",
-            "campus",
-        ).get(
-            ticketNumber=ticket_number,
-            requester=request.user,
-            ticket_type="SERVICE",
-            deleted_at__isnull=True,
-        )
+        ticket = tickets.get()
     except ServiceRequest.DoesNotExist:
         return Response(
             {"detail": "Service request not found."},
