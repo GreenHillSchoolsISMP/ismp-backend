@@ -102,6 +102,8 @@ class SlaEscalationSerializer(serializers.ModelSerializer):
     )
     note = serializers.CharField(source="reason", read_only=True)
     escalated_by_name = serializers.SerializerMethodField()
+    incident_department = serializers.SerializerMethodField()
+    incident_assignee_name = serializers.SerializerMethodField()
 
     class Meta:
         model = IncidentSlaEscalation
@@ -121,6 +123,8 @@ class SlaEscalationSerializer(serializers.ModelSerializer):
             "incident_campus",
             "note",
             "escalated_by_name",
+            "incident_department",
+            "incident_assignee_name",
             "acknowledged_at",
             "acknowledged_by_id",
         ]
@@ -137,7 +141,19 @@ class SlaEscalationSerializer(serializers.ModelSerializer):
             (profile.full_name if profile is not None else "")
             or user.get_username()
         )
+    def get_incident_department(self, obj):
+        department = obj.incident.department
+        return department.name if department is not None else ""
 
+    def get_incident_assignee_name(self, obj):
+        user = obj.incident.assigned_to
+        if user is None:
+            return ""
+        profile = getattr(user, "profile", None)
+        return (
+            (profile.full_name if profile is not None else "")
+            or user.get_username()
+        )
 
 class SlaEscalationPagination(PageNumberPagination):
     page_size = 10
@@ -170,7 +186,14 @@ class SlaEscalationQueueView(APIView):
         profile, _ = get_queue_scope(request.user)
         escalations = (
             scoped_escalations(profile)
-            .select_related("incident", "incident__campus", "acknowledged_by")
+            .select_related(
+                "incident",
+                "incident__campus",
+                "incident__department",
+                "incident__assigned_to",
+                "incident__assigned_to__profile",
+                "acknowledged_by",
+            )
             .order_by("-created_at", "-id")
         )
         paginator = SlaEscalationPagination()
