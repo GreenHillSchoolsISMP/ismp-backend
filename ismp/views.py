@@ -564,6 +564,15 @@ def sees_every_incident(user):
         return True
     return not settings.ISMP_AUTH_ENFORCED and user.is_superuser
 
+def wants_everything(request):
+    """Administrators can ask for every ticket with ?scope=all.
+
+    Everyone else, and everyone who does not ask, gets only their own.
+    """
+    return (
+        request.query_params.get("scope") == "all"
+        and sees_every_incident(request.user)
+    )
 
 class IncidentHistoryView(APIView):
     """Return the authenticated user's incident history."""
@@ -575,7 +584,7 @@ class IncidentHistoryView(APIView):
         responses=IncidentHistoryResponseSerializer,
     )
     def get(self, request):
-        if sees_every_incident(request.user):
+        if wants_everything(request):
             incidents = Incident.objects.all()
         else:
             incidents = Incident.objects.filter(
@@ -666,7 +675,7 @@ class ServiceRequestHistoryView(APIView):
             ticket_type="SERVICE",
             deleted_at__isnull=True,
         )
-        if not sees_every_incident(request.user):
+        if not wants_everything(request):
             service_requests = service_requests.filter(
                 requester=request.user,
             )

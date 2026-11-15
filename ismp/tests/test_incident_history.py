@@ -5,7 +5,6 @@ from rest_framework.test import APIClient
 
 from ismp.models import Campus, Category, Incident, Subcategory, UserProfile
 
-
 HISTORY_URL = "/api/v1/incidents/history/"
 
 
@@ -259,7 +258,7 @@ def test_administrator_can_see_all_incidents(history_data):
 
     response = client.get(
         HISTORY_URL,
-        {"page_size": 100},
+        {"page_size": 100, "scope": "all"},
     )
 
     assert response.status_code == 200
@@ -310,7 +309,7 @@ def test_enforced_administrator_role_sees_every_incident(history_data):
 
     client = APIClient()
     client.force_authenticate(user=admin_user, token="admin-token")
-    response = client.get(HISTORY_URL, {"page_size": 100})
+    response = client.get(HISTORY_URL, {"page_size": 100, "scope": "all"})
 
     assert response.status_code == 200
     assert response.data["count"] == 14
@@ -338,7 +337,7 @@ def test_enforced_django_flags_alone_do_not_widen_the_history(
 
     client = APIClient()
     client.force_authenticate(user=flag_holder, token="flag-token")
-    response = client.get(HISTORY_URL, {"page_size": 100})
+    response = client.get(HISTORY_URL, {"page_size": 100, "scope": "all"})
 
     assert response.status_code == 200
     assert response.data["count"] == 0
@@ -356,7 +355,7 @@ def test_without_enforcement_a_superuser_still_sees_every_incident(
 
     client = APIClient()
     client.force_authenticate(user=flag_holder)
-    response = client.get(HISTORY_URL, {"page_size": 100})
+    response = client.get(HISTORY_URL, {"page_size": 100, "scope": "all"})
 
     assert response.status_code == 200
     assert response.data["count"] == 14

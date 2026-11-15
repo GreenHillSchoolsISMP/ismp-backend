@@ -60,7 +60,7 @@ def people():
 
 
 def test_an_administrator_sees_every_service_request(people):
-    response = client_for(people["admin"]).get(reverse("service-request-history"))
+    response = client_for(people["admin"]).get(reverse("service-request-history") + "?scope=all")
 
     assert "REQ-ADMIN-0001" in listed_numbers(response)
 
@@ -82,10 +82,22 @@ def test_an_administrator_does_not_see_a_deleted_service_request(people):
         deleted_at=timezone.now()
     )
 
+    response = client_for(people["admin"]).get(reverse("service-request-history") + "?scope=all")
+
+    assert "REQ-ADMIN-0001" not in listed_numbers(response)
+
+def test_an_administrator_without_scope_sees_only_their_own(people):
     response = client_for(people["admin"]).get(reverse("service-request-history"))
 
     assert "REQ-ADMIN-0001" not in listed_numbers(response)
 
+
+def test_asking_for_scope_all_does_not_help_a_non_administrator(people):
+    response = client_for(people["other"]).get(
+        reverse("service-request-history") + "?scope=all"
+    )
+
+    assert "REQ-ADMIN-0001" not in listed_numbers(response)
 
 def test_an_administrator_can_open_anyones_service_request(people):
     response = client_for(people["admin"]).get(
