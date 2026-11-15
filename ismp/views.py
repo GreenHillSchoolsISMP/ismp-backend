@@ -663,16 +663,19 @@ class ServiceRequestHistoryView(APIView):
     )
     def get(self, request):
         service_requests = ServiceRequest.objects.filter(
-            requester=request.user,
             ticket_type="SERVICE",
             deleted_at__isnull=True,
-        ).select_related(
+        )
+        if not sees_every_incident(request.user):
+            service_requests = service_requests.filter(
+                requester=request.user,
+            )
+        service_requests = service_requests.select_related(
             "service",
             "campus",
         ).annotate(
             attachment_count=Count("attachments"),
         ).order_by("-createdAt", "-id")
-
         status_filter = request.query_params.get(
             "status", ""
         ).strip().upper()
@@ -1477,16 +1480,19 @@ def service_request_details(request, ticket_number):
 def service_request_history_details(request, ticket_number):
     """Retrieve one service request owned by the authenticated user."""
 
+    tickets = ServiceRequest.objects.select_related(
+        "service",
+        "campus",
+    ).filter(
+        ticketNumber=ticket_number,
+        ticket_type="SERVICE",
+        deleted_at__isnull=True,
+    )
+    if not sees_every_incident(request.user):
+        tickets = tickets.filter(requester=request.user)
+
     try:
-        ticket = ServiceRequest.objects.select_related(
-            "service",
-            "campus",
-        ).get(
-            ticketNumber=ticket_number,
-            requester=request.user,
-            ticket_type="SERVICE",
-            deleted_at__isnull=True,
-        )
+        ticket = tickets.get()
     except ServiceRequest.DoesNotExist:
         return Response(
             {"detail": "Service request not found."},
