@@ -630,3 +630,30 @@ class CookieHelpersTests(APITestCase):
         self.assertNotIn("id_token_hint", url)
         self.assertNotIn("token=", url)
         self.assertIn("state=", url)
+
+
+class DjangoLoginLogoutTests(APITestCase):
+    """Signing out also ends a plain Django login (local development)."""
+
+    def setUp(self):
+        self.user = _user()
+        self.url = reverse("sso-logout")
+
+    def test_logout_ends_a_django_login(self):
+        self.client.force_login(self.user)
+        self.assertEqual(self.client.get("/api/v1/profile/").status_code, 200)
+
+        response = self.client.post(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()["signed_in"])
+        # Nobody is signed in any more, so the profile is refused again.
+        self.assertIn(
+            self.client.get("/api/v1/profile/").status_code, (401, 403)
+        )
+
+    def test_logout_works_when_nobody_was_signed_in(self):
+        response = self.client.post(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()["signed_in"])

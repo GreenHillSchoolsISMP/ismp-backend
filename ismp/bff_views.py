@@ -5,6 +5,7 @@
 where to go for the global sign-out.
 """
 
+from django.contrib.auth import logout as django_logout
 from django.middleware.csrf import get_token
 from drf_spectacular.utils import extend_schema
 from rest_framework.permissions import AllowAny
@@ -60,7 +61,12 @@ class SsoSessionView(APIView):
 
 @extend_schema(exclude=True)
 class SsoLogoutView(APIView):
-    """POST -> end the session, revoke its tokens, point at Auth's sign-out."""
+    """POST -> end the session, revoke its tokens, point at Auth's sign-out.
+
+    A person who signed in with a plain Django login (local development, or the
+    admin site) has no Auth session, so that login is ended here too: after
+    this call nobody is signed in by any route.
+    """
 
     authentication_classes = [SsoSessionAuthentication]
     permission_classes = [AllowAny]
@@ -71,6 +77,8 @@ class SsoLogoutView(APIView):
         # end_session is what forgets it.
         redirect_to = bff.logout_url(session)
         bff.end_session(session, reason="logout", revoke=True)
+        # Ends a Django login as well, and forgets its session cookie.
+        django_logout(request._request)
         response = Response(
             {"signed_in": False, "logout_url": redirect_to}
         )
