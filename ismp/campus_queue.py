@@ -274,6 +274,19 @@ def _parse_suggested(params):
         )
     return value
 
+KIND_FILTERS = {"INCIDENT", "SERVICE"}
+def _parse_kind(params):
+    raw = (params.get("kind") or "").strip()
+    if not raw:
+        return None
+
+    value = raw.upper()
+    if value not in KIND_FILTERS:
+        raise ValidationError(
+            {"kind": [f"Unsupported value '{raw}'. Allowed: incident, service."]}
+        )
+    return value
+
 def _parse_reopened(params):
     raw = (params.get("reopened") or "").strip().lower()
     if not raw:
@@ -283,6 +296,37 @@ def _parse_reopened(params):
             {"reopened": ["Unsupported value. Allowed: true, false."]}
         )
     return raw == "true"
+
+DEFAULT_PAGE_SIZE = 25
+MAX_PAGE_SIZE = 100
+
+
+def _parse_positive_int(params, name, maximum=None):
+    raw = (params.get(name) or "").strip()
+    if not raw:
+        return None
+
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 0
+
+    if value < 1 or (maximum is not None and value > maximum):
+        limit = f" and at most {maximum}" if maximum else ""
+        raise ValidationError(
+            {name: [f"Enter a whole number of at least 1{limit}."]}
+        )
+    return value
+
+
+def _parse_paging(params):
+    """``(page, page_size)`` when the caller asked for pages, else None."""
+
+    page = _parse_positive_int(params, "page")
+    size = _parse_positive_int(params, "page_size", MAX_PAGE_SIZE)
+    if page is None and size is None:
+        return None
+    return page or 1, size or DEFAULT_PAGE_SIZE
 
 def _parse_statuses(params):
     """Combine the raw ``status`` filter with the display ``state`` filter."""
@@ -308,6 +352,7 @@ def parse_queue_params(query_params, user=None,):
         "assigned": _parse_assigned(query_params),
         "suggested": _parse_suggested(query_params),
         "reopened": _parse_reopened(query_params),
+        "kind": _parse_kind(query_params),
         "user": user,
     }
 
@@ -721,6 +766,25 @@ class CampusQueueView(APIView):
                     "Leave empty for every ticket in scope."
                 ),
             ),
+                OpenApiParameter(
+                "page",
+                OpenApiTypes.INT,
+                description="Page number, starting at 1. Enables paging.",
+            ),
+            OpenApiParameter(
+                "kind",
+                OpenApiTypes.STR,
+                description="incident or service. Leave empty for both.",
+            ),
+            OpenApiParameter(
+                "page_size",
+                OpenApiTypes.INT,
+                description=(
+                    f"Tickets per page (1 to {MAX_PAGE_SIZE}, default "
+                    f"{DEFAULT_PAGE_SIZE}). Without page or page_size, "
+                    "every ticket in scope is returned."
+                ),
+            ),
             OpenApiParameter(
                 "ordering",
                 OpenApiTypes.STR,
@@ -748,6 +812,7 @@ class CampusQueueView(APIView):
     )
     def get(self, request):
         profile, scope = get_queue_scope(request.user)
+        paging = _parse_paging(request.query_params)
         params = parse_queue_params(request.query_params, request.user)
         now = timezone.now()
 
@@ -757,6 +822,11 @@ class CampusQueueView(APIView):
         tickets = _with_suggestions(
             _service_queryset(scope, params, now), params
         )
+
+        if params["kind"] == "SERVICE":
+            incidents = incidents.none()
+        if params["kind"] == "INCIDENT":
+            tickets = tickets.none()
 
         calendar = load_calendar()
         items = [
@@ -776,9 +846,24 @@ class CampusQueueView(APIView):
         ]
         items = sort_items(items, params["ordering"])
 
+        total = len(items)
+        page_info = {}
+        if paging is not None:
+            page, size = paging
+            total_pages = max(1, -(-total // size))
+            page = min(page, total_pages)
+            start = (page - 1) * size
+            items = items[start : start + size]
+            page_info = {
+                "page": page,
+                "page_size": size,
+                "total_pages": total_pages,
+            }
+
         return Response(
             {
-                "count": len(items),
+                "count": total,
+                **page_info,
                 "scope": {
                     "role": profile.role,
                     "campus": (
@@ -793,3 +878,4 @@ class CampusQueueView(APIView):
                 "results": items,
             }
         )
+        
