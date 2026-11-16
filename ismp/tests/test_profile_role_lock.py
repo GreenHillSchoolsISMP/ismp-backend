@@ -74,8 +74,9 @@ def test_anonymous_request_cannot_grant_a_queue_role(role):
 
     response = patch(anonymous, {"role": role})
 
-    assert response.status_code == 403
-    assert anonymous.get(PROFILE_URL).data["role"] == "Staff"
+    assert response.status_code in (401, 403)
+    # Nobody is signed in, so there is no profile to read or to change.
+    assert anonymous.get(PROFILE_URL).status_code in (401, 403)
 
 
 def test_blocked_update_changes_nothing_at_all():

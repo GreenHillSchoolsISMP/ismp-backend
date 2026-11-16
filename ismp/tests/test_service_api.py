@@ -15,6 +15,7 @@ from ismp.models import (
     ServiceRequest,
     TicketAuditEntry,
 )
+from ismp.tests.signed_in import signed_in_client
 
 VALID_REQUEST_FORM = {
     "title": "New staff hardware request",
@@ -55,7 +56,7 @@ def create_service_request_dependencies():
 
 @pytest.mark.django_db
 def test_create_service_returns_generated_service_ticket():
-    client = APIClient()
+    client = signed_in_client()
     service, campus = create_service_request_dependencies()
 
     response = client.post(
@@ -124,7 +125,7 @@ def test_create_service_ticket_links_selected_catalogue_service():
         fulfilment_target="2-5 business days",
     )
 
-    response = APIClient().post(
+    response = signed_in_client().post(
         "/api/v1/services/",
         {
             "campus": campus.id,
@@ -151,7 +152,7 @@ def test_create_service_ticket_links_selected_catalogue_service():
 def test_create_service_rejects_nonexistent_catalogue_service():
     _, campus = create_service_request_dependencies()
 
-    response = APIClient().post(
+    response = signed_in_client().post(
         "/api/v1/services/",
         {
             "service": 999999,
@@ -170,7 +171,7 @@ def test_create_service_rejects_nonexistent_catalogue_service():
 
 @pytest.mark.django_db
 def test_create_service_returns_validation_errors_for_missing_required_fields():
-    response = APIClient().post(
+    response = signed_in_client().post(
         "/api/v1/services/",
         {
             "category": "ICT",
@@ -187,7 +188,7 @@ def test_create_service_returns_validation_errors_for_missing_required_fields():
 
 @pytest.mark.django_db
 def test_service_request_details_returns_saved_request():
-    client = APIClient()
+    client = signed_in_client()
     service, campus = create_service_request_dependencies()
 
     create_response = client.post(
@@ -230,7 +231,7 @@ def test_service_request_details_returns_saved_request():
 
 @pytest.mark.django_db
 def test_service_request_details_expose_resolution_and_closure_fields():
-    client = APIClient()
+    client = signed_in_client()
     service, campus = create_service_request_dependencies()
     create_response = client.post(
         "/api/v1/services/",
@@ -267,7 +268,7 @@ def test_service_request_details_expose_resolution_and_closure_fields():
 
 @pytest.mark.django_db
 def test_closed_service_request_detail_has_no_closure_deadline():
-    client = APIClient()
+    client = signed_in_client()
     service, campus = create_service_request_dependencies()
     create_response = client.post(
         "/api/v1/services/",
@@ -297,7 +298,7 @@ def test_closed_service_request_detail_has_no_closure_deadline():
 
 @pytest.mark.django_db
 def test_service_request_details_returns_404_for_unknown_request():
-    response = APIClient().get(
+    response = signed_in_client().get(
         "/api/v1/services/REQ-NOT-FOUND/",
     )
 
@@ -318,7 +319,7 @@ def test_user_cannot_retrieve_another_users_service_request():
         password="test-password",
     )
 
-    owner_client = APIClient()
+    owner_client = signed_in_client()
     owner_client.force_authenticate(user=owner)
 
     create_response = owner_client.post(
@@ -338,7 +339,7 @@ def test_user_cannot_retrieve_another_users_service_request():
 
     ticket_number = create_response.data["ticketNumber"]
 
-    other_client = APIClient()
+    other_client = signed_in_client()
     other_client.force_authenticate(user=other_user)
 
     response = other_client.get(
@@ -350,7 +351,7 @@ def test_user_cannot_retrieve_another_users_service_request():
 
 @pytest.mark.django_db
 def test_create_service_rejects_invalid_submission():
-    client = APIClient()
+    client = signed_in_client()
 
     response = client.post(
         "/api/v1/services/",
@@ -404,7 +405,7 @@ def test_get_service_details_returns_requirements_and_form_fields():
         form_fields=form_fields,
     )
 
-    response = APIClient().get(
+    response = signed_in_client().get(
         f"/api/v1/services/{service.id}/",
     )
 
@@ -420,7 +421,7 @@ def test_get_service_details_returns_requirements_and_form_fields():
 
 @pytest.mark.django_db
 def test_get_service_details_returns_404_for_missing_service():
-    response = APIClient().get("/api/v1/services/999999/")
+    response = signed_in_client().get("/api/v1/services/999999/")
 
     assert response.status_code == 404
 
@@ -463,7 +464,7 @@ def test_service_request_persists_details_and_all_relationships():
         "business_reason": "New staff member",
     }
 
-    client = APIClient()
+    client = signed_in_client()
     client.force_authenticate(user=user)
 
     response = client.post(
@@ -527,7 +528,7 @@ def test_available_catalogue_service_can_be_submitted():
         fulfilment_target="2-5 business days",
     )
 
-    response = APIClient().post(
+    response = signed_in_client().post(
         "/api/v1/services/",
         {
             "service": service.id,

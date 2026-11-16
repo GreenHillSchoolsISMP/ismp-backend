@@ -11,7 +11,6 @@ caller gets there second does nothing.
 
 import logging
 
-from django.conf import settings
 from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
@@ -19,7 +18,6 @@ from django.utils import timezone
 from ismp.accounts import (
     create_closure_notification,
     create_closure_reminder_notification,
-    get_default_user,
 )
 from ismp.audit import record_audit, record_status_change
 from ismp.models import Incident, ServiceRequest, TicketAuditEntry, UserProfile
@@ -103,9 +101,10 @@ def _number_and_title(kind, ticket):
 
 def _notification_owner(ticket, preference):
     """Who to notify, or None. Same rules as the status notification."""
-    if ticket.requester is None and settings.ISMP_AUTH_ENFORCED:
+    # A report made without signing in has no account to notify.
+    owner = ticket.requester
+    if owner is None:
         return None
-    owner = ticket.requester or get_default_user()
     allowed = (
         UserProfile.objects.filter(user=owner)
         .values_list(preference, flat=True)

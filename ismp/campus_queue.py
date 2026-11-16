@@ -5,9 +5,8 @@ officer is allowed to see, scoped on the server by the role, campus and
 department stored on their UserProfile. The client can filter and sort the
 result but can never widen the scope.
 
-This module deliberately uses ``request.user`` and not ``current_user()``:
-``current_user()`` falls back to the shared demo account for anonymous
-requests, which must never be able to open a work queue.
+This module deliberately reads ``request.user`` directly, so an anonymous
+request can never open a work queue.
 """
 
 from datetime import timedelta

@@ -13,6 +13,7 @@ from ismp.models import (
     ServiceRequest,
 )
 from ismp.serviceformvalidation import collect_service_detail_errors
+from ismp.tests.signed_in import signed_in_client
 
 
 def create_service(form_fields=None, service_name="New staff hardware"):
@@ -57,7 +58,7 @@ def valid_form():
 def test_service_request_requires_title_and_location():
     service, campus, _ = create_service()
 
-    response = APIClient().post(
+    response = signed_in_client().post(
         "/api/v1/services/",
         {
             "service": service.id,
@@ -87,7 +88,7 @@ def test_service_request_rejects_blank_title_and_location():
     form["title"] = "   "
     form["service_location"] = ""
 
-    response = APIClient().post(
+    response = signed_in_client().post(
         "/api/v1/services/",
         {
             "service": service.id,
@@ -112,7 +113,7 @@ def test_service_request_rejects_unknown_urgency():
     form = valid_form()
     form["urgency"] = "WHENEVER"
 
-    response = APIClient().post(
+    response = signed_in_client().post(
         "/api/v1/services/",
         {
             "service": service.id,
@@ -133,7 +134,7 @@ def test_service_request_rejects_unknown_urgency():
 def test_service_request_defaults_department_from_selected_service():
     service, campus, department = create_service()
 
-    response = APIClient().post(
+    response = signed_in_client().post(
         "/api/v1/services/",
         {
             "service": service.id,
@@ -171,7 +172,7 @@ def test_service_request_rejects_department_from_another_service():
         description="Buildings and grounds",
     )
 
-    response = APIClient().post(
+    response = signed_in_client().post(
         "/api/v1/services/",
         {
             "service": service.id,
@@ -212,7 +213,7 @@ def test_service_request_requires_declared_form_fields():
         service_name="Equipment request",
     )
 
-    response = APIClient().post(
+    response = signed_in_client().post(
         "/api/v1/services/",
         {
             "service": service.id,
@@ -256,7 +257,7 @@ def test_service_request_rejects_invalid_option_and_number_type():
         service_name="Equipment request",
     )
 
-    response = APIClient().post(
+    response = signed_in_client().post(
         "/api/v1/services/",
         {
             "service": service.id,
@@ -294,7 +295,7 @@ def test_service_request_rejects_undeclared_service_detail_keys():
         service_name="Equipment request",
     )
 
-    response = APIClient().post(
+    response = signed_in_client().post(
         "/api/v1/services/",
         {
             "service": service.id,
@@ -353,7 +354,7 @@ def test_service_request_accepts_valid_service_details():
         "needed_by": "2026-11-01",
     }
 
-    response = APIClient().post(
+    response = signed_in_client().post(
         "/api/v1/services/",
         {
             "service": service.id,
@@ -377,7 +378,7 @@ def test_service_without_form_accepts_free_form_details():
 
     service_details = {"anything": "accepted"}
 
-    response = APIClient().post(
+    response = signed_in_client().post(
         "/api/v1/services/",
         {
             "service": service.id,

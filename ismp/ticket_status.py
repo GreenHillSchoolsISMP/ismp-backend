@@ -11,7 +11,6 @@ before its status can be changed.
 
 
 
-from django.conf import settings
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
@@ -22,7 +21,7 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ismp.accounts import create_status_notification, get_default_user
+from ismp.accounts import create_status_notification
 from ismp.audit import (
     MAX_HOLD_REASON_LENGTH,
     record_status_change,
@@ -173,11 +172,10 @@ def find_ticket(ticket_number, scope):
 def notify_requester(kind, ticket, new_status, summary, transition_at=None):
     """Send the requester an in-app notification about the new status."""
 
-    if ticket.requester is None and settings.ISMP_AUTH_ENFORCED:
+    # A report made without signing in has no account to notify.
+    owner = ticket.requester
+    if owner is None:
         return
-
-    # In legacy mode, anonymous submissions use the shared demo account.
-    owner = ticket.requester or get_default_user()
 
     wants_updates = (
         UserProfile.objects.filter(user=owner)

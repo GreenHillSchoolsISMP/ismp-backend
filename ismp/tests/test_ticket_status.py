@@ -9,7 +9,6 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework.test import APITestCase
 
-from ismp.accounts import DEMO_USERNAME
 from ismp.audit import record_status_change
 from ismp.models import (
     Campus,
@@ -667,14 +666,17 @@ class TicketStatusUpdateTests(APITestCase):
             ).exists()
         )
 
-    def test_anonymous_incident_notifies_the_shared_demo_account(self):
+    def test_anonymous_incident_has_nobody_to_notify(self):
         incident = self.make_incident(requester=None)
+        before = Notification.objects.count()
         response = self.patch(incident.ticket_number, status="IN_PROGRESS")
         self.assertEqual(response.status_code, 200)
-        self.assertTrue(
+        # A report made without signing in has no account, so no notification
+        # is made up for a stand-in user.
+        self.assertEqual(Notification.objects.count(), before)
+        self.assertFalse(
             Notification.objects.filter(
-                user__username=DEMO_USERNAME,
-                ticket_number=incident.ticket_number,
+                ticket_number=incident.ticket_number
             ).exists()
         )
 

@@ -5,6 +5,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework.test import APIClient
 
 from ismp.filevalidation import ALLOWED_FILE_TYPES
+from ismp.tests.signed_in import signed_in_client
 from ismp.models import (
     Campus,
     Category,
@@ -86,7 +87,7 @@ def test_service_request_upload_of_unaccepted_file_lists_accepted_files():
     )
     campus = Campus.objects.create(name="Main Campus", location="Kampala")
 
-    response = APIClient().post(
+    response = signed_in_client().post(
         "/api/v1/services/",
         {
             "service": service.id,

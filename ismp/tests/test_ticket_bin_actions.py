@@ -145,23 +145,23 @@ def test_user_cannot_restore_someone_elses_binned_ticket(catalogue):
     assert incident.deleted_at is not None
 
 
-def test_anonymous_user_can_bin_a_ticket_with_no_owner(catalogue):
+def test_nobody_signed_in_cannot_bin_a_ticket_with_no_owner(catalogue):
     incident = make_incident(catalogue, "TB-INC-4", requester=None)
 
     response = act(APIClient(), "TB-INC-4", "delete")
 
-    assert response.status_code == 200
+    assert response.status_code in (401, 403)
     incident.refresh_from_db()
-    assert incident.deleted_at is not None
+    assert incident.deleted_at is None
 
 
-def test_anonymous_user_cannot_bin_a_ticket_owned_by_someone(catalogue):
+def test_nobody_signed_in_cannot_bin_a_ticket_owned_by_someone(catalogue):
     owner = make_user("tb-owner")
     incident = make_incident(catalogue, "TB-INC-5", requester=owner)
 
     response = act(APIClient(), "TB-INC-5", "delete")
 
-    assert response.status_code == 404
+    assert response.status_code in (401, 403)
     incident.refresh_from_db()
     assert incident.deleted_at is None
 
