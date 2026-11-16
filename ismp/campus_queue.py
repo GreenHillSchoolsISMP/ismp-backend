@@ -274,6 +274,19 @@ def _parse_suggested(params):
         )
     return value
 
+KIND_FILTERS = {"INCIDENT", "SERVICE"}
+def _parse_kind(params):
+    raw = (params.get("kind") or "").strip()
+    if not raw:
+        return None
+
+    value = raw.upper()
+    if value not in KIND_FILTERS:
+        raise ValidationError(
+            {"kind": [f"Unsupported value '{raw}'. Allowed: incident, service."]}
+        )
+    return value
+
 def _parse_reopened(params):
     raw = (params.get("reopened") or "").strip().lower()
     if not raw:
@@ -339,6 +352,7 @@ def parse_queue_params(query_params, user=None,):
         "assigned": _parse_assigned(query_params),
         "suggested": _parse_suggested(query_params),
         "reopened": _parse_reopened(query_params),
+        "kind": _parse_kind(query_params),
         "user": user,
     }
 
@@ -758,6 +772,11 @@ class CampusQueueView(APIView):
                 description="Page number, starting at 1. Enables paging.",
             ),
             OpenApiParameter(
+                "kind",
+                OpenApiTypes.STR,
+                description="incident or service. Leave empty for both.",
+            ),
+            OpenApiParameter(
                 "page_size",
                 OpenApiTypes.INT,
                 description=(
@@ -803,6 +822,11 @@ class CampusQueueView(APIView):
         tickets = _with_suggestions(
             _service_queryset(scope, params, now), params
         )
+
+        if params["kind"] == "SERVICE":
+            incidents = incidents.none()
+        if params["kind"] == "INCIDENT":
+            tickets = tickets.none()
 
         calendar = load_calendar()
         items = [
