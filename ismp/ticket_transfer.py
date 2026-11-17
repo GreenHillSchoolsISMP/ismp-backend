@@ -33,6 +33,7 @@ from rest_framework.views import APIView
 from ismp.audit import record_audit
 from ismp.campus_queue import (
     ROLE_ADMINISTRATOR,
+    ROLE_DEPARTMENT_HEAD,
     ROLE_OFFICER,
     ROLE_SUPERVISOR,
     get_queue_scope,
@@ -65,7 +66,7 @@ from ismp.ticket_status import (
     find_ticket,
 )
 
-TRANSFER_ROLES = {ROLE_SUPERVISOR, ROLE_ADMINISTRATOR}
+TRANSFER_ROLES = {ROLE_SUPERVISOR, ROLE_ADMINISTRATOR,ROLE_DEPARTMENT_HEAD}
 
 # The teams a transfer is announced to, matching the reassignment notices.
 TEAM_ROLES = (ROLE_OFFICER, ROLE_SUPERVISOR)

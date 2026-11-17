@@ -24,6 +24,8 @@ from rest_framework.views import APIView
 
 from ismp.audit import record_audit, record_status_change
 from ismp.campus_queue import (
+    ROLE_ADMINISTRATOR,
+    ROLE_DEPARTMENT_HEAD,
     ROLE_OFFICER,
     ROLE_SUPERVISOR,
     get_queue_scope,
@@ -92,12 +94,18 @@ class CanAssignTickets(BasePermission):
         return scope is not None and scope[0].role in ASSIGN_ROLES
 
 
+REASSIGN_ROLES = {ROLE_SUPERVISOR, ROLE_DEPARTMENT_HEAD, ROLE_ADMINISTRATOR}
+
+
 class CanReassignTickets(BasePermission):
-    message = "Only a Department Supervisor can reassign tickets."
+    message = (
+        "Only a Department Supervisor, Department Head or Administrator "
+        "can assign tickets."
+    )
 
     def has_permission(self, request, view):
         scope = get_queue_scope(request.user)
-        return scope is not None and scope[0].role == ROLE_SUPERVISOR
+        return scope is not None and scope[0].role in REASSIGN_ROLES
 
 
 def _display_name(user):
@@ -313,6 +321,18 @@ class ReassignTicketView(ReassignTicketBaseView):
             return self._not_found()
         kind, ticket = found
 
+        role = get_queue_scope(request.user)[0].role
+        if role == ROLE_ADMINISTRATOR and ticket.assigned_to_id is not None:
+            return Response(
+                {
+                    "detail": (
+                        "Administrators can only assign tickets that have "
+                        "no assignee. Ask a supervisor to reassign this one."
+                    )
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        
         serializer = ReassignTicketSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         technician_id = serializer.validated_data["technician_id"]

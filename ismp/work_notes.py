@@ -23,13 +23,18 @@ from rest_framework.permissions import SAFE_METHODS, BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ismp.oidc_auth import ISMPBearerRequired
-from ismp.campus_queue import ROLE_OFFICER, get_queue_scope
+from ismp.campus_queue import (
+    ROLE_DEPARTMENT_HEAD,
+    ROLE_OFFICER,
+    ROLE_SUPERVISOR,
+    get_queue_scope,
+)
 from ismp.models import WorkNote
+from ismp.oidc_auth import ISMPBearerRequired
 from ismp.ticket_status import KIND_INCIDENT, find_ticket
 
 # Widen this set if supervisors or administrators should add notes too.
-NOTE_WRITE_ROLES = {ROLE_OFFICER}
+NOTE_WRITE_ROLES = {ROLE_OFFICER, ROLE_SUPERVISOR, ROLE_DEPARTMENT_HEAD}
 
 MAX_NOTE_LENGTH = 5000
 
