@@ -486,12 +486,7 @@ class TicketTransferTests(APITestCase):
         unauthorized_users = (
             self.officer,
             self.requester,
-            make_user(
-                "transfer.head",
-                "Department Head",
-                self.campus,
-                self.department,
-            ),
+            
             None,
         )
         for user in unauthorized_users:
@@ -503,6 +498,20 @@ class TicketTransferTests(APITestCase):
         incident.refresh_from_db()
         self.assertEqual(incident.department, self.department)
         self.assertEqual(TicketAuditEntry.objects.count(), 0)
+
+    def test_department_head_can_transfer(self):
+        incident = self.make_incident()
+        head = make_user(
+            "transfer.head",
+            "Department Head",
+            self.campus,
+            self.department,
+        )
+        self.client.force_authenticate(head)
+        response = self.transfer(incident, **self.incident_payload())
+        self.assertEqual(response.status_code, 200)
+        incident.refresh_from_db()
+        self.assertNotEqual(incident.department, self.department)
 
     def test_supervisor_can_only_transfer_tickets_in_their_scope(self):
         out_of_scope = self.make_incident(

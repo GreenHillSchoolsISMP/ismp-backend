@@ -5,11 +5,16 @@ from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import serializers, status
+from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ismp.audit import record_audit
-from ismp.campus_queue import get_queue_scope
+from ismp.campus_queue import (
+    ROLE_DEPARTMENT_HEAD,
+    ROLE_SUPERVISOR,
+    get_queue_scope,
+)
 from ismp.models import (
     Incident,
     ServiceRequest,
@@ -19,7 +24,6 @@ from ismp.models import (
 from ismp.oidc_auth import ISMPBearerRequired
 from ismp.sla_clock import change_priority_clock
 from ismp.sla_service import change_urgency_clock
-from ismp.ticket_assignment import CanReassignTickets
 from ismp.ticket_status import (
     KIND_INCIDENT,
     KIND_SERVICE,
@@ -28,8 +32,18 @@ from ismp.ticket_status import (
 )
 
 
-class CanChangeTicketPriority(CanReassignTickets):
-    message = "Only a Department Supervisor can change ticket priority."
+class CanChangeTicketPriority(BasePermission):
+    message = (
+        "Only a Department Supervisor or Department Head can change "
+        "ticket priority."
+    )
+
+    def has_permission(self, request, view):
+        scope = get_queue_scope(request.user)
+        return scope is not None and scope[0].role in {
+            ROLE_SUPERVISOR,
+            ROLE_DEPARTMENT_HEAD,
+        }
 
 
 class TicketPriorityChangeSerializer(serializers.Serializer):

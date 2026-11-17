@@ -296,12 +296,6 @@ class TicketPriorityChangeTests(APITestCase):
             self.requester,
             self.officer,
             make_user(
-                "priority.head",
-                "Department Head",
-                self.campus,
-                self.department,
-            ),
-            make_user(
                 "priority.admin",
                 "Administrator",
                 self.campus,
@@ -317,6 +311,20 @@ class TicketPriorityChangeTests(APITestCase):
         incident.refresh_from_db()
         self.assertEqual(incident.priority, "P3")
         self.assertEqual(TicketAuditEntry.objects.count(), 0)
+
+    def test_department_head_can_change_priority(self):
+        incident = self.make_incident()
+        head = make_user(
+            "priority.head",
+            "Department Head",
+            self.campus,
+            self.department,
+        )
+        self.client.force_authenticate(head)
+        response = self.change_value(incident, "P1")
+        self.assertEqual(response.status_code, 200)
+        incident.refresh_from_db()
+        self.assertEqual(incident.priority, "P1")
 
     def test_incident_and_service_tickets_outside_scope_are_not_found(self):
         out_of_scope_incident = self.make_incident(
