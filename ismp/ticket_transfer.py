@@ -76,7 +76,7 @@ MAX_TRANSFER_REASON_LENGTH = MAX_REASSIGNMENT_REASON_LENGTH
 
 class CanTransferTickets(BasePermission):
     message = (
-        "Only a Department Supervisor or Administrator can transfer tickets."
+        "Only a Department Supervisor, Department Head or Administrator can transfer tickets."
     )
 
     def has_permission(self, request, view):
