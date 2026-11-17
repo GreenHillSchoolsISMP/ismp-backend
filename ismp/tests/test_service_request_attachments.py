@@ -12,6 +12,7 @@ from ismp.models import (
     ServiceRequestAttachment,
     ServiceRequest,
 )
+from ismp.tests.signed_in import signed_in_client
 
 SCANNER_DISABLED = pytest.mark.skip(
     reason="Malware scanning temporarily disabled; re-enable with the scanner."
@@ -69,7 +70,7 @@ def create_service_and_campus():
 @pytest.mark.django_db
 def test_service_request_upload_stores_attachment():
     service, campus = create_service_and_campus()
-    client = APIClient()
+    client = signed_in_client()
 
     response = client.post(
         "/api/v1/services/",
@@ -101,7 +102,7 @@ def test_service_request_upload_stores_attachment():
 
 @pytest.mark.django_db
 def test_service_request_rejects_spoofed_attachment():
-    client = APIClient()
+    client = signed_in_client()
 
     fake_pdf = SimpleUploadedFile(
         "evidence.pdf",
@@ -145,7 +146,7 @@ def test_service_request_rejects_upload_when_scanner_unavailable(monkeypatch):
 
     service, campus = create_service_and_campus()
 
-    response = APIClient().post(
+    response = signed_in_client().post(
         "/api/v1/services/",
         {   
             "service": service.id,
@@ -174,7 +175,7 @@ def create_service_attachment():
     # Create the service and campus before using their IDs.
     service, campus = create_service_and_campus()
 
-    response = APIClient().post(
+    response = signed_in_client().post(
         "/api/v1/services/",
         {
             "service": service.id,
@@ -218,7 +219,7 @@ def test_regular_user_cannot_download_service_attachment():
         password="Test-password-123!",
     )
 
-    client = APIClient()
+    client = signed_in_client()
     client.force_authenticate(user=user)
 
     response = client.get(
@@ -239,7 +240,7 @@ def test_admin_can_download_service_attachment():
         password="Test-password-123!",
     )
 
-    client = APIClient()
+    client = signed_in_client()
     client.force_authenticate(user=admin)
 
     response = client.get(

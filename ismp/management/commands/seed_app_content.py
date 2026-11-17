@@ -6,8 +6,7 @@ Everything here was previously hard-coded in the React app:
 * the departments highlighted in the "Popular Category" row
   (`POPULAR_SHORT_NAMES` in `IncidentCategories.tsx`),
 * the version/build/support/legal facts on the Settings page
-  (`APP_VERSION`, `APP_BUILD`, `SUPPORT_EMAIL` and the three legal links),
-* the demo user's profile, their signed-in devices and their notifications.
+  (`APP_VERSION`, `APP_BUILD`, `SUPPORT_EMAIL` and the three legal links).
 
 Running this command copies that data into the database so the backend becomes
 the single source of truth. The copies in the frontend are left untouched.
@@ -16,7 +15,7 @@ the single source of truth. The copies in the frontend are left untouched.
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
-from ismp.accounts import ensure_app_info, get_default_user
+from ismp.accounts import ensure_app_info
 from ismp.models import Department, GeneralFaq, PopularDepartment
 
 # From the old `content.ts` -> `POPULAR_FAQS`.
@@ -69,8 +68,7 @@ POPULAR_DEPARTMENTS = [
 class Command(BaseCommand):
     help = (
         "Copy the remaining frontend dummy data (popular FAQs, popular "
-        "departments, app/version facts and the demo account) into the "
-        "database."
+        "departments and app/version facts) into the database."
     )
 
     @transaction.atomic
@@ -121,12 +119,4 @@ class Command(BaseCommand):
         self.stdout.write(
             f"App info ready: {app_info.application} {app_info.version} "
             f"(build {app_info.build})."
-        )
-
-        user = get_default_user()
-        self.stdout.write(
-            "Demo account ready: "
-            f"{user.get_username()} with "
-            f"{user.sessions.count()} device(s) and "
-            f"{user.notifications.count()} notification(s)."
         )

@@ -88,12 +88,11 @@ def test_public_report_is_marked_as_public_source(payload):
     assert incident.source == "public"
 
 
-@override_settings(ISMP_AUTH_ENFORCED=True)
-def test_public_report_stays_open_without_creating_a_demo_user(payload):
+def test_public_report_stays_open_without_creating_any_user(payload):
     response = APIClient().post(URL, payload, format="json")
 
     assert response.status_code == 201
-    assert not get_user_model().objects.filter(username="okello.john").exists()
+    assert get_user_model().objects.count() == 0
 
 
 def test_client_cannot_choose_the_source(payload):

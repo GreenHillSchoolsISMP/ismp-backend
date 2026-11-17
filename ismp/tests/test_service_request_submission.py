@@ -25,6 +25,7 @@ from ismp.models import (
     ServiceCategory,
     ServiceRequest,
 )
+from ismp.tests.signed_in import signed_in_client
 
 SUBMIT_URL = "/api/v1/services/"
 
@@ -86,7 +87,7 @@ def submission_payload(service, campus, **overrides):
 def test_submission_returns_request_number_and_confirmation_details():
     service, campus, _ = create_catalogue_service()
 
-    response = APIClient().post(
+    response = signed_in_client().post(
         SUBMIT_URL,
         submission_payload(service, campus),
         format="json",
@@ -124,7 +125,7 @@ def test_submission_persists_request_and_service_specifications():
         ]
     )
 
-    response = APIClient().post(
+    response = signed_in_client().post(
         SUBMIT_URL,
         submission_payload(
             service,
@@ -167,7 +168,7 @@ def test_submission_records_the_acting_user_as_the_requester():
         last_name="Doe",
     )
 
-    client = APIClient()
+    client = signed_in_client()
     client.force_authenticate(user=acting_user)
 
     response = client.post(
@@ -189,7 +190,7 @@ def test_submission_records_the_acting_user_as_the_requester():
 @pytest.mark.django_db
 def test_each_submission_gets_a_distinct_request_number():
     service, campus, _ = create_catalogue_service()
-    client = APIClient()
+    client = signed_in_client()
 
     first = client.post(
         SUBMIT_URL,
@@ -218,7 +219,7 @@ def test_each_submission_gets_a_distinct_request_number():
 def test_service_needing_purchase_opens_as_pending_approval():
     service, campus, _ = create_catalogue_service(requires_purchase=True)
 
-    response = APIClient().post(
+    response = signed_in_client().post(
         SUBMIT_URL,
         submission_payload(service, campus),
         format="json",
@@ -232,7 +233,7 @@ def test_service_needing_purchase_opens_as_pending_approval():
 def test_submission_to_an_unavailable_service_is_rejected():
     service, campus, _ = create_catalogue_service(is_active=False)
 
-    response = APIClient().post(
+    response = signed_in_client().post(
         SUBMIT_URL,
         submission_payload(service, campus),
         format="json",
@@ -248,7 +249,7 @@ def test_unavailable_service_is_hidden_from_the_catalogue():
     available, _, _ = create_catalogue_service(name="Available service")
     create_catalogue_service(name="Withdrawn service", is_active=False)
 
-    response = APIClient().get(SUBMIT_URL)
+    response = signed_in_client().get(SUBMIT_URL)
 
     assert response.status_code == 200
 
@@ -266,7 +267,7 @@ def test_invalid_submission_returns_field_errors_and_saves_nothing():
     payload.pop("title")
     payload.pop("service_location")
 
-    response = APIClient().post(SUBMIT_URL, payload, format="json")
+    response = signed_in_client().post(SUBMIT_URL, payload, format="json")
 
     assert response.status_code == 400, response.data
     assert "title" in response.data
@@ -281,7 +282,7 @@ def test_urgency_and_justification_are_optional():
     payload.pop("urgency", None)
     payload.pop("business_justification", None)
 
-    response = APIClient().post(SUBMIT_URL, payload, format="json")
+    response = signed_in_client().post(SUBMIT_URL, payload, format="json")
 
     assert response.status_code == 201, response.data
 
@@ -289,7 +290,7 @@ def test_urgency_and_justification_are_optional():
 @pytest.mark.django_db
 def test_repeated_submission_with_the_same_key_reuses_the_first_request():
     service, campus, _ = create_catalogue_service()
-    client = APIClient()
+    client = signed_in_client()
 
     first = client.post(
         SUBMIT_URL,
@@ -317,7 +318,7 @@ def test_repeated_submission_with_the_same_key_reuses_the_first_request():
 @pytest.mark.django_db
 def test_identical_payload_without_a_key_is_not_duplicated():
     service, campus, _ = create_catalogue_service()
-    client = APIClient()
+    client = signed_in_client()
 
     first = client.post(
         SUBMIT_URL,
@@ -340,7 +341,7 @@ def test_identical_payload_without_a_key_is_not_duplicated():
 @pytest.mark.django_db
 def test_identical_payload_outside_the_replay_window_creates_a_new_request():
     service, campus, _ = create_catalogue_service()
-    client = APIClient()
+    client = signed_in_client()
 
     first = client.post(
         SUBMIT_URL,
@@ -372,7 +373,7 @@ def test_identical_payload_outside_the_replay_window_creates_a_new_request():
 @pytest.mark.django_db
 def test_duplicate_request_failure_still_returns_the_original_request():
     service, campus, _ = create_catalogue_service()
-    client = APIClient()
+    client = signed_in_client()
 
     first = client.post(
         SUBMIT_URL,
@@ -415,7 +416,7 @@ def test_database_failure_returns_a_retryable_error():
         "create",
         side_effect=DatabaseError("connection lost"),
     ):
-        response = APIClient().post(
+        response = signed_in_client().post(
             SUBMIT_URL,
             submission_payload(service, campus),
             format="json",
@@ -434,7 +435,7 @@ def test_required_by_in_the_past_is_rejected():
         timezone.now() - timedelta(days=1)
     ).isoformat()
 
-    response = APIClient().post(SUBMIT_URL, payload, format="json")
+    response = signed_in_client().post(SUBMIT_URL, payload, format="json")
 
     assert response.status_code == 400, response.data
     assert "required_by" in response.data
@@ -450,7 +451,7 @@ def test_required_by_in_the_future_is_saved():
         timezone.now() + timedelta(days=5)
     ).isoformat()
 
-    response = APIClient().post(SUBMIT_URL, payload, format="json")
+    response = signed_in_client().post(SUBMIT_URL, payload, format="json")
 
     assert response.status_code == 201, response.data
     assert response.data["required_by"] is not None
@@ -469,7 +470,7 @@ def test_campus_rule_routes_service_request_to_destination_campus():
         destination_campus=destination,
     )
 
-    response = APIClient().post(
+    response = signed_in_client().post(
         SUBMIT_URL,
         submission_payload(service, source_campus),
         format="json",
@@ -490,7 +491,7 @@ def test_service_request_stays_in_source_campus_without_a_matching_rule():
         destination_campus=destination,
     )
 
-    response = APIClient().post(
+    response = signed_in_client().post(
         SUBMIT_URL,
         submission_payload(service, source_campus),
         format="json",
@@ -510,7 +511,7 @@ def test_incident_rule_does_not_route_service_requests():
         destination_campus=destination,
     )
 
-    response = APIClient().post(
+    response = signed_in_client().post(
         SUBMIT_URL,
         submission_payload(service, source_campus),
         format="json",
@@ -531,7 +532,7 @@ def test_inactive_rule_does_not_route_service_requests():
         is_active=False,
     )
 
-    response = APIClient().post(
+    response = signed_in_client().post(
         SUBMIT_URL,
         submission_payload(service, source_campus),
         format="json",

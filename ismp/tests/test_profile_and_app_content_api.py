@@ -24,9 +24,60 @@ from ismp.models import (
 )
 
 
+TEST_USERNAME = "grace.nabwire"
+
+
 @pytest.fixture
-def client():
-    return APIClient()
+def signed_in_user(db):
+    """A real account, as the backend always sees one: someone who signed in."""
+    from django.contrib.auth import get_user_model
+
+    return get_user_model().objects.create_user(
+        username=TEST_USERNAME,
+        email="grace.nabwire@greenhill.edu",
+        first_name="Grace",
+        last_name="Nabwire",
+        password="pass12345",
+    )
+
+
+@pytest.fixture
+def client(signed_in_user):
+    api = APIClient()
+    api.force_authenticate(signed_in_user)
+    return api
+
+
+@pytest.fixture
+def my_sessions(signed_in_user):
+    """Two devices the person is signed in on, created for the tests that need them."""
+    current = UserSession.objects.create(
+        user=signed_in_user, device="Chrome", is_current=True
+    )
+    other = UserSession.objects.create(
+        user=signed_in_user, device="Safari on iPhone", is_current=False
+    )
+    return current, other
+
+
+@pytest.fixture
+def my_notifications(signed_in_user):
+    """Three notifications of different kinds, two of them unread."""
+    return [
+        Notification.objects.create(
+            user=signed_in_user, kind="announcement", title="Welcome", message="Hello."
+        ),
+        Notification.objects.create(
+            user=signed_in_user, kind="reminder", title="Reminder", message="Soon."
+        ),
+        Notification.objects.create(
+            user=signed_in_user,
+            kind="ticket",
+            title="Ticket received",
+            message="We have it.",
+            read=True,
+        ),
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -58,7 +109,7 @@ def test_profile_endpoint_returns_identity_and_auth_facts(client):
     ):
         assert field in body
 
-    assert body["username"] == "okello.john"
+    assert body["username"] == TEST_USERNAME
 
 
 @pytest.mark.django_db
@@ -82,7 +133,7 @@ def test_profile_endpoint_persists_updates(client):
     assert body["role"] == "Teacher"
     assert body["initials"] == "NG"
 
-    profile = UserProfile.objects.get(user__username="okello.john")
+    profile = UserProfile.objects.get(user__username=TEST_USERNAME)
 
     assert profile.full_name == "Nabwire Grace"
     assert profile.phone == "+256 70 123 4567"
@@ -172,7 +223,7 @@ def test_settings_endpoint_persists_toggles(client):
 
     assert response.status_code == 200
 
-    profile = UserProfile.objects.get(user__username="okello.john")
+    profile = UserProfile.objects.get(user__username=TEST_USERNAME)
 
     assert profile.notify_email_digest is True
     assert profile.two_factor is True
@@ -198,7 +249,7 @@ def test_settings_endpoint_rejects_unknown_theme(client):
 
 
 @pytest.mark.django_db
-def test_profile_sessions_are_seeded_and_listed(client):
+def test_profile_sessions_are_listed(client, my_sessions):
     response = client.get("/api/v1/profile/sessions/")
 
     assert response.status_code == 200
@@ -211,7 +262,7 @@ def test_profile_sessions_are_seeded_and_listed(client):
 
 
 @pytest.mark.django_db
-def test_current_device_cannot_be_revoked(client):
+def test_current_device_cannot_be_revoked(client, my_sessions):
     sessions = client.get("/api/v1/profile/sessions/").json()
     current = next(session for session in sessions if session["is_current"])
 
@@ -221,15 +272,14 @@ def test_current_device_cannot_be_revoked(client):
 
 
 @pytest.mark.django_db
-def test_other_device_can_be_revoked(client):
+def test_other_device_can_be_revoked(client, my_sessions):
     sessions = client.get("/api/v1/profile/sessions/").json()
     other = next(
         (session for session in sessions if not session["is_current"]),
         None,
     )
 
-    if other is None:
-        pytest.skip("no secondary seeded session")
+    assert other is not None
 
     response = client.delete(f"/api/v1/profile/sessions/{other['id']}/")
 
@@ -242,7 +292,7 @@ def test_password_change_updates_timestamp(client):
     response = client.post(
         "/api/v1/profile/password/",
         {
-            "current_password": "",
+            "current_password": "pass12345",
             "new_password": "brand-new-secret",
             "confirm_password": "brand-new-secret",
         },
@@ -251,7 +301,7 @@ def test_password_change_updates_timestamp(client):
 
     assert response.status_code == 200
 
-    profile = UserProfile.objects.get(user__username="okello.john")
+    profile = UserProfile.objects.get(user__username=TEST_USERNAME)
 
     assert profile.user.check_password("brand-new-secret")
     assert profile.password_changed_at is not None
@@ -287,7 +337,7 @@ def test_password_change_rejects_short_or_mismatched(client):
 
 
 @pytest.mark.django_db
-def test_notifications_are_seeded_and_listed(client):
+def test_notifications_are_listed(client, my_notifications):
     response = client.get("/api/v1/notifications/")
 
     assert response.status_code == 200
@@ -303,7 +353,7 @@ def test_notifications_are_seeded_and_listed(client):
 
 
 @pytest.mark.django_db
-def test_notification_can_be_marked_read(client):
+def test_notification_can_be_marked_read(client, my_notifications):
     notifications = client.get("/api/v1/notifications/").json()
     notification = next(
         (item for item in notifications if item["read"] is False),
@@ -319,18 +369,18 @@ def test_notification_can_be_marked_read(client):
 
 
 @pytest.mark.django_db
-def test_notifications_can_all_be_marked_read(client):
+def test_notifications_can_all_be_marked_read(client, my_notifications):
     response = client.post("/api/v1/notifications/read-all/")
 
     assert response.status_code == 200
 
-    remaining = Notification.objects.filter(user__username="okello.john", read=False)
+    remaining = Notification.objects.filter(user__username=TEST_USERNAME, read=False)
 
     assert not remaining.exists()
 
 
 @pytest.mark.django_db
-def test_notifications_can_be_cleared(client):
+def test_notifications_can_be_cleared(client, my_notifications):
     response = client.post("/api/v1/notifications/clear/")
 
     assert response.status_code == 204
@@ -339,11 +389,8 @@ def test_notifications_can_be_cleared(client):
 
 @pytest.mark.django_db
 def test_submitting_an_incident_creates_a_notification(client):
-    from ismp.accounts import get_default_user
-
-    # Resolve the acting user first so the seeded notifications already exist
-    # and the count delta below is exactly the new ticket notification.
-    get_default_user()
+    # The signed-in user's notifications start empty, so the count delta below
+    # is exactly the new ticket notification.
 
     department = Department.objects.create(name="ICT")
     category = Category.objects.create(name="ICT", department=department)
@@ -569,10 +616,8 @@ def test_department_subcategories_endpoint_flattens_categories(client):
 # ---------------------------------------------------------------------------
 
 
-def create_binned_incident():
-    """Create an incident owned by the demo user so the bin can find it."""
-
-    from ismp.accounts import get_default_user
+def create_binned_incident(owner):
+    """Create an incident owned by the signed-in user so the bin can find it."""
 
     department = Department.objects.create(name="ICT")
     category = Category.objects.create(name="ICT", department=department)
@@ -587,7 +632,7 @@ def create_binned_incident():
     from ismp.models import Incident
 
     incident = Incident.objects.create(
-        requester=get_default_user(),
+        requester=owner,
         department=department,
         category=category,
         subcategory=subcategory,
@@ -604,8 +649,8 @@ def create_binned_incident():
 
 
 @pytest.mark.django_db
-def test_ticket_can_be_moved_to_the_bin_and_restored(client):
-    ticket_number = create_binned_incident()
+def test_ticket_can_be_moved_to_the_bin_and_restored(client, signed_in_user):
+    ticket_number = create_binned_incident(signed_in_user)
 
     response = client.post(f"/api/v1/tickets/{ticket_number}/delete/")
 
@@ -625,8 +670,8 @@ def test_ticket_can_be_moved_to_the_bin_and_restored(client):
 
 
 @pytest.mark.django_db
-def test_my_tickets_hides_binned_by_default(client):
-    ticket_number = create_binned_incident()
+def test_my_tickets_hides_binned_by_default(client, signed_in_user):
+    ticket_number = create_binned_incident(signed_in_user)
 
     assert client.get("/api/v1/tickets/").json()["count"] == 1
 
@@ -637,8 +682,8 @@ def test_my_tickets_hides_binned_by_default(client):
 
 
 @pytest.mark.django_db
-def test_bin_actions_reject_unsupported_action(client):
-    ticket_number = create_binned_incident()
+def test_bin_actions_reject_unsupported_action(client, signed_in_user):
+    ticket_number = create_binned_incident(signed_in_user)
 
     response = client.post(f"/api/v1/tickets/{ticket_number}/purge/")
 
@@ -653,15 +698,13 @@ def test_bin_actions_return_404_for_unknown_ticket(client):
 
 
 @pytest.mark.django_db
-def test_service_ticket_can_be_moved_to_the_bin(client):
-    from ismp.accounts import get_default_user
-
+def test_service_ticket_can_be_moved_to_the_bin(client, signed_in_user):
     ticket = ServiceRequest.objects.create(
         ticket_type="SERVICE",
         category="New staff hardware provisioning",
         description="Please set up a laptop.",
-        reportedBy="Okello John",
-        requester=get_default_user(),
+        reportedBy="Grace Nabwire",
+        requester=signed_in_user,
     )
 
     response = client.post(f"/api/v1/tickets/{ticket.ticketNumber}/delete/")
@@ -675,15 +718,13 @@ def test_service_ticket_can_be_moved_to_the_bin(client):
 
 
 @pytest.mark.django_db
-def test_service_ticket_in_bin_can_be_restored(client):
-    from ismp.accounts import get_default_user
-
+def test_service_ticket_in_bin_can_be_restored(client, signed_in_user):
     ticket = ServiceRequest.objects.create(
         ticket_type="SERVICE",
         category="New staff hardware provisioning",
         description="Please set up a laptop.",
-        reportedBy="Okello John",
-        requester=get_default_user(),
+        reportedBy="Grace Nabwire",
+        requester=signed_in_user,
     )
 
     client.post(f"/api/v1/tickets/{ticket.ticketNumber}/delete/")
@@ -697,10 +738,10 @@ def test_service_ticket_in_bin_can_be_restored(client):
 
 
 @pytest.mark.django_db
-def test_no_permanent_delete_endpoint_exists(client):
+def test_no_permanent_delete_endpoint_exists(client, signed_in_user):
     """The bin is restore-only; nothing may permanently destroy a ticket."""
 
-    ticket_number = create_binned_incident()
+    ticket_number = create_binned_incident(signed_in_user)
 
     # Move it to the bin first: the bin is the only place a ticket can sit
     # before being restored again.
@@ -816,12 +857,11 @@ def test_a_notification_problem_never_loses_or_fails_a_submitted_ticket(
 
 
 @pytest.mark.django_db
-def test_a_ticket_notification_carries_the_ticket_number_to_the_frontend(client):
-    from ismp.accounts import create_ticket_notification, get_default_user
+def test_a_ticket_notification_carries_the_ticket_number_to_the_frontend(client, signed_in_user):
+    from ismp.accounts import create_ticket_notification
 
-    user = get_default_user()
     create_ticket_notification(
-        user=user,
+        user=signed_in_user,
         ticket_number="INC-20261112-0099",
         title="Projector",
         category_name="ICT",
@@ -830,3 +870,95 @@ def test_a_ticket_notification_carries_the_ticket_number_to_the_frontend(client)
     items = client.get("/api/v1/notifications/").json()
 
     assert any(item["ticket_number"] == "INC-20261112-0099" for item in items)
+
+
+# ---------------------------------------------------------------------------
+# No fake default user
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_nobody_is_signed_in_means_no_profile_not_a_made_up_one():
+    response = APIClient().get("/api/v1/profile/")
+
+    assert response.status_code in (401, 403)
+    assert not UserProfile.objects.exists()
+
+
+@pytest.mark.django_db
+def test_no_account_is_ever_created_for_an_anonymous_request():
+    from django.contrib.auth import get_user_model
+
+    APIClient().get("/api/v1/profile/")
+    APIClient().get("/api/v1/notifications/")
+
+    assert get_user_model().objects.count() == 0
+
+
+@pytest.mark.django_db
+def test_the_profile_is_the_signed_in_persons_own(client):
+    body = client.get("/api/v1/profile/").json()
+
+    assert body["username"] == TEST_USERNAME
+    assert body["full_name"] == "Grace Nabwire"
+    assert body["email"] == "grace.nabwire@greenhill.edu"
+
+
+@pytest.mark.django_db
+def test_a_new_profile_has_no_invented_details(client):
+    body = client.get("/api/v1/profile/").json()
+
+    assert body["phone"] == ""
+    assert body["bio"] == ""
+
+
+@pytest.mark.django_db
+def test_a_new_account_starts_with_no_fake_notifications_or_devices(client):
+    assert client.get("/api/v1/notifications/").json() == []
+    assert UserSession.objects.count() == 0
+
+
+@pytest.mark.django_db
+def test_each_person_only_sees_their_own_tickets(client, signed_in_user):
+    from django.contrib.auth import get_user_model
+
+    other = get_user_model().objects.create_user(
+        username="someone.else", password="pass12345"
+    )
+    mine = create_binned_incident(signed_in_user)
+    theirs_owner = other
+
+    department = Department.objects.create(name="Other Department")
+    category = Category.objects.create(name="Other", department=department)
+    subcategory = Subcategory.objects.create(
+        category=category, name="Other sub", priority="P3", sla="24 hours"
+    )
+    campus = Campus.objects.create(name="Other Campus", location="X")
+    from ismp.models import Incident
+
+    Incident.objects.create(
+        requester=theirs_owner,
+        department=department,
+        category=category,
+        subcategory=subcategory,
+        campus=campus,
+        title="Not mine",
+        location="Elsewhere",
+        description="Belongs to someone else.",
+        priority="P3",
+        sla="24 hours",
+        ticket_number="INC-TEST-OTHER-1",
+    )
+
+    numbers = [t.get("ticket_number") or t.get("id") for t in _my_incidents(client)]
+
+    assert mine in numbers
+    assert "INC-TEST-OTHER-1" not in numbers
+
+
+def _my_incidents(client):
+    response = client.get("/api/v1/incidents/history/")
+    if response.status_code != 200:
+        response = client.get("/api/v1/tickets/")
+    data = response.json()
+    return data["results"] if isinstance(data, dict) and "results" in data else data

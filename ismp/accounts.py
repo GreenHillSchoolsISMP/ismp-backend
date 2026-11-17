@@ -1,16 +1,14 @@
 """Helpers for resolving the acting user and for backend-owned notifications.
 
-The ISMP frontend has no sign-in screen yet, so every request needs a stable
-"acting user". `get_default_user()` creates (once) the demo account that the
-app belongs to and attaches a `UserProfile`, its seeded devices and its seeded
-notifications. Everything the profile, settings, notifications and bin screens
-need therefore has a real backend row to read back.
+The acting user is always a real, signed-in person: the account their sign-in
+(or, in local development, a Django login) identified. The backend never makes
+up a user, so the profile, settings, notifications and bin screens only ever
+show that person's own data.
 """
 
 import logging
 
 from django.conf import settings
-from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -19,18 +17,12 @@ from rest_framework.exceptions import NotAuthenticated
 from ismp.campus_queue import PROFILE_SCOPE_FIELDS, QUEUE_ROLES
 from ismp.models import (
     AppInfo,
-    Campus,
-    Department,
     LegalLink,
     Notification,
     UserProfile,
-    UserSession,
 )
 
 logger = logging.getLogger(__name__)
-
-DEMO_USERNAME = "okello.john"
-DEMO_EMAIL = "okello.john@greenhill.edu"
 
 DEFAULT_APP_INFO = {
     "application": "GreenHill ISMP",
@@ -64,50 +56,6 @@ DEFAULT_LEGAL_LINKS = [
     },
 ]
 
-DEFAULT_SESSIONS = [
-    {
-        "device": "Chrome",
-        "network": "GreenHill Kibuli Campus network",
-        "is_current": True,
-    },
-    {
-        "device": "Safari on iPhone",
-        "network": "Mobile data",
-        "is_current": False,
-    },
-]
-
-DEFAULT_NOTIFICATIONS = [
-    {
-        "kind": "announcement",
-        "title": "Welcome to the GreenHill service desk",
-        "message": (
-            "Report an incident or request a service and track everything "
-            "from the Requests page."
-        ),
-        "read": False,
-    },
-    {
-        "kind": "reminder",
-        "title": "Weekly tickets digest",
-        "message": (
-            "Your campus facilities team reviews open tickets every Friday "
-            "afternoon."
-        ),
-        "read": False,
-    },
-    {
-        "kind": "ticket",
-        "title": "Your first ticket will appear here",
-        "message": (
-            "Once you submit a report we will send updates straight to this "
-            "page."
-        ),
-        "read": True,
-    },
-]
-
-
 def ensure_app_info():
     """Create the singleton app-info row and its legal links if missing."""
 
@@ -132,132 +80,42 @@ def ensure_app_info():
 
 
 def current_user(request):
-    """The authenticated user, or the demo account when auth is not enforced."""
+    """The signed-in user making this request.
+
+    There is no fallback account: a request with no signed-in user is refused,
+    so nobody ever sees, or acts as, a person they are not.
+    """
 
     user = getattr(request, "user", None)
     if user is not None and user.is_authenticated:
         return user
-    if settings.ISMP_AUTH_ENFORCED:
-        raise NotAuthenticated("Sign in with GreenHill Auth to access ISMP.")
-    return get_default_user()
+    raise NotAuthenticated("Sign in with GreenHill Auth to access ISMP.")
 
 
 def owned_tickets_query(request, user):
-    """A `Q` matching every ticket that belongs to the acting user.
+    """A `Q` matching every ticket that belongs to the signed-in user."""
 
-    ISMP has no sign-in screen, so an incident can be submitted before an owner
-    is recorded (`requester=None`). Those tickets still belong to the shared
-    demo account, otherwise the Requests page and the bin would silently lose
-    everything the user just submitted.
-    """
-
-    request_user = getattr(request, "user", None)
-    if request_user is not None and request_user.is_authenticated:
-        return Q(requester=user)
-
-    return Q(requester=user) | Q(requester__isnull=True)
-
-
-def get_default_user():
-    """Return the app's demo user, creating it with seeded content."""
-
-    user_model = get_user_model()
-
-    user, created = user_model.objects.get_or_create(
-        username=DEMO_USERNAME,
-        defaults={
-            "email": DEMO_EMAIL,
-            "first_name": "Okello",
-            "last_name": "John",
-            "is_staff": False,
-            "is_active": True,
-        },
-    )
-
-    if created:
-        user.set_unusable_password()
-        user.save(update_fields=["password"])
-
-    ensure_profile(user)
-    return user
+    return Q(requester=user)
 
 
 def ensure_profile(user):
-    """Ensure a profile exists, seeding demo content only in legacy mode."""
+    """The user's profile, created from their account details if missing.
 
-    if settings.ISMP_AUTH_ENFORCED:
-        profile, _created = UserProfile.objects.get_or_create(
-            user=user,
-            defaults={
-                "full_name": (
-                    f"{user.first_name} {user.last_name}".strip()
-                    or user.get_username()
-                ),
-                "role": "Staff",
-            },
-        )
-        return profile
+    Only what the account itself says is filled in (their name and a default
+    role); nothing else is invented.
+    """
 
-    campus = Campus.objects.filter(name__icontains="Kibuli").first()
-    if campus is None:
-        campus = Campus.objects.first()
-
-    department = Department.objects.filter(name="Administration").first()
-    if department is None:
-        department = Department.objects.first()
-
-    profile, created = UserProfile.objects.get_or_create(
+    profile, _created = UserProfile.objects.get_or_create(
         user=user,
         defaults={
             "full_name": (
                 f"{user.first_name} {user.last_name}".strip()
                 or user.get_username()
             ),
-            "phone": "+256 72 000 0000",
             "role": "Staff",
-            "bio": "Front office coordinator at GreenHill Schools.",
-            "campus": campus,
-            "department": department,
-            "last_login_at": timezone.now(),
-            "password_changed_at": timezone.now(),
         },
     )
-
-    if created:
-        seed_sessions(user)
-        seed_notifications(user)
-
     return profile
-
-
-def seed_sessions(user):
-    """Create the device list shown in Settings."""
-
-    for session in DEFAULT_SESSIONS:
-        UserSession.objects.get_or_create(
-            user=user,
-            device=session["device"],
-            defaults={
-                "network": session["network"],
-                "is_current": session["is_current"],
-                "last_active": timezone.now(),
-            },
-        )
-
-
-def seed_notifications(user):
-    """Create the starter notifications for a brand new profile."""
-
-    for notification in DEFAULT_NOTIFICATIONS:
-        Notification.objects.get_or_create(
-            user=user,
-            title=notification["title"],
-            defaults={
-                "kind": notification["kind"],
-                "message": notification["message"],
-                "read": notification["read"],
-            },
-        )
 
 
 def create_ticket_notification(user, ticket_number, title, category_name):

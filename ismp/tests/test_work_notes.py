@@ -56,34 +56,34 @@ class WorkNoteTests(APITestCase):
         self.client.force_authenticate(self.officer)
 
     def make_incident(self, **overrides):
-        fields = dict(
-            requester=self.requester,
-            department=self.department,
-            category=self.category,
-            subcategory=self.subcategory,
-            campus=self.campus,
-            title="Broken light",
-            location="Block A",
-            description="The light is out.",
-            priority="P3",
-            sla="24 hours",
-            ticket_number="INC-20261024-0001",
-        )
+        fields ={
+            "requester":self.requester,
+            "department":self.department,
+            "category":self.category,
+            "subcategory":self.subcategory,
+            "campus":self.campus,
+            "title":"Broken light",
+            "location":"Block A",
+            "description":"The light is out.",
+            "priority":"P3",
+            "sla":"24 hours",
+            "ticket_number":"INC-20261024-0001",
+        }
         fields.update(overrides)
         return Incident.objects.create(**fields)
 
     def make_service(self, **overrides):
-        fields = dict(
-            ticket_type="SERVICE",
-            status="OPEN",
-            requester=self.requester,
-            department=self.department,
-            campus=self.campus,
-            category="Electrical",
-            title="Fit a socket",
-            description="Please fit a socket.",
-            reportedBy="requester",
-        )
+        fields = {
+            "ticket_type":"SERVICE",
+            "status":"OPEN",
+            "requester":self.requester,
+            "department":self.department,
+            "campus":self.campus,
+            "category":"Electrical",
+            "title":"Fit a socket",
+            "description":"Please fit a socket.",
+            "reportedBy":"requester",
+        }
         fields.update(overrides)
         return ServiceRequest.objects.create(**fields)
 
@@ -200,24 +200,33 @@ class WorkNoteTests(APITestCase):
         response = self.get_notes(incident.ticket_number)
         self.assertIn(response.status_code, (401, 403))
 
-    def test_other_queue_roles_can_read_but_not_add(self):
+    def test_administrator_can_read_but_not_add(self):
         incident = self.make_incident()
         self.post_note(incident.ticket_number, body="Team note.")
+        user = make_user("admin", "Administrator", None, None)
+        self.client.force_authenticate(user)
+        read = self.get_notes(incident.ticket_number)
+        self.assertEqual(read.status_code, 200)
+        self.assertEqual(len(read.data), 1)
+        write = self.post_note(incident.ticket_number, body="Nope.")
+        self.assertEqual(write.status_code, 403)
+        self.assertEqual(WorkNote.objects.count(), 1)
+
+    def test_supervisors_and_heads_can_add_notes(self):
+        incident = self.make_incident()
         cases = [
             ("supervisor", "Department Supervisor", self.campus, self.department),
             ("head", "Department Head", None, self.department),
-            ("admin", "Administrator", None, None),
         ]
         for username, role, campus, department in cases:
             with self.subTest(role=role):
                 user = make_user(username, role, campus, department)
                 self.client.force_authenticate(user)
-                read = self.get_notes(incident.ticket_number)
-                self.assertEqual(read.status_code, 200)
-                self.assertEqual(len(read.data), 1)
-                write = self.post_note(incident.ticket_number, body="Nope.")
-                self.assertEqual(write.status_code, 403)
-        self.assertEqual(WorkNote.objects.count(), 1)
+                write = self.post_note(
+                    incident.ticket_number, body=f"Note from {username}."
+                )
+                self.assertEqual(write.status_code, 201)
+        self.assertEqual(WorkNote.objects.count(), 2)
 
     def test_officer_in_other_department_gets_404(self):
         incident = self.make_incident()

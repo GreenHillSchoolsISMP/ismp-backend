@@ -18,6 +18,26 @@ docker compose up --build
 
 The API will be available at `http://localhost:8000`.
 
+### Signing in locally
+
+The backend never makes up a user. Every request that needs to know who is
+acting (the profile, settings, notifications, my tickets and the bin) is
+refused with a 401 or 403 unless someone is signed in, and a signed-in person
+only ever sees their own data. There is no demo account.
+
+To work locally without the school's sign-in service, use a real Django
+account:
+
+1. Create one: `python manage.py createsuperuser`.
+2. Open `http://localhost:8000/admin/` and sign in with it. The session cookie
+   is shared with the frontend (cookies ignore the port), so the app at
+   `http://localhost:5173` then runs as that account.
+3. The first time the account is used, a profile is created from its name and
+   a default `Staff` role. Set a different role or a campus and department in
+   the admin if you need to try a role-specific page.
+
+Reports made through the public page (`/report`) need no account at all.
+
 ## Help content
 
 The API provides information content for the incident-reporting and service-request screens.

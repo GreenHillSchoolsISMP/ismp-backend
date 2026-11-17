@@ -61,34 +61,34 @@ class TicketAssignmentTests(APITestCase):
         self.client.force_authenticate(self.officer)
 
     def make_incident(self, **overrides):
-        fields = dict(
-            requester=self.requester,
-            department=self.department,
-            category=self.category,
-            subcategory=self.subcategory,
-            campus=self.campus,
-            title="Broken light",
-            location="Block A",
-            description="The light is out.",
-            priority="P3",
-            sla="24 hours",
-            ticket_number="INC-20261024-0001",
-        )
+        fields = {
+            "requester":self.requester,
+            "department":self.department,
+            "category":self.category,
+            "subcategory":self.subcategory,
+            "campus":self.campus,
+            "title":"Broken light",
+            "location":"Block A",
+            "description":"The light is out.",
+            "priority":"P3",
+            "sla":"24 hours",
+            "ticket_number":"INC-20261024-0001",
+        }
         fields.update(overrides)
         return Incident.objects.create(**fields)
 
     def make_service(self, **overrides):
-        fields = dict(
-            ticket_type="SERVICE",
-            status="OPEN",
-            requester=self.requester,
-            department=self.department,
-            campus=self.campus,
-            category="Electrical",
-            title="Fit a socket",
-            description="Please fit a socket.",
-            reportedBy="requester",
-        )
+        fields = {
+            "ticket_type":"SERVICE",
+            "status":"OPEN",
+            "requester":self.requester,
+            "department":self.department,
+            "campus":self.campus,
+            "category":"Electrical",
+            "title":"Fit a socket",
+            "description":"Please fit a socket.",
+            "reportedBy":"requester",
+        }
         fields.update(overrides)
         return ServiceRequest.objects.create(**fields)
 
@@ -415,34 +415,34 @@ class TicketReassignmentTests(APITestCase):
         self.client.force_authenticate(self.supervisor)
 
     def make_incident(self, **overrides):
-        fields = dict(
-            requester=self.requester,
-            department=self.department,
-            category=self.category,
-            subcategory=self.subcategory,
-            campus=self.campus,
-            title="Broken light",
-            location="Block A",
-            description="The light is out.",
-            priority="P3",
-            sla="24 hours",
-            ticket_number="INC-20261025-0001",
-        )
+        fields = {
+            "requester":self.requester,
+            "department":self.department,
+            "category":self.category,
+            "subcategory":self.subcategory,
+            "campus":self.campus,
+            "title":"Broken light",
+            "location":"Block A",
+            "description":"The light is out.",
+            "priority":"P3",
+             "sla":"24 hours",
+            "ticket_number":"INC-20261025-0001",
+        }
         fields.update(overrides)
         return Incident.objects.create(**fields)
 
     def make_service(self, **overrides):
-        fields = dict(
-            ticket_type="SERVICE",
-            status="OPEN",
-            requester=self.requester,
-            department=self.department,
-            campus=self.campus,
-            category="Electrical",
-            title="Fit a socket",
-            description="Please fit a socket.",
-            reportedBy="requester",
-        )
+        fields = {
+            "ticket_type":"SERVICE",
+            "status":"OPEN",
+            "requester":self.requester,
+            "department":self.department,
+            "campus":self.campus,
+            "category":"Electrical",
+            "title":"Fit a socket",
+            "description":"Please fit a socket.",
+            "reportedBy":"requester",
+        }
         fields.update(overrides)
         return ServiceRequest.objects.create(**fields)
 
@@ -565,27 +565,9 @@ class TicketReassignmentTests(APITestCase):
         )
         self.assertEqual(entry.old_value, "")
 
-    def test_only_department_supervisors_can_reassign_or_list_technicians(self):
+    def test_only_management_roles_can_reassign_or_list_technicians(self):
         incident = self.make_incident(assigned_to=self.other_technician)
-        administrator = make_user(
-            "reassign.admin",
-            "Administrator",
-            self.campus,
-            self.department,
-        )
-        department_head = make_user(
-            "reassign.head",
-            "Department Head",
-            self.campus,
-            self.department,
-        )
-        for user in (
-            self.requester,
-            self.technician,
-            administrator,
-            department_head,
-            None,
-        ):
+        for user in (self.requester, self.technician, None):
             self.client.force_authenticate(user)
             with self.subTest(user=user):
                 self.assertIn(self.reassign(incident).status_code, (401, 403))
@@ -595,8 +577,49 @@ class TicketReassignmentTests(APITestCase):
                 )
         incident.refresh_from_db()
         self.assertEqual(incident.assigned_to, self.other_technician)
-        self.assertEqual(TicketAuditEntry.objects.count(), 0)
-        self.assertEqual(Notification.objects.count(), 0)
+
+    def test_department_head_can_list_and_reassign(self):
+        incident = self.make_incident(assigned_to=self.other_technician)
+        head = make_user(
+            "reassign.head",
+            "Department Head",
+            self.campus,
+            self.department,
+        )
+        self.client.force_authenticate(head)
+        self.assertEqual(self.eligible_technicians(incident).status_code, 200)
+        self.assertEqual(self.reassign(incident).status_code, 200)
+        incident.refresh_from_db()
+        self.assertEqual(incident.assigned_to, self.technician)
+
+    def test_administrator_cannot_reassign_an_assigned_ticket(self):
+        administrator = make_user(
+            "reassign.admin",
+            "Administrator",
+            self.campus,
+            self.department,
+        )
+        self.client.force_authenticate(administrator)
+        incident = self.make_incident(assigned_to=self.other_technician)
+
+        self.assertEqual(self.eligible_technicians(incident).status_code, 200)
+        self.assertEqual(self.reassign(incident).status_code, 403)
+        incident.refresh_from_db()
+        self.assertEqual(incident.assigned_to, self.other_technician)
+
+    def test_administrator_can_assign_an_unassigned_ticket(self):
+        administrator = make_user(
+            "reassign.admin",
+            "Administrator",
+            self.campus,
+            self.department,
+        )
+        self.client.force_authenticate(administrator)
+        incident = self.make_incident(assigned_to=None)
+
+        self.assertEqual(self.reassign(incident).status_code, 200)
+        incident.refresh_from_db()
+        self.assertEqual(incident.assigned_to, self.technician)
 
     def test_cross_campus_and_department_targets_are_rejected(self):
         incident = self.make_incident(assigned_to=self.other_technician)

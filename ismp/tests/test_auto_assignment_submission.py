@@ -22,6 +22,7 @@ from ismp.tests.test_service_request_submission import (
     create_catalogue_service,
     submission_payload,
 )
+from ismp.tests.signed_in import signed_in_client
 
 OFFICER = "Campus Action Officer"
 
@@ -35,7 +36,7 @@ def make_officer(username, campus, department):
 
 
 def post_incident(department, category, subcategory, campus):
-    return APIClient().post(
+    return signed_in_client().post(
         "/api/v1/incidents/",
         incident_payload(department, category, subcategory, campus),
         format="json",
@@ -43,7 +44,7 @@ def post_incident(department, category, subcategory, campus):
 
 
 def post_service(service, campus):
-    return APIClient().post(
+    return signed_in_client().post(
         SUBMIT_URL,
         submission_payload(service, campus),
         format="json",

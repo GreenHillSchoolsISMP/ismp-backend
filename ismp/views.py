@@ -32,7 +32,6 @@ from ismp.accounts import (
     ensure_app_info,
     ensure_profile,
     forbidden_profile_changes,
-    get_default_user,
     owned_tickets_query,
 )
 from ismp.audit import record_audit
@@ -828,13 +827,7 @@ class IncidentSubmissionView(APIView):
 
         # Create a notification for the incident reporter.
         notification_owner = (
-            request.user
-            if request.user.is_authenticated
-            else (
-                None
-                if settings.ISMP_AUTH_ENFORCED
-                else get_default_user()
-            )
+            request.user if request.user.is_authenticated else None
         )
         if notification_owner is not None:
             create_ticket_notification(
