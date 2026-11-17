@@ -56,34 +56,34 @@ class WorkNoteTests(APITestCase):
         self.client.force_authenticate(self.officer)
 
     def make_incident(self, **overrides):
-        fields = dict(
-            requester=self.requester,
-            department=self.department,
-            category=self.category,
-            subcategory=self.subcategory,
-            campus=self.campus,
-            title="Broken light",
-            location="Block A",
-            description="The light is out.",
-            priority="P3",
-            sla="24 hours",
-            ticket_number="INC-20261024-0001",
-        )
+        fields ={
+            "requester":self.requester,
+            "department":self.department,
+            "category":self.category,
+            "subcategory":self.subcategory,
+            "campus":self.campus,
+            "title":"Broken light",
+            "location":"Block A",
+            "description":"The light is out.",
+            "priority":"P3",
+            "sla":"24 hours",
+            "ticket_number":"INC-20261024-0001",
+        }
         fields.update(overrides)
         return Incident.objects.create(**fields)
 
     def make_service(self, **overrides):
-        fields = dict(
-            ticket_type="SERVICE",
-            status="OPEN",
-            requester=self.requester,
-            department=self.department,
-            campus=self.campus,
-            category="Electrical",
-            title="Fit a socket",
-            description="Please fit a socket.",
-            reportedBy="requester",
-        )
+        fields = {
+            "ticket_type":"SERVICE",
+            "status":"OPEN",
+            "requester":self.requester,
+            "department":self.department,
+            "campus":self.campus,
+            "category":"Electrical",
+            "title":"Fit a socket",
+            "description":"Please fit a socket.",
+            "reportedBy":"requester",
+        }
         fields.update(overrides)
         return ServiceRequest.objects.create(**fields)
 

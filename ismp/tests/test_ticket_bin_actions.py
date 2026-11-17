@@ -7,8 +7,8 @@ from ismp.models import (
     Category,
     Department,
     Incident,
-    Subcategory,
     ServiceRequest,
+    Subcategory,
 )
 
 pytestmark = pytest.mark.django_db
