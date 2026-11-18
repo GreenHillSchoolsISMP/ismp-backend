@@ -127,17 +127,22 @@ def _attachment_data(request, attachment):
     }
 
 
-def _download_response(attachment):
+INLINE_PREVIEW_TYPES = {
+    "image/jpeg", "image/png", "image/gif", "image/webp", "application/pdf",
+}
+def _download_response(attachment, inline=False):
+    can_inline = inline and attachment.content_type in INLINE_PREVIEW_TYPES
     response = FileResponse(
         attachment.file.open("rb"),
-        as_attachment=True,
+        as_attachment=not can_inline,
         filename=attachment.original_name,
-        content_type="application/octet-stream",
+        content_type=(
+            attachment.content_type if can_inline else "application/octet-stream"
+        ),
     )
     response["X-Content-Type-Options"] = "nosniff"
     response["Cache-Control"] = "private, no-store"
     return response
-
 
 def _store_files(kind, ticket, attachment_model, foreign_key, user, files):
     stored_files = []
@@ -407,8 +412,9 @@ class TicketAttachmentDownloadView(APIView):
                 {"detail": "Ticket not found."},
                 status=status.HTTP_404_NOT_FOUND,
             )
-        return _download_response(attachment)
-
+        return _download_response(
+            attachment, inline=request.query_params.get("inline") == "1"
+        )
 
 def download_attachment_for_current_user(request, attachment):
     """Serve legacy admin download routes after checking current access."""
