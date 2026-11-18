@@ -1951,6 +1951,42 @@ def audit_sla_escalation(sender, instance, created, raw=False, **kwargs):
             )
         ),
     )
+class RequesterEmailLog(models.Model):
+    """One row per email to a signed-in requester that we already handled.
+
+    Confirmation emails are unique per ticket number. Status emails are
+    unique per audit entry, so the same change is never emailed twice.
+    ``sent`` says whether the mail server accepted the message.
+    """
+
+    KIND_CONFIRMATION = "confirmation"
+    KIND_STATUS = "status"
+    KIND_CHOICES = (
+        (KIND_CONFIRMATION, "Confirmation"),
+        (KIND_STATUS, "Status update"),
+    )
+
+    kind = models.CharField(max_length=20, choices=KIND_CHOICES)
+    ticket_number = models.CharField(max_length=50, db_index=True)
+    audit_entry = models.OneToOneField(
+        TicketAuditEntry,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="requester_email",
+    )
+    status = models.CharField(max_length=30, blank=True)
+    sent = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["ticket_number"],
+                condition=models.Q(kind="confirmation"),
+                name="unique_requester_confirmation_per_ticket",
+            )
+        ]
 class OutbreakAlert(models.Model):
     """One automatic gastroenteritis alert for a campus."""
 
@@ -2001,3 +2037,4 @@ class EscalationEmailLog(models.Model):
                 name="unique_escalation_email_per_user",
             )
         ]
+
