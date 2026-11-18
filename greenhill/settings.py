@@ -177,13 +177,12 @@ if AWS_STORAGE_BUCKET_NAME:
         "OPTIONS": {
             "bucket_name": AWS_STORAGE_BUCKET_NAME,
             "region_name": AWS_S3_REGION_NAME,
-            "location": "private",
+            "endpoint_url": os.environ.get("AWS_S3_ENDPOINT_URL") or None,
+            "addressing_style": "path",
+            "signature_version": "s3v4",
             "default_acl": None,
             "querystring_auth": True,
             "file_overwrite": False,
-            "object_parameters": {
-                "ServerSideEncryption": "AES256",
-            },
         },
     }
 
