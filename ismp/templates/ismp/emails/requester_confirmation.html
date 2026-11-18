@@ -1,0 +1,35 @@
+{% extends "ismp/emails/requester_base.html" %}
+
+{% block title %}We received your {{ noun }} {{ ticket_number }}{% endblock %}
+{% block preview %}Your {{ noun }} is with the {{ department_name|default:"right" }} team. Open it any time to follow progress.{% endblock %}
+{% block band %}Request received{% endblock %}
+
+{% block body_extra %}
+    <!-- Divider -->
+    <tr><td style="padding:34px 36px 0;"><div style="height:1px;background:#e4e9f3;line-height:1px;font-size:1px;">&nbsp;</div></td></tr>
+
+    <!-- What happens next -->
+    <tr>
+      <td align="center" style="padding:30px 36px 4px;">
+        <h2 style="margin:0;font-size:21px;line-height:1.3;font-weight:800;color:#0b1f5c;">What happens next</h2>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:14px 44px 0;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="font-size:14.5px;line-height:1.6;color:#16203a;">
+          <tr>
+            <td width="40" valign="top" style="padding:8px 0;"><div style="width:28px;height:28px;border-radius:14px;background:#0b1f5c;color:#ffffff;font-size:13px;font-weight:800;line-height:28px;text-align:center;">1</div></td>
+            <td valign="top" style="padding:8px 0;"><strong>The right team looks at it.</strong> Urgent {{ noun }}s are picked up first.</td>
+          </tr>
+          <tr>
+            <td width="40" valign="top" style="padding:8px 0;"><div style="width:28px;height:28px;border-radius:14px;background:#0b1f5c;color:#ffffff;font-size:13px;font-weight:800;line-height:28px;text-align:center;">2</div></td>
+            <td valign="top" style="padding:8px 0;"><strong>You can see each step.</strong> Open the ticket any time, and we will email you as it moves.</td>
+          </tr>
+          <tr>
+            <td width="40" valign="top" style="padding:8px 0;"><div style="width:28px;height:28px;border-radius:14px;background:#0b1f5c;color:#ffffff;font-size:13px;font-weight:800;line-height:28px;text-align:center;">3</div></td>
+            <td valign="top" style="padding:8px 0;"><strong>We&rsquo;ll let you know when it&rsquo;s resolved.</strong> If it is not fixed, you can reopen it from the ticket.</td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+{% endblock %}

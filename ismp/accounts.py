@@ -8,7 +8,6 @@ show that person's own data.
 
 import logging
 
-from django.conf import settings
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -126,9 +125,10 @@ def create_ticket_notification(user, ticket_number, title, category_name):
     logged and skipped, and the person still gets their ticket number.
     """
 
+    notification = None
     try:
         with transaction.atomic():
-            return Notification.objects.create(
+            notification = Notification.objects.create(
                 user=user,
                 kind="ticket",
                 title=f"Ticket {ticket_number} received",
@@ -138,11 +138,15 @@ def create_ticket_notification(user, ticket_number, title, category_name):
                 ),
                 ticket_number=ticket_number or "",
             )
-    except Exception:  
+    except Exception:
         logger.exception(
             "The notification for ticket %s could not be saved.", ticket_number
         )
-        return None
+
+    from ismp.requester_email import send_requester_confirmation
+
+    send_requester_confirmation(user, ticket_number, title, category_name)
+    return notification
 
 def create_status_notification(
     user,

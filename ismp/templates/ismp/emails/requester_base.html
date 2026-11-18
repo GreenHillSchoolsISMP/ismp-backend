@@ -1,0 +1,111 @@
+{# Same layout as the public report emails. Child templates fill the blocks. #}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>{% block title %}{{ ticket_number }}{% endblock %}</title>
+</head>
+<body style="margin:0;padding:0;background:#eef1f7;">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:#eef1f7;">
+  {% block preview %}{{ intro }}{% endblock %}
+</div>
+
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#eef1f7;">
+<tr><td align="center" style="padding:24px 12px;">
+
+  <table role="presentation" width="600" cellspacing="0" cellpadding="0" border="0" style="width:100%;max-width:600px;background:#ffffff;border-radius:18px;overflow:hidden;font-family:'Montserrat','Segoe UI',Arial,Helvetica,sans-serif;color:#16203a;">
+
+    <!-- Top band: brand strip -->
+    <tr>
+      <td style="background:#0b1f5c;padding:14px 28px;font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:#f5c518;">
+        GreenHill Schools &nbsp;&middot;&nbsp; {% block band %}Your ticket{% endblock %}
+      </td>
+    </tr>
+
+    <!-- Heading -->
+    <tr>
+      <td align="center" style="padding:44px 36px 8px;">
+        <img src="cid:ismp-logo" width="88" height="88" alt="GreenHill ISMP" style="display:block;margin:0 auto;width:88px;height:88px;border:0;outline:none;">
+        <h1 style="margin:20px 0 0;font-size:28px;line-height:1.25;font-weight:800;color:#0b1f5c;">
+          {{ heading }}
+        </h1>
+      </td>
+    </tr>
+
+    <tr>
+      <td align="center" style="padding:14px 44px 0;font-size:15px;line-height:1.65;color:#4a5570;">
+        {{ intro }}
+      </td>
+    </tr>
+
+    {% block after_intro %}{% endblock %}
+
+    <!-- Ticket card -->
+    <tr>
+      <td style="padding:30px 36px 0;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#f4f6fb;border:1px solid #dfe5f1;border-radius:14px;">
+          <tr>
+            <td align="center" valign="top" style="padding:22px;">
+              <div style="font-size:11px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;color:#4a5570;">Ticket number</div>
+              <div style="margin-top:8px;font-size:22px;font-weight:800;letter-spacing:1px;color:#0b1f5c;">{{ ticket_number }}</div>
+              {% if ticket_title %}
+              <div style="margin-top:10px;font-size:14px;line-height:1.5;color:#16203a;">{{ ticket_title }}</div>
+              {% endif %}
+              {% block card_extra %}{% endblock %}
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+
+    <!-- Button -->
+    <tr>
+      <td align="center" style="padding:30px 36px 6px;">
+        <a href="{{ app_url }}" style="display:inline-block;background:#f5c518;color:#0b1f5c;font-size:14px;font-weight:800;letter-spacing:1px;text-transform:uppercase;text-decoration:none;padding:16px 34px;border-radius:999px;">
+          Open your ticket &rarr;
+        </a>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" style="padding:6px 44px 0;font-size:12px;color:#4a5570;">
+        Or open this link: <a href="{{ app_url }}" style="color:#2c5be0;word-break:break-all;">{{ app_url }}</a>
+      </td>
+    </tr>
+
+    {% block body_extra %}{% endblock %}
+
+    <!-- Footer -->
+    <tr><td style="padding:36px 0 0;font-size:0;line-height:0;">&nbsp;</td></tr>
+    <tr><td style="height:4px;background:#f5c518;font-size:0;line-height:4px;">&nbsp;</td></tr>
+    <tr>
+      <td align="center" style="background:#0b1f5c;padding:30px 36px 8px;">
+        <div style="font-size:17px;font-weight:800;color:#ffffff;letter-spacing:1px;">GreenHill ISMP</div>
+        <div style="margin-top:4px;font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:#f5c518;">Incident &amp; Service Management Platform</div>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" style="background:#0b1f5c;padding:14px 36px 0;font-size:13px;font-weight:700;">
+        <a href="{{ app_url }}" style="color:#ffffff;text-decoration:none;border-bottom:1px solid #f5c518;padding-bottom:2px;">Open your ticket</a>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" style="background:#0b1f5c;padding:22px 44px 0;">
+        <div style="height:1px;background:#27397a;line-height:1px;font-size:1px;">&nbsp;</div>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" style="background:#0b1f5c;padding:18px 44px 30px;font-size:12px;line-height:1.7;color:#aab4d6;">
+        You are receiving this email because you submitted a {{ noun }} while signed in to GreenHill ISMP.<br>
+        You can change which ticket emails you get in your profile settings.
+        <div style="margin-top:12px;font-size:11px;color:#7f8cbd;">&copy; {% now "Y" %} GreenHill Schools. All rights reserved.</div>
+      </td>
+    </tr>
+
+  </table>
+
+</td></tr>
+</table>
+</body>
+</html>
