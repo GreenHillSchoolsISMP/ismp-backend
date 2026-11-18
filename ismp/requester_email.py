@@ -1,0 +1,399 @@
+"""Emails to signed-in requesters.
+
+Public reporters are handled by ``ismp.status_email`` and
+``send_report_confirmation`` and are not touched here. This module covers
+tickets raised by a signed-in user (``ticket.requester``), for both incidents
+and service requests:
+
+* a confirmation email when the ticket is created, and
+* a status email when the ticket moves to a stage the requester should hear
+  about.
+
+Nothing here may ever break a ticket. Every entry point catches and logs its
+own errors, and the mail is sent only after the surrounding transaction has
+committed, in a background thread, so the request never waits on the mail
+server and a rolled-back change is never announced.
+"""
+
+import logging
+import threading
+from email.message import MIMEPart
+from functools import partial
+from pathlib import Path
+from urllib.parse import quote
+
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.mail import EmailMultiAlternatives
+from django.core.validators import validate_email
+from django.db import connection, transaction
+from django.template.loader import render_to_string
+
+from ismp.models import (
+    Incident,
+    RequesterEmailLog,
+    ServiceRequest,
+    TicketAuditEntry,
+    UserProfile,
+)
+
+logger = logging.getLogger(__name__)
+
+# Raw status -> the stage name the requester sees. A status that is not listed
+# sends nothing (OPEN is covered by the confirmation email).
+INCIDENT_STAGES = {
+    "IN_PROGRESS": "In progress",
+    "PENDING": "On hold",
+    "PENDING_PARTS": "On hold",
+    "RESOLVED": "Resolved",
+    "CLOSED": "Closed",
+}
+SERVICE_STAGES = {
+    "SUBMITTED": "Submitted",
+    "IN_PROGRESS": "In progress",
+    "PENDING_PARTS": "On hold",
+    "PENDING_APPROVAL": "Pending approval",
+    "RESOLVED": "Resolved",
+    "CLOSED": "Closed",
+}
+STAGES = {"incident": INCIDENT_STAGES, "service": SERVICE_STAGES}
+NOUN = {"incident": "report", "service": "request"}
+
+HEADINGS = {
+    "Submitted": "Your request has been submitted.",
+    "In progress": "Your {noun} is in progress.",
+    "On hold": "Your {noun} is on hold.",
+    "Pending approval": "Your request needs approval.",
+    "Resolved": "Your {noun} has been resolved.",
+    "Closed": "Your {noun} is closed.",
+}
+INTROS = {
+    "Submitted": (
+        "Your request has been submitted and is waiting for {team} "
+        "to pick it up."
+    ),
+    "In progress": "{Team} has started working on your {noun}.",
+    "On hold": "Work on your {noun} is paused for now.",
+    "Pending approval": (
+        "Your request needs approval before work can start. "
+        "We will email you again when it moves on."
+    ),
+    "Resolved": (
+        "{Team} has marked your {noun} as resolved. If it is not fixed, "
+        "open the ticket and reopen it. If we do not hear from you, it "
+        "closes automatically 48 hours after it was resolved."
+    ),
+    "Closed": "Your {noun} is now closed. Thank you for letting us know.",
+}
+
+
+# --------------------------------------------------------------------------
+# Small helpers
+# --------------------------------------------------------------------------
+
+
+def _status_emails_enabled():
+    """The ISMP_STATUS_EMAILS switch (on by default when it is not set)."""
+    value = getattr(settings, "ISMP_STATUS_EMAILS", True)
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    return bool(value)
+
+
+def _app_url(ticket_number):
+    """Link that opens the ticket inside the app (not the public tracker)."""
+    base = getattr(settings, "FRONTEND_BASE_URL", "") or ""
+    return f"{base.rstrip('/')}/requests/{quote(ticket_number, safe='')}"
+
+
+def _recipient(user):
+    """The user's email address, or None when it cannot be used."""
+    if user is None or not getattr(user, "is_active", True):
+        return None
+    address = (user.email or "").strip()
+    if not address:
+        return None
+    try:
+        validate_email(address)
+    except ValidationError:
+        return None
+    return address
+
+
+def _wants_ticket_updates(user):
+    """False only when the user switched ticket updates off in their profile."""
+    preference = (
+        UserProfile.objects.filter(user_id=user.pk)
+        .values_list("notify_ticket_updates", flat=True)
+        .first()
+    )
+    return preference is not False
+
+
+def _ticket_number(kind, ticket):
+    return ticket.ticket_number if kind == "incident" else ticket.ticketNumber
+
+
+def _ticket_title(kind, ticket):
+    if kind == "incident":
+        return ticket.title
+    return ticket.title or ticket.category
+
+
+def _load_ticket(kind, pk):
+    model = Incident if kind == "incident" else ServiceRequest
+    return (
+        model.objects.select_related("requester", "department")
+        .filter(pk=pk)
+        .first()
+    )
+
+
+def _team(ticket, fallback=""):
+    department = getattr(ticket, "department", None)
+    name = department.name if department is not None else fallback
+    return name or ""
+
+
+def _team_phrases(name):
+    if name:
+        return f"the {name} team", f"The {name} team"
+    return "the team", "The team"
+
+def _attach_logo(message):
+    """Attach the logo as the inline image the template calls cid:ismp-logo."""
+    path = (
+        getattr(settings, "ISMP_EMAIL_LOGO_PATH", "")
+        or Path(__file__).resolve().parent / "email_assets" / "ismp-logo.png"
+    )
+    try:
+        logo = Path(path)
+        subtype = {"png": "png", "jpg": "jpeg", "jpeg": "jpeg", "gif": "gif"}[
+            logo.suffix.lstrip(".").lower()
+        ]
+        image = MIMEPart()
+        image.set_content(
+            logo.read_bytes(),
+            maintype="image",
+            subtype=subtype,
+            disposition="inline",
+            filename=logo.name,
+            cid="<ismp-logo>",
+        )
+    except Exception:
+        logger.exception("The email logo could not be attached.")
+        return
+    message.attach(image)
+
+
+def _send(to_address, subject, html, text):
+    message = EmailMultiAlternatives(
+        subject=subject,
+        body=text,
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        to=[to_address],
+    )
+    message.attach_alternative(html, "text/html")
+    _attach_logo(message)
+    message.send(fail_silently=False)
+
+
+def _run(job, *args):
+    try:
+        job(*args)
+    except Exception:
+        logger.exception("A requester email job failed.")
+    finally:
+        # A background thread owns its own database connection.
+        connection.close()
+
+
+def _dispatch(job, *args):
+    """Run ``job`` in a background thread (tests replace this to run inline)."""
+    threading.Thread(target=_run, args=(job, *args), daemon=True).start()
+
+
+# --------------------------------------------------------------------------
+# Confirmation email
+# --------------------------------------------------------------------------
+
+
+def send_requester_confirmation(user, ticket_number, title, category_name):
+    """Queue the "we received it" email for a signed-in requester.
+
+    Called from ``create_ticket_notification``. Never raises.
+    """
+    try:
+        if user is None or not ticket_number:
+            return
+        transaction.on_commit(
+            partial(
+                _dispatch,
+                deliver_confirmation,
+                user.pk,
+                ticket_number,
+                title,
+                category_name,
+            )
+        )
+    except Exception:
+        logger.exception(
+            "The confirmation email for %s could not be queued.", ticket_number
+        )
+
+
+def deliver_confirmation(user_id, ticket_number, title, category_name):
+    kind, ticket = "incident", Incident.objects.select_related(
+        "requester", "department"
+    ).filter(ticket_number=ticket_number).first()
+    if ticket is None:
+        kind, ticket = "service", ServiceRequest.objects.select_related(
+            "requester", "department"
+        ).filter(ticketNumber=ticket_number).first()
+    # Only ever email the account that owns the ticket.
+    if ticket is None or ticket.requester_id != user_id:
+        return
+
+    address = _recipient(ticket.requester)
+    if address is None:
+        return
+
+    log, created = RequesterEmailLog.objects.get_or_create(
+        kind=RequesterEmailLog.KIND_CONFIRMATION,
+        ticket_number=ticket_number,
+    )
+    if not created:
+        return
+
+    noun = NOUN[kind]
+    team_name = _team(ticket, category_name)
+    team, _ = _team_phrases(team_name)
+    context = {
+        "ticket_number": ticket_number,
+        "ticket_title": title or _ticket_title(kind, ticket),
+        "department_name": team_name,
+        "noun": noun,
+        "app_url": _app_url(ticket_number),
+        "heading": f"We’ve received your {noun}.",
+        "intro": (
+            f"Thank you. Your {noun} is now with {team}, and you can "
+            "follow every step in GreenHill ISMP."
+        ),
+    }
+    html = render_to_string("ismp/emails/requester_confirmation.html", context)
+    text = (
+        f"{context['heading']}\n\n{context['intro']}\n\n"
+        f"Ticket number: {ticket_number}\n"
+        f"Open your ticket: {context['app_url']}\n\n"
+        "You are receiving this email because you submitted a "
+        f"{noun} while signed in to GreenHill ISMP."
+    )
+    subject = f"We received your {noun}: {ticket_number}"
+    try:
+        _send(address, subject, html, text)
+    except Exception:
+        logger.exception(
+            "The confirmation email for %s was not sent.", ticket_number
+        )
+        return
+    log.sent = True
+    log.save(update_fields=["sent"])
+
+
+# --------------------------------------------------------------------------
+# Status email
+# --------------------------------------------------------------------------
+
+
+def notify_requester_status_change(kind, ticket, entry):
+    """Queue a status email for the signed-in requester. Never raises.
+
+    ``kind`` is "incident" or "service", as in ``record_status_change``.
+    """
+    try:
+        if ticket.requester_id is None or not _status_emails_enabled():
+            return
+        stages = STAGES[kind]
+        stage = stages.get(entry.new_value)
+        if stage is None:
+            return
+        # Moving between two holds is not a second email.
+        if stages.get(entry.old_value) == stage:
+            return
+        transaction.on_commit(
+            partial(_dispatch, deliver_status, kind, ticket.pk, entry.pk)
+        )
+    except Exception:
+        logger.exception("A status email could not be queued.")
+
+
+def deliver_status(kind, ticket_id, entry_id):
+    entry = TicketAuditEntry.objects.filter(pk=entry_id).first()
+    ticket = _load_ticket(kind, ticket_id)
+    if entry is None or ticket is None or ticket.requester_id is None:
+        return
+
+    stage = STAGES[kind].get(entry.new_value)
+    user = ticket.requester
+    address = _recipient(user)
+    if stage is None or address is None or not _wants_ticket_updates(user):
+        return
+
+    ticket_number = _ticket_number(kind, ticket)
+    log, created = RequesterEmailLog.objects.get_or_create(
+        audit_entry=entry,
+        defaults={
+            "kind": RequesterEmailLog.KIND_STATUS,
+            "ticket_number": ticket_number,
+            "status": entry.new_value,
+        },
+    )
+    if not created:
+        return
+
+    noun = NOUN[kind]
+    team_name = _team(ticket)
+    team, team_cap = _team_phrases(team_name)
+    reason = ""
+    if stage == "On hold":
+        reason = (entry.reason or "").strip()
+    resolution = ""
+    if stage == "Resolved":
+        resolution = (getattr(ticket, "resolution_summary", "") or "").strip()
+
+    context = {
+        "ticket_number": ticket_number,
+        "ticket_title": _ticket_title(kind, ticket),
+        "department_name": team_name,
+        "noun": noun,
+        "app_url": _app_url(ticket_number),
+        "stage_label": stage,
+        "heading": HEADINGS[stage].format(noun=noun),
+        "intro": INTROS[stage].format(noun=noun, team=team, Team=team_cap),
+        "reason": reason,
+        "resolution": resolution,
+    }
+    html = render_to_string("ismp/emails/requester_status.html", context)
+    lines = [context["heading"], "", context["intro"], ""]
+    if reason:
+        lines += [f"Reason: {reason}", ""]
+    if resolution:
+        lines += [f"Resolution: {resolution}", ""]
+    lines += [
+        f"Ticket number: {ticket_number}",
+        f"Status: {stage}",
+        f"Open your ticket: {context['app_url']}",
+        "",
+        "You are receiving this email because you submitted a "
+        f"{noun} while signed in to GreenHill ISMP.",
+    ]
+    subject = f"{ticket_number}: {stage}"
+    try:
+        _send(address, subject, html, "\n".join(lines))
+    except Exception:
+        logger.exception(
+            "The status email for %s was not sent.", ticket_number
+        )
+        return
+    log.sent = True
+    log.save(update_fields=["sent"])

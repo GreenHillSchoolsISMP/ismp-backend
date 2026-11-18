@@ -129,6 +129,8 @@ def record_status_change(
         created_at=at,
     )
     notify_status_change(kind, ticket, entry)
+    from ismp.requester_email import notify_requester_status_change
+    notify_requester_status_change(kind, ticket, entry)
     return entry
 
 def _audit_text(value):
