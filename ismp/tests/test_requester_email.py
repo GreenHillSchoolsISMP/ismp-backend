@@ -24,7 +24,7 @@ def mail_settings(monkeypatch, settings):
     monkeypatch.setattr(
         "ismp.requester_email._dispatch", lambda job, *args: job(*args)
     )
-    settings.FRONTEND_BASE_URL = APP
+    settings.ISMP_PUBLIC_URL = APP
     settings.ISMP_STATUS_EMAILS = True
     settings.DEFAULT_FROM_EMAIL = (
         "GreenHill ISMP <incident@greenhillacademy.ac.ug>"

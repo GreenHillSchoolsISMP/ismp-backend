@@ -102,7 +102,7 @@ def _status_emails_enabled():
 
 def _app_url(ticket_number):
     """Link that opens the ticket inside the app (not the public tracker)."""
-    base = getattr(settings, "FRONTEND_BASE_URL", "") or ""
+    base = getattr(settings, "ISMP_PUBLIC_URL", "") or ""
     return f"{base.rstrip('/')}/requests/{quote(ticket_number, safe='')}"
 
 
