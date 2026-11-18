@@ -214,7 +214,7 @@ def test_a_failing_mail_server_never_breaks_a_status_change(
     def broken(*args, **kwargs):
         raise smtplib.SMTPException("mail server down for jane@example.com")
 
-    monkeypatch.setattr("ismp.status_email.send_mail", broken)
+    monkeypatch.setattr("ismp.status_email.EmailMultiAlternatives.send", broken)
 
     with django_capture_on_commit_callbacks(execute=True):
         entry = change(public_incident, "OPEN", "RESOLVED")

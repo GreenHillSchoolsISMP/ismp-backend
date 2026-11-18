@@ -6,6 +6,9 @@ never contains the reporter's name, the report text,
 internal notes or staff details. The only staff-written text is the hold
 reason, which staff already write for the requester to read.
 
+The email has a plain-text part and a styled HTML part that matches the
+"We received your report" email. Both carry the same details.
+
 Nothing here can fail a status change: errors are logged without the address
 and swallowed. Each status change is emailed at most once, because its audit
 entry is claimed in StatusEmailLog before sending.
@@ -15,15 +18,18 @@ import logging
 import threading
 
 from django.conf import settings
-from django.core.mail import send_mail
+from django.core.mail import EmailMultiAlternatives
 from django.db import IntegrityError, connections, transaction
+from django.template.loader import render_to_string
 
 from ismp.models import Incident, StatusEmailLog, TicketAuditEntry
-from ismp.report_email import tracking_link
+from ismp.report_email import _attach_logo, tracking_link
 
 logger = logging.getLogger(__name__)
 
 HOLD_WITH_REASON = "PENDING_PARTS"
+
+HTML_TEMPLATE = "ismp/emails/status_update.html"
 
 # status -> (label used in the subject, sentence at the top of the email)
 MESSAGES = {
@@ -42,6 +48,61 @@ MESSAGES = {
     ),
     "RESOLVED": ("Resolved", "Your report has been marked as resolved."),
     "CLOSED": ("Closed", "Your report has been closed."),
+}
+
+# status -> how the styled email looks and what it tells the reader.
+# accent: card edge and status line; pill_*: the status badge.
+STYLES = {
+    "IN_PROGRESS": {
+        "heading": "Your report is being worked on",
+        "accent": "#2c5be0",
+        "pill_bg": "#e4ebff",
+        "pill_color": "#1d3fa8",
+        "note": (
+            "A member of the team has picked it up. We will email you "
+            "again when its status changes."
+        ),
+    },
+    "PENDING": {
+        "heading": "Your report is on hold",
+        "accent": "#b26a00",
+        "pill_bg": "#fff1d6",
+        "pill_color": "#8a5200",
+        "note": (
+            "Work will carry on once the hold is lifted. You do not need "
+            "to do anything, and we will email you when it moves again."
+        ),
+    },
+    "PENDING_PARTS": {
+        "heading": "Your report is on hold",
+        "accent": "#b26a00",
+        "pill_bg": "#fff1d6",
+        "pill_color": "#8a5200",
+        "note": (
+            "Work will carry on once the parts arrive. You do not need "
+            "to do anything, and we will email you when it moves again."
+        ),
+    },
+    "RESOLVED": {
+        "heading": "Your report has been resolved",
+        "accent": "#17803d",
+        "pill_bg": "#dcf4e4",
+        "pill_color": "#0f6030",
+        "note": (
+            "Please check that the problem is fixed. You can open the "
+            "tracker at any time to see where your report stands."
+        ),
+    },
+    "CLOSED": {
+        "heading": "Your report has been closed",
+        "accent": "#4a5570",
+        "pill_bg": "#e9ecf3",
+        "pill_color": "#3a4460",
+        "note": (
+            "This report is now closed. You can still open the tracker "
+            "with your ticket number to see its history."
+        ),
+    },
 }
 
 SUBJECT = "Update on your report {ticket_number}: {label}"
@@ -149,26 +210,45 @@ def deliver(incident_id, entry_id):
 
 def _send(incident, entry):
     label, sentence = MESSAGES[entry.new_value]
-    reason_block = ""
+    reason = ""
     if entry.new_value == HOLD_WITH_REASON and entry.reason.strip():
-        reason_block = f"\nReason: {entry.reason.strip()}\n"
+        reason = entry.reason.strip()
+    reason_block = f"\nReason: {reason}\n" if reason else ""
 
     try:
-        sent = send_mail(
-            subject=SUBJECT.format(
-                ticket_number=incident.ticket_number, label=label
-            ),
-            message=BODY.format(
+        ticket_number = incident.ticket_number
+        link = tracking_link(ticket_number)
+        message = EmailMultiAlternatives(
+            subject=SUBJECT.format(ticket_number=ticket_number, label=label),
+            body=BODY.format(
                 sentence=sentence,
                 reason_block=reason_block,
-                ticket_number=incident.ticket_number,
+                ticket_number=ticket_number,
                 label=label,
-                link=tracking_link(incident.ticket_number),
+                link=link,
             ),
             from_email=settings.DEFAULT_FROM_EMAIL,
-            recipient_list=[incident.reporter_email.strip()],
-            fail_silently=False,
+            to=[incident.reporter_email.strip()],
         )
+        # The styled version. Django escapes every value, and the context
+        # holds only what the plain text carries.
+        style = STYLES[entry.new_value]
+        message.attach_alternative(
+            render_to_string(
+                HTML_TEMPLATE,
+                {
+                    "ticket_number": ticket_number,
+                    "track_url": link,
+                    "label": label,
+                    "sentence": sentence,
+                    "reason": reason,
+                    **style,
+                },
+            ),
+            "text/html",
+        )
+        _attach_logo(message)
+        sent = message.send(fail_silently=False)
     except Exception as error:  # noqa: BLE001 - mail errors can hold the address
         logger.warning(
             "Status email for %s was not sent (%s).",
