@@ -5,7 +5,7 @@ from datetime import date
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.conf import settings
-from django.core.validators import MinValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models.signals import post_save
 from django.dispatch import receiver
@@ -2038,3 +2038,58 @@ class EscalationEmailLog(models.Model):
             )
         ]
 
+
+
+class TicketFeedback(models.Model):
+    """A requester's rating of how their ticket was resolved.
+
+    One per ticket. It is given in the app (``CHANNEL_APP``) or through the
+    link in the resolved email (``CHANNEL_EMAIL``). The resolver and
+    department are copied from the ticket at the time, so later reassignment
+    does not change who the rating belongs to.
+    """
+
+    CHANNEL_APP = "app"
+    CHANNEL_EMAIL = "email"
+    CHANNEL_CHOICES = (
+        (CHANNEL_APP, "App"),
+        (CHANNEL_EMAIL, "Email link"),
+    )
+
+    ticket_number = models.CharField(max_length=50, unique=True)
+    kind = models.CharField(max_length=20)
+    rating = models.PositiveSmallIntegerField(
+        validators=[MinValueValidator(1), MaxValueValidator(5)]
+    )
+    comment = models.TextField(blank=True, default="")
+    channel = models.CharField(
+        max_length=10, choices=CHANNEL_CHOICES, default=CHANNEL_APP
+    )
+    requester = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="ticket_feedback",
+    )
+    resolver = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="feedback_received",
+    )
+    department = models.ForeignKey(
+        "Department",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="ticket_feedback",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.ticket_number}: {self.rating}/5"

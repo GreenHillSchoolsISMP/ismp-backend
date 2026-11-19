@@ -29,6 +29,7 @@ from django.core.validators import validate_email
 from django.db import connection, transaction
 from django.template.loader import render_to_string
 
+from ismp.ticket_feedback import feedback_link
 from ismp.models import (
     Incident,
     RequesterEmailLog,
@@ -373,6 +374,10 @@ def deliver_status(kind, ticket_id, entry_id):
         "reason": reason,
         "resolution": resolution,
     }
+    if stage == "Resolved":
+        # The button asks the requester to confirm and rate the resolution.
+        context["cta_url"] = feedback_link(ticket_number)
+        context["cta_label"] = "Confirm your resolution"
     html = render_to_string("ismp/emails/requester_status.html", context)
     lines = [context["heading"], "", context["intro"], ""]
     if reason:
@@ -382,7 +387,8 @@ def deliver_status(kind, ticket_id, entry_id):
     lines += [
         f"Ticket number: {ticket_number}",
         f"Status: {stage}",
-        f"Open your ticket: {context['app_url']}",
+        f"{context.get('cta_label', 'Open your ticket')}: "
+        f"{context.get('cta_url', context['app_url'])}",
         "",
         "You are receiving this email because you submitted a "
         f"{noun} while signed in to GreenHill ISMP.",
