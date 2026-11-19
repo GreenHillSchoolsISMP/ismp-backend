@@ -11,6 +11,7 @@ from ismp.models import (
     Category,
     Department,
     Incident,
+    IncidentSlaEscalation,
     Notification,
     ServiceRequest,
     Subcategory,
@@ -625,6 +626,109 @@ class TicketReassignmentTests(APITestCase):
         self.assertEqual(self.reassign(incident).status_code, 403)
         incident.refresh_from_db()
         self.assertEqual(incident.assigned_to, self.other_technician)
+
+    def escalate(self, incident):
+        return IncidentSlaEscalation.objects.create(
+            incident=incident,
+            episode=incident.sla_escalation_episode,
+            event_type=IncidentSlaEscalation.EVENT_BREACHED,
+            tier=2,
+        )
+
+    def administrator(self):
+        return make_user(
+            "reassign.admin.escalated",
+            "Administrator",
+            self.campus,
+            self.department,
+        )
+
+    def test_administrator_can_reassign_an_escalated_ticket_to_any_officer(self):
+        incident = self.make_incident(
+            status="IN_PROGRESS",
+            assigned_to=self.other_technician,
+            accepted_at=timezone.now(),
+        )
+        self.escalate(incident)
+        self.client.force_authenticate(self.administrator())
+
+        listed = {
+            row["technician_id"]
+            for row in self.eligible_technicians(incident).data["technicians"]
+        }
+        self.assertIn(self.other_campus_technician.pk, listed)
+        self.assertIn(self.other_department_technician.pk, listed)
+
+        response = self.reassign(
+            incident,
+            {
+                "technician_id": self.other_campus_technician.pk,
+                "reason": "Escalated, needs a fresh pair of hands",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        incident.refresh_from_db()
+        self.assertEqual(incident.assigned_to, self.other_campus_technician)
+
+    def test_administrator_is_still_limited_for_a_ticket_that_is_not_escalated(self):
+        incident = self.make_incident(
+            status="IN_PROGRESS",
+            assigned_to=self.other_technician,
+            accepted_at=timezone.now(),
+        )
+        self.client.force_authenticate(self.administrator())
+
+        self.assertEqual(self.reassign(incident).status_code, 403)
+        unassigned = self.make_incident(
+            ticket_number="INC-20261025-0099", assigned_to=None
+        )
+        listed = {
+            row["technician_id"]
+            for row in self.eligible_technicians(unassigned).data["technicians"]
+        }
+        self.assertNotIn(self.other_campus_technician.pk, listed)
+
+    def test_a_supervisor_stays_within_the_ticket_campus_and_department(self):
+        incident = self.make_incident(
+            status="IN_PROGRESS",
+            assigned_to=self.other_technician,
+            accepted_at=timezone.now(),
+        )
+        self.escalate(incident)
+
+        response = self.reassign(
+            incident,
+            {
+                "technician_id": self.other_campus_technician.pk,
+                "reason": "Try another campus",
+            },
+        )
+        self.assertEqual(response.status_code, 400)
+        incident.refresh_from_db()
+        self.assertEqual(incident.assigned_to, self.other_technician)
+
+    def test_an_escalation_from_an_earlier_episode_does_not_count(self):
+        incident = self.make_incident(
+            status="IN_PROGRESS",
+            assigned_to=self.other_technician,
+            accepted_at=timezone.now(),
+            sla_escalation_episode=2,
+        )
+        IncidentSlaEscalation.objects.create(
+            incident=incident,
+            episode=1,
+            event_type=IncidentSlaEscalation.EVENT_BREACHED,
+            tier=2,
+        )
+        self.client.force_authenticate(self.administrator())
+        self.assertEqual(self.reassign(incident).status_code, 403)
+
+    def test_administrator_cannot_reassign_an_assigned_service_request(self):
+        ticket = self.make_service(
+            assigned_to=self.other_technician, status="IN_PROGRESS"
+        )
+        self.client.force_authenticate(self.administrator())
+        self.assertEqual(self.reassign(ticket).status_code, 403)
 
     def test_administrator_can_assign_an_unassigned_ticket(self):
         administrator = make_user(

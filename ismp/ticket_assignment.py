@@ -32,6 +32,7 @@ from ismp.campus_queue import (
 )
 from ismp.models import (
     Incident,
+    IncidentSlaEscalation,
     Notification,
     ServiceRequest,
     TicketAuditEntry,
@@ -210,6 +211,18 @@ class ReassignTicketSerializer(serializers.Serializer):
         return value
 
 
+def is_escalated(kind, ticket):
+    """True while an incident has an open SLA escalation in its current episode.
+
+    Only incidents are escalated, so a service request never is.
+    """
+    if kind != KIND_INCIDENT:
+        return False
+    return IncidentSlaEscalation.objects.filter(
+        incident_id=ticket.pk, episode=ticket.sla_escalation_episode
+    ).exists()
+
+
 class ReassignTicketBaseView(TicketAssignmentBaseView):
     permission_classes = [ISMPBearerRequired, CanReassignTickets]
 
@@ -218,13 +231,25 @@ class ReassignTicketBaseView(TicketAssignmentBaseView):
         return find_ticket(ticket_number.strip(), scope)
 
     @staticmethod
-    def _eligible_profiles(ticket):
-        return UserProfile.objects.filter(
-            role=ROLE_OFFICER,
+    def _eligible_profiles(ticket, actor_role=None, kind=None):
+        """The officers this ticket can be given to.
+
+        Normally those of the ticket's own campus and department. An
+        Administrator moving an escalated ticket may pick any officer.
+        """
+        officers = UserProfile.objects.filter(
+            role=ROLE_OFFICER, user__is_active=True
+        ).select_related("user", "campus", "department")
+        if (
+            actor_role == ROLE_ADMINISTRATOR
+            and kind is not None
+            and is_escalated(kind, ticket)
+        ):
+            return officers
+        return officers.filter(
             campus_id=ticket.campus_id,
             department_id=ticket.department_id,
-            user__is_active=True,
-        ).select_related("user")
+        )
 
 
 class EligibleTechniciansView(ReassignTicketBaseView):
@@ -247,7 +272,9 @@ class EligibleTechniciansView(ReassignTicketBaseView):
         if found is None:
             return self._not_found()
         kind, ticket = found
-        profiles = self._eligible_profiles(ticket)
+        profiles = self._eligible_profiles(
+            ticket, get_queue_scope(request.user)[0].role, kind
+        )
         technician_ids = list(
             profiles.values_list("user_id", flat=True)
         )
@@ -290,6 +317,10 @@ class EligibleTechniciansView(ReassignTicketBaseView):
                             incident_counts.get(profile.user_id, 0)
                             + service_counts.get(profile.user_id, 0)
                         ),
+                        "campus": profile.campus.name if profile.campus else "",
+                        "department": (
+                            profile.department.name if profile.department else ""
+                        ),
                     }
                     for profile in profiles
                 ],
@@ -325,22 +356,27 @@ class ReassignTicketView(ReassignTicketBaseView):
         kind, ticket = found
 
         role = get_queue_scope(request.user)[0].role
-        if role == ROLE_ADMINISTRATOR and ticket.assigned_to_id is not None:
+        if (
+            role == ROLE_ADMINISTRATOR
+            and ticket.assigned_to_id is not None
+            and not is_escalated(kind, ticket)
+        ):
             return Response(
                 {
                     "detail": (
-                        "Administrators can only assign tickets that have "
-                        "no assignee. Ask a supervisor to reassign this one."
+                        "Administrators can reassign a ticket that has an "
+                        "assignee only when it is escalated. Ask a "
+                        "supervisor to reassign this one."
                     )
                 },
                 status=status.HTTP_403_FORBIDDEN,
             )
-        
+
         serializer = ReassignTicketSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         technician_id = serializer.validated_data["technician_id"]
         reason = serializer.validated_data["reason"]
-        new_assignee = self._eligible_profiles(ticket).filter(
+        new_assignee = self._eligible_profiles(ticket, role, kind).filter(
             user_id=technician_id
         ).first()
         if new_assignee is None:
