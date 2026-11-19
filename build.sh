@@ -9,3 +9,5 @@ python manage.py seed_service_catalogue
 python manage.py seed_app_content
 python manage.py seed_department_faqs
 python manage.py seed_escalation_matrix
+python manage.py seed_demo_users
+
