@@ -325,15 +325,34 @@ class TicketAssignmentTests(APITestCase):
 
     # --- Access and scope --------------------------------------------------
 
-    def test_only_campus_action_officers_can_assign_or_accept(self):
+    def test_a_supervisor_and_an_administrator_can_pick_up_a_ticket(self):
+        for role in ("Department Supervisor", "Administrator"):
+            with self.subTest(role=role):
+                incident = self.make_incident(
+                    ticket_number=f"INC-20261024-{role[:3].upper()}2",
+                )
+                user = make_user(
+                    f"claims.{role[:3].lower()}",
+                    role,
+                    self.campus,
+                    self.department,
+                )
+                self.client.force_authenticate(user)
+                response = self.assign(incident.ticket_number)
+                self.assertEqual(response.status_code, 200)
+                incident.refresh_from_db()
+                self.assertEqual(incident.assigned_to, user)
+                self.assertIsNotNone(incident.accepted_at)
+
+    def test_only_roles_that_work_tickets_can_assign_or_accept(self):
         incident = self.make_incident()
-        supervisor = make_user(
-            "supervisor",
-            "Department Supervisor",
+        head = make_user(
+            "head",
+            "Department Head",
             self.campus,
             self.department,
         )
-        for user in (self.requester, supervisor, None):
+        for user in (self.requester, head, None):
             self.client.force_authenticate(user)
             for action in (self.assign, self.accept):
                 with self.subTest(user=user, action=action.__name__):

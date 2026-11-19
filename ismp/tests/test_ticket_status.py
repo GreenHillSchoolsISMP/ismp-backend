@@ -592,15 +592,15 @@ class TicketStatusUpdateTests(APITestCase):
         incident.refresh_from_db()
         self.assertEqual(incident.status, "OPEN")
 
-    def test_only_campus_action_officers_can_update(self):
+    def test_only_roles_that_work_tickets_can_update(self):
         incident = self.make_incident()
-        supervisor = make_user(
-            "supervisor",
-            "Department Supervisor",
+        head = make_user(
+            "head",
+            "Department Head",
             self.campus,
             self.department,
         )
-        for user in (self.requester, supervisor, None):
+        for user in (self.requester, head, None):
             with self.subTest(user=user):
                 self.client.force_authenticate(user)
                 response = self.patch(
@@ -609,6 +609,30 @@ class TicketStatusUpdateTests(APITestCase):
                 self.assertIn(response.status_code, (401, 403))
         incident.refresh_from_db()
         self.assertEqual(incident.status, "OPEN")
+
+    def test_a_supervisor_and_an_administrator_can_update_a_picked_up_ticket(self):
+        for role in ("Department Supervisor", "Administrator"):
+            with self.subTest(role=role):
+                incident = self.make_incident(
+                    ticket_number=f"INC-20261024-{role[:3].upper()}1",
+                    assigned_to=self.officer,
+                    accepted_at=timezone.now(),
+                )
+                user = make_user(
+                    f"works.{role[:3].lower()}",
+                    role,
+                    self.campus,
+                    self.department,
+                )
+                self.client.force_authenticate(user)
+                response = self.patch(
+                    incident.ticket_number,
+                    status="RESOLVED",
+                    resolution_summary="Fixed on site.",
+                )
+                self.assertEqual(response.status_code, 200)
+                incident.refresh_from_db()
+                self.assertEqual(incident.status, "RESOLVED")
 
     def test_tickets_outside_the_officers_scope_are_not_found(self):
         other_campus = self.make_incident(

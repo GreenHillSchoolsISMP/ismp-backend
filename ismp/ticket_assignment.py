@@ -48,8 +48,8 @@ from ismp.ticket_status import (
     notify_requester,
 )
 
-# Widen this set if supervisors or administrators should claim tickets too.
-ASSIGN_ROLES = {ROLE_OFFICER}
+# Who can claim an unassigned ticket or accept one that was assigned to them.
+ASSIGN_ROLES = {ROLE_OFFICER, ROLE_SUPERVISOR, ROLE_ADMINISTRATOR}
 
 # Statuses that nobody can claim or accept a ticket in.
 UNASSIGNABLE_STATUSES = {
@@ -87,7 +87,10 @@ ACTIVE_WORKLOAD_STATUSES = {
 MAX_REASSIGNMENT_REASON_LENGTH = 2000
 
 class CanAssignTickets(BasePermission):
-    message = "Only a Campus Action Officer can assign or accept tickets."
+    message = (
+        "Only a Campus Action Officer, Department Supervisor or "
+        "Administrator can assign or accept tickets."
+    )
 
     def has_permission(self, request, view):
         scope = get_queue_scope(request.user)
