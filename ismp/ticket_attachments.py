@@ -283,7 +283,7 @@ class TicketAttachmentListUploadView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        locked_ticket, attachments, error_response = _store_files(
+        _locked_ticket, attachments, error_response = _store_files(
             kind,
             ticket,
             attachment_model,

@@ -27,6 +27,7 @@ from ismp.campus_queue import (
     CanViewCampusQueue,
     _apply_assignment,
     _parse_assigned,
+    _parse_kind,
     get_queue_scope,
 )
 from ismp.models import Incident, ServiceRequest
@@ -37,22 +38,27 @@ from ismp.sla_display import sla_display_fields
 from ismp.ticket_state import STATE_LABELS, STATE_ORDER, get_state
 
 
-def _scoped_querysets(scope):
-    """Incidents and service requests inside the signed-in user's scope."""
+def _scoped_querysets(scope, kind=None):
+    """Incidents and service requests inside the signed-in user's scope.
 
-    return (
-        Incident.objects.filter(deleted_at__isnull=True, **scope),
-        ServiceRequest.objects.filter(
-            ticket_type="SERVICE", deleted_at__isnull=True, **scope
-        ),
+    ``kind`` ("INCIDENT" or "SERVICE") keeps only that kind of ticket.
+    """
+
+    incidents = Incident.objects.filter(deleted_at__isnull=True, **scope)
+    requests = ServiceRequest.objects.filter(
+        ticket_type="SERVICE", deleted_at__isnull=True, **scope
     )
-
+    if kind == "SERVICE":
+        incidents = incidents.none()
+    if kind == "INCIDENT":
+        requests = requests.none()
+    return incidents, requests
 
 def count_by_state(scope, params):
     """Return ``{state: count}`` for incidents and service requests in scope."""
 
     totals = {state: 0 for state in STATE_ORDER}
-    for queryset in _scoped_querysets(scope):
+    for queryset in _scoped_querysets(scope, params.get("kind")):
         queryset = _apply_assignment(queryset, params)
         rows = queryset.order_by().values("status").annotate(total=Count("pk"))
         for row in rows:
@@ -173,6 +179,7 @@ class QueueSummaryView(APIView):
         _, scope = get_queue_scope(request.user)
         params = {
             "assigned": _parse_assigned(request.query_params),
+            "kind": _parse_kind(request.query_params),
             "user": request.user,
         }
         totals = count_by_state(scope, params)
