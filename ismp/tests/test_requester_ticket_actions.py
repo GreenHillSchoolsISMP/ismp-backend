@@ -510,9 +510,11 @@ def test_action_retry_or_conflicting_action_does_not_duplicate_effects(
     assert TicketAuditEntry.objects.filter(
         incident=incident, action="REQUESTER_CONFIRMED"
     ).count() == 1
-    assert Notification.objects.filter(
-        ticket_number=incident.ticket_number
-    ).count() == 1
+    # Confirming tells the requester and the person who did the work, once each.
+    for person in (data["requester"], data["resolver"]):
+        assert Notification.objects.filter(
+            user=person, ticket_number=incident.ticket_number
+        ).count() == 1
 
 
 def test_public_tracking_timeline_displays_reopen_reason(
