@@ -23,6 +23,7 @@ from ismp.rca import (
     RcaSignOffView,
     RcaSubmitView,
 )
+from ismp.ticket_details import TicketDetailsView
 from ismp.ticket_feedback import (
     FeedbackLinkView,
     FeedbackSummaryView,
@@ -484,6 +485,11 @@ urlpatterns = [
         "technician/tickets/<str:ticket_number>/transfer/",
         TicketTransferView.as_view(),
         name="ticket-transfer",
+    ),
+    path(
+        "technician/tickets/<str:ticket_number>/details/",
+        TicketDetailsView.as_view(),
+        name="ticket-details",
     ),
     path(
         "technician/tickets/<str:ticket_number>/notes/",
