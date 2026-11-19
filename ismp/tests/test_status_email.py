@@ -111,9 +111,8 @@ def test_the_email_never_contains_the_name_or_the_report_text(
     assert "racking code" not in body
     assert "Secretname" not in body
     assert "UNIQUE-DESCRIPTION-TEXT" not in body
-    assert (
-        f"/report?ticket={public_incident.ticket_number}" in body
-    )
+    # A resolved email asks the reporter to confirm and rate the resolution.
+    assert "/rate/" in body
 
 
 def test_statuses_outside_the_agreed_four_send_nothing(
