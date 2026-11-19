@@ -11,5 +11,6 @@ python manage.py seed_department_faqs
 python manage.py seed_escalation_matrix
 # Create the demo login accounts, only when a roster is set on this service.
 if [ -n "${ISMP_DEMO_ROSTER:-}" ]; then
-  python manage.py seed_demo_users
+  # A mistake in the roster must never stop the whole deploy.
+  python manage.py seed_demo_users || echo "WARNING: the demo accounts were not created; check ISMP_DEMO_ROSTER."
 fi

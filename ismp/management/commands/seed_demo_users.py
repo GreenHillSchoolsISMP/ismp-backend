@@ -82,12 +82,23 @@ def _load_roster(path):
             raise CommandError(f"Could not read the roster file: {error}") from error
     else:
         raw = os.environ.get("ISMP_DEMO_ROSTER", "")
-    if not raw.strip():
+    raw = raw.strip()
+    if not raw:
         return None
+    # Pasting into a host's settings page often drops the outer brackets or adds
+    # quotes around the value; accept both rather than failing the deploy.
+    if len(raw) > 1 and raw[0] == raw[-1] and raw[0] in "'\"":
+        raw = raw[1:-1].strip()
+    raw = raw.rstrip(",").rstrip()
+    if raw.startswith("{"):
+        raw = "[" + raw + "]"
     try:
         entries = json.loads(raw)
     except ValueError as error:
-        raise CommandError(f"The roster is not valid JSON: {error}") from error
+        raise CommandError(
+            f"The roster is not valid JSON: {error}. It should start with [ "
+            "and end with ], with one {...} per person between them."
+        ) from error
     if not isinstance(entries, list) or not entries:
         raise CommandError("The roster must be a JSON list with at least one person.")
 

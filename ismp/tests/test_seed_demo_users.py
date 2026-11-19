@@ -202,3 +202,38 @@ def test_removing_a_roster_turns_the_demo_login_off_but_keeps_the_people(tmp_pat
     admin = User.objects.get(username="admin.person@example.com")
     assert not admin.groups.filter(name=DEMO_GROUP).exists()
     assert admin.profile.role == "Administrator"
+
+
+# ---- a roster pasted imperfectly into a host's settings page ---------------
+
+
+def roster_json(entries=ROSTER):
+    return json.dumps(entries, separators=(",", ":"))
+
+
+@pytest.mark.parametrize(
+    "mangle",
+    [
+        lambda text: text[1:-1],  # outer brackets lost, as pasted on Render once
+        lambda text: text + ",",  # a stray trailing comma
+        lambda text: f"'{text}'",  # wrapped in single quotes
+        lambda text: f'"{text}"'.replace('"[', "[").replace(']"', "]") if False else f"  {text}\n",
+    ],
+)
+def test_an_imperfectly_pasted_roster_still_loads(placement, monkeypatch, mangle):
+    monkeypatch.setenv("ISMP_DEMO_ROSTER", mangle(roster_json()))
+    call_command("seed_demo_users")
+    assert User.objects.filter(username__endswith="@example.com").count() == 2
+
+
+def test_a_roster_that_is_really_broken_says_how_to_fix_it(placement, monkeypatch):
+    monkeypatch.setenv("ISMP_DEMO_ROSTER", '[{"email": "a@example.com"')
+    with pytest.raises(CommandError, match="start with \[ and end with \]"):
+        call_command("seed_demo_users")
+
+
+def test_the_error_never_prints_the_passwords(placement, monkeypatch):
+    monkeypatch.setenv("ISMP_DEMO_ROSTER", roster_json()[:-1] + ",oops")
+    with pytest.raises(CommandError) as raised:
+        call_command("seed_demo_users")
+    assert "Strong-pass" not in str(raised.value)
