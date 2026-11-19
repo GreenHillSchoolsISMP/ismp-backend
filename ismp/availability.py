@@ -35,6 +35,7 @@ from ismp.models import (
     TicketAuditEntry,
 )
 from ismp.suggestions import set_suggested
+from ismp.campus_queue import ROLE_OFFICER, get_queue_scope
 from ismp.ticket_assignment import NOT_STARTED_STATUSES, CanAssignTickets
 from ismp.ticket_status import KIND_INCIDENT, KIND_SERVICE, UPDATED_FIELD
 
@@ -46,7 +47,14 @@ RETURNED_ROUTING_REASON = (
 
 
 class CanSetAvailability(CanAssignTickets):
+    """Availability is for the officers in the auto-assignment rotation only,
+    even though supervisors and administrators may also pick up tickets."""
+
     message = "Only a Campus Action Officer can set availability."
+
+    def has_permission(self, request, view):
+        scope = get_queue_scope(request.user)
+        return scope is not None and scope[0].role == ROLE_OFFICER
 
 
 class AvailabilityUpdateSerializer(serializers.Serializer):
