@@ -22,6 +22,11 @@ from ismp.rca import (
     RcaSignOffView,
     RcaSubmitView,
 )
+from ismp.ticket_feedback import (
+    FeedbackLinkView,
+    FeedbackSummaryView,
+    TicketFeedbackView,
+)
 from ismp.requester_ticket_actions import (
     RequesterTicketConfirmView,
     RequesterTicketReopenView,
@@ -204,6 +209,21 @@ urlpatterns = [
         "tickets/<str:ticket_number>/confirm/",
         RequesterTicketConfirmView.as_view(),
         name="ticket-confirm",
+    ),
+    path(
+        "tickets/<str:ticket_number>/feedback/",
+        TicketFeedbackView.as_view(),
+        name="ticket-feedback",
+    ),
+    path(
+        "feedback/link/<str:token>/",
+        FeedbackLinkView.as_view(),
+        name="feedback-link",
+    ),
+    path(
+        "reports/feedback/",
+        FeedbackSummaryView.as_view(),
+        name="feedback-summary",
     ),
     path(
         "tickets/<str:ticket_number>/reopen/",

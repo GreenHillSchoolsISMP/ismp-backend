@@ -24,6 +24,7 @@ from django.template.loader import render_to_string
 
 from ismp.models import Incident, StatusEmailLog, TicketAuditEntry
 from ismp.report_email import _attach_logo, tracking_link
+from ismp.ticket_feedback import feedback_link
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +47,7 @@ MESSAGES = {
         "On hold",
         "Your report is on hold while parts are being sourced.",
     ),
-    "RESOLVED": ("Resolved", "Your report has been marked as resolved."),
+    "RESOLVED": ("Resolved", "Your report has been resolved kindly confirm your satisfaction."),
     "CLOSED": ("Closed", "Your report has been closed."),
 }
 
@@ -115,8 +116,7 @@ Hello,
 Ticket number: {ticket_number}
 Status: {label}
 
-To follow your report, open this link or enter your ticket number on the
-tracking page:
+{action}
 {link}
 
 You are receiving this because this address was given when the report was
@@ -217,7 +217,21 @@ def _send(incident, entry):
 
     try:
         ticket_number = incident.ticket_number
-        link = tracking_link(ticket_number)
+        if entry.new_value == "RESOLVED":
+            # The button asks the reporter to confirm and rate the resolution.
+            link = feedback_link(ticket_number)
+            cta_label = "Confirm your resolution"
+            action = (
+                "To confirm your resolution and tell us how it was handled, "
+                "open this link:"
+            )
+        else:
+            link = tracking_link(ticket_number)
+            cta_label = "Track your report"
+            action = (
+                "To follow your report, open this link or enter your ticket "
+                "number on the\ntracking page:"
+            )
         message = EmailMultiAlternatives(
             subject=SUBJECT.format(ticket_number=ticket_number, label=label),
             body=BODY.format(
@@ -226,6 +240,7 @@ def _send(incident, entry):
                 ticket_number=ticket_number,
                 label=label,
                 link=link,
+                action=action,
             ),
             from_email=settings.DEFAULT_FROM_EMAIL,
             to=[incident.reporter_email.strip()],
@@ -242,6 +257,7 @@ def _send(incident, entry):
                     "label": label,
                     "sentence": sentence,
                     "reason": reason,
+                    "cta_label": cta_label,
                     **style,
                 },
             ),
