@@ -34,6 +34,7 @@ from ismp.executive_report import (
 from ismp.models import Incident, ServiceRequest, TicketFeedback
 from ismp.campus_queue import ROLE_DEPARTMENT_HEAD
 from ismp.throttles import TrackVerifyThrottle
+from ismp.ticket_events import announce_rating
 
 RATABLE_STATUSES = {"RESOLVED", "CLOSED"}
 MAX_COMMENT_LENGTH = 1000
@@ -178,6 +179,7 @@ def _save_feedback(kind, ticket, data, channel, requester):
             {"detail": "This ticket has already been rated."},
             status=status.HTTP_409_CONFLICT,
         )
+    announce_rating(kind, ticket, feedback.rating, feedback.comment)
     return feedback, None
 
 

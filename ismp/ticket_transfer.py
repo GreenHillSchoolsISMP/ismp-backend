@@ -20,6 +20,7 @@ audit entries, the suggested-resolver cleanup and the team notifications all
 run in one transaction and succeed or fail together.
 """
 
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
@@ -54,6 +55,7 @@ from ismp.oidc_auth import ISMPBearerRequired
 from ismp.services import determine_priority_and_sla
 from ismp.sla_clock import change_priority_clock
 from ismp.suggestions import clear_suggested
+from ismp.ticket_events import announce_transfer
 from ismp.ticket_assignment import (
     MAX_REASSIGNMENT_REASON_LENGTH,
     REASSIGNABLE_STATUSES,
@@ -595,6 +597,22 @@ class TicketTransferView(APIView):
                 (
                     f'"{title}" was transferred from {old_destination} to '
                     f"{new_destination} by {actor_name}. Reason: {reason}"
+                ),
+            )
+            announce_transfer(
+                kind,
+                ticket,
+                request.user,
+                f"from {old_destination} to {new_destination}",
+                reason,
+                previous_assignee=old_assignee,
+                new_team=list(
+                    get_user_model().objects.filter(
+                        pk__in=_team_user_ids(
+                            new_campus.pk, new_department.pk, request.user.pk
+                        ),
+                        is_active=True,
+                    )
                 ),
             )
 
