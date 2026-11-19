@@ -38,11 +38,13 @@ class ISMPBearerRequired(BasePermission):
     def has_permission(self, request, view):
         if not settings.ISMP_AUTH_ENFORCED:
             return True
-        return bool(
-            request.user
-            and request.user.is_authenticated
-            and request.auth
-        )
+        if request.user and request.user.is_authenticated and request.auth:
+            return True
+        # A demo account (only while ISMP_DEMO_LOGIN is on) is signed in by a
+        # Django session, which carries no Auth token.
+        from ismp.demo_login import demo_session_user
+
+        return demo_session_user(request) is not None
 
 
 class ISMPStaffWriteRequired(ISMPBearerRequired):

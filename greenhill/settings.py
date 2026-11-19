@@ -225,6 +225,11 @@ def _env_flag(name, default):
 # cannot change how ISMP behaves.
 ISMP_BFF_SESSIONS = _env_flag("ISMP_BFF_SESSIONS", False)
 
+# A demo-only sign-in for the accounts made by `manage.py seed_demo_users`,
+# for when single sign-on is unavailable. Off by default: with it off, its
+# endpoints do not exist. Never leave it on where real people's data lives.
+ISMP_DEMO_LOGIN = _env_flag("ISMP_DEMO_LOGIN", False)
+
 ISMP_SESSION_COOKIE_NAME = (
     os.environ.get("ISMP_SESSION_COOKIE_NAME", "ismp_session").strip()
     or "ismp_session"
@@ -290,6 +295,7 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_RATES": {
         "public_incident": os.environ.get("PUBLIC_INCIDENT_RATE", "20/hour"),
         "track_verify": os.environ.get("TRACK_VERIFY_RATE", "30/hour"),
+        "demo_login": os.environ.get("DEMO_LOGIN_RATE", "30/hour"),
         "geocode": os.environ.get("GEOCODE_RATE", "120/hour"),
     },
 }

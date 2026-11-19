@@ -9,6 +9,7 @@ from ismp.audit_log_api import (
 )
 from ismp.availability import ResolverAvailabilityView
 from ismp.bff_views import SsoLogoutView, SsoSessionView
+from ismp.demo_login import DemoLoginView
 from ismp.campus_queue import CampusQueueView
 from ismp.capital_approvals import CapitalRequisitionListView
 from ismp.department_assignment import DepartmentAssignmentMethodView
@@ -550,4 +551,5 @@ urlpatterns = [
     path("auth/token/", SsoTokenExchangeView.as_view(), name="sso-token-exchange"),
     path("auth/session/", SsoSessionView.as_view(), name="sso-session"),
     path("auth/logout/", SsoLogoutView.as_view(), name="sso-logout"),
+    path("auth/demo-login/", DemoLoginView.as_view(), name="demo-login"),
 ]
