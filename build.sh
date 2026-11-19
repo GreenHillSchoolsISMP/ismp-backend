@@ -18,3 +18,6 @@ fi
 # Report tickets that the people who work them cannot see, and repair the safe
 # case. This only reports, so it must never stop the deploy.
 python manage.py check_ticket_routing --fix || echo "WARNING: the ticket routing check did not run."
+
+# Show whether this server can send email (never the password). Report only.
+python manage.py check_email_setup || echo "WARNING: the email setup check did not run."
