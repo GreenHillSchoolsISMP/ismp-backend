@@ -27,7 +27,12 @@ from ismp.audit import (
     record_status_change,
     validate_status_transition_reason,
 )
-from ismp.campus_queue import ROLE_OFFICER, get_queue_scope
+from ismp.campus_queue import (
+    ROLE_ADMINISTRATOR,
+    ROLE_OFFICER,
+    ROLE_SUPERVISOR,
+    get_queue_scope,
+)
 from ismp.models import (
     Incident,
     Notification,
@@ -41,7 +46,8 @@ from ismp.sla_service import transition_service_clock
 from ismp.ticket_closure_info import closure_deadline
 
 # Widen this set if supervisors or administrators should update tickets too.
-STATUS_UPDATE_ROLES = {ROLE_OFFICER}
+# Who can move a ticket through In Progress, Pending Parts and Resolved.
+STATUS_UPDATE_ROLES = {ROLE_OFFICER, ROLE_SUPERVISOR, ROLE_ADMINISTRATOR}
 
 RESOLVED = "RESOLVED"
 STATUS_LABELS = {
@@ -70,7 +76,10 @@ MAX_SUMMARY_LENGTH = 2000
 
 
 class CanUpdateTicketStatus(BasePermission):
-    message = "Only a Campus Action Officer can update ticket status."
+    message = (
+        "Only a Campus Action Officer, Department Supervisor or "
+        "Administrator can update ticket status."
+    )
 
     def has_permission(self, request, view):
         scope = get_queue_scope(request.user)
