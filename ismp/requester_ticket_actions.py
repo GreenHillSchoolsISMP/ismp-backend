@@ -23,6 +23,7 @@ from ismp.models import (
 from ismp.sla_clock import transition_clock
 from ismp.sla_service import transition_service_clock
 from ismp.throttles import TrackVerifyThrottle
+from ismp.ticket_events import announce_reopened
 from ismp.ticket_closure import close_ticket
 from ismp.ticket_closure_info import (
     ACTION_REQUESTER_REOPENED,
@@ -160,8 +161,10 @@ def _reopening_recipients(ticket, actor):
 def _notify_reopening(kind, ticket, actor, reason):
     number = _ticket_number(kind, ticket)
     title = ticket.title if kind == KIND_INCIDENT else ticket.title or ticket.category
-    for recipient in _reopening_recipients(ticket, actor):
+    recipients = _reopening_recipients(ticket, actor)
+    for recipient in recipients:
         create_reopen_notification(recipient, number, title, reason)
+    announce_reopened(kind, ticket, actor, recipients, reason)
 
 
 class RequesterTicketActionView(APIView):

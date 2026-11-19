@@ -31,6 +31,7 @@ from ismp.campus_queue import (
 )
 from ismp.models import WorkNote
 from ismp.oidc_auth import ISMPBearerRequired
+from ismp.ticket_events import announce_note
 from ismp.ticket_status import KIND_INCIDENT, find_ticket
 
 # Widen this set if supervisors or administrators should add notes too.
@@ -73,7 +74,8 @@ class WorkNoteSerializer(serializers.ModelSerializer):
     def get_author_name(self, obj):
         user = obj.author
         if user is None:
-            return ""
+            # Written by the system to record who was told about something.
+            return "System"
         # A user without a profile has no ``profile`` attribute at all.
         profile = getattr(user, "profile", None)
         full_name = profile.full_name if profile is not None else ""
@@ -147,6 +149,7 @@ class TicketWorkNoteView(APIView):
             else {"service_request": ticket}
         )
         note = serializer.save(author=request.user, **owner)
+        announce_note(kind, ticket, request.user, note.body)
 
         return Response(
             WorkNoteSerializer(note).data,
