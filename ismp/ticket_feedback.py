@@ -41,6 +41,9 @@ MAX_COMMENT_LENGTH = 1000
 TOKEN_SALT = "ismp.ticket-feedback"
 TOKEN_MAX_AGE = timedelta(days=30)
 LOW_RATING = 2
+# From this rating up the person was satisfied, so the ticket may only be
+# closed. Enforced here as well as in the app.
+REOPEN_BLOCKED_FROM_RATING = 3
 
 
 # --------------------------------------------------------------------------
@@ -139,6 +142,15 @@ def _feedback_payload(feedback):
         "channel": feedback.channel,
         "created_at": feedback.created_at,
     }
+
+
+def saved_rating(ticket_number):
+    """The rating already given for a ticket number, or None."""
+    return (
+        TicketFeedback.objects.filter(ticket_number=ticket_number)
+        .values_list("rating", flat=True)
+        .first()
+    )
 
 
 def _ticket_payload(kind, ticket, feedback):
@@ -390,4 +402,5 @@ __all__ = [
     "TicketFeedbackView",
     "feedback_link",
     "feedback_token",
+    "saved_rating",
 ]

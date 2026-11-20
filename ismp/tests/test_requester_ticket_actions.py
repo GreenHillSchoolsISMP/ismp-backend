@@ -18,8 +18,10 @@ from ismp.models import (
     ServiceRequest,
     Subcategory,
     TicketAuditEntry,
+    TicketFeedback,
     UserProfile,
 )
+from ismp.ticket_feedback import feedback_token
 
 User = get_user_model()
 REOPEN_REASON = "The leaking pipe is still causing water damage."
@@ -109,6 +111,15 @@ def action_url(action, ticket):
         else ticket.ticketNumber
     )
     return reverse(f"ticket-{action}", args=[number])
+
+
+def link_url(action, ticket):
+    number = (
+        ticket.ticket_number
+        if isinstance(ticket, Incident)
+        else ticket.ticketNumber
+    )
+    return reverse(f"feedback-link-{action}", args=[feedback_token(number)])
 
 
 def requester_client(user):
@@ -581,3 +592,195 @@ def test_confirmation_and_reopening_race_allows_only_one_action(
         )
 
     assert sorted(results) == [200, 409]
+
+
+# ---- a good rating means the ticket can only be closed --------------------
+
+
+def give_rating(ticket, rating):
+    return TicketFeedback.objects.create(
+        ticket_number=(
+            ticket.ticket_number
+            if isinstance(ticket, Incident)
+            else ticket.ticketNumber
+        ),
+        kind="incident" if isinstance(ticket, Incident) else "service",
+        rating=rating,
+    )
+
+
+@pytest.mark.parametrize("rating", [3, 4, 5])
+@pytest.mark.parametrize("ticket_key", ["incident", "service_request"])
+def test_a_rating_of_three_or_more_only_allows_closing(
+    requester_action_tickets, rating, ticket_key
+):
+    data = requester_action_tickets
+    ticket = data[ticket_key]
+    give_rating(ticket, rating)
+
+    reopened = requester_client(data["requester"]).post(
+        action_url("reopen", ticket), {"reason": REOPEN_REASON}, format="json"
+    )
+
+    assert reopened.status_code == 409
+    assert f"{rating} out of 5" in reopened.data["detail"]
+    ticket.refresh_from_db()
+    assert ticket.status == "RESOLVED"
+    owner_filter = (
+        {"incident": ticket}
+        if isinstance(ticket, Incident)
+        else {"service_request": ticket}
+    )
+    assert not TicketAuditEntry.objects.filter(
+        **owner_filter, action="REQUESTER_REOPENED"
+    ).exists()
+
+    closed = requester_client(data["requester"]).post(
+        action_url("confirm", ticket), {}, format="json"
+    )
+    assert closed.status_code == 200
+    ticket.refresh_from_db()
+    assert ticket.status == "CLOSED"
+
+
+@pytest.mark.parametrize("rating", [1, 2])
+def test_a_low_rating_still_allows_reopening(requester_action_tickets, rating):
+    data = requester_action_tickets
+    ticket = data["incident"]
+    give_rating(ticket, rating)
+
+    response = requester_client(data["requester"]).post(
+        action_url("reopen", ticket), {"reason": REOPEN_REASON}, format="json"
+    )
+
+    assert response.status_code == 200
+    ticket.refresh_from_db()
+    assert ticket.status == "IN_PROGRESS"
+
+
+# ---- the same two actions from the email link -----------------------------
+
+
+@pytest.mark.parametrize("ticket_key", ["incident", "service_request"])
+def test_the_email_link_confirms_without_signing_in(
+    requester_action_tickets, ticket_key
+):
+    ticket = requester_action_tickets[ticket_key]
+
+    response = APIClient().post(link_url("confirm", ticket), {}, format="json")
+
+    assert response.status_code == 200
+    ticket.refresh_from_db()
+    assert ticket.status == "CLOSED"
+    assert ticket.closed_at is not None
+
+
+def test_a_public_reporter_confirms_from_the_email_link(
+    requester_action_tickets,
+):
+    incident = requester_action_tickets["incident"]
+    incident.requester = None
+    incident.source = "public"
+    incident.reporter_email = "jane@example.com"
+    incident.save(update_fields=["requester", "source", "reporter_email"])
+
+    response = APIClient().post(link_url("confirm", incident), {}, format="json")
+
+    assert response.status_code == 200
+    incident.refresh_from_db()
+    assert incident.status == "CLOSED"
+
+
+@pytest.mark.parametrize("ticket_key", ["incident", "service_request"])
+def test_the_email_link_reopens_with_its_reason_and_notifies_the_resolver(
+    requester_action_tickets, ticket_key
+):
+    data = requester_action_tickets
+    ticket = data[ticket_key]
+
+    response = APIClient().post(
+        link_url("reopen", ticket),
+        {"reason": f"  {REOPEN_REASON}  "},
+        format="json",
+    )
+
+    assert response.status_code == 200
+    ticket.refresh_from_db()
+    assert ticket.status == "IN_PROGRESS"
+    owner_filter = (
+        {"incident": ticket}
+        if isinstance(ticket, Incident)
+        else {"service_request": ticket}
+    )
+    reopened = TicketAuditEntry.objects.get(
+        **owner_filter, action="REQUESTER_REOPENED"
+    )
+    assert reopened.actor is None
+    assert reopened.reason == REOPEN_REASON
+    number = (
+        ticket.ticket_number
+        if isinstance(ticket, Incident)
+        else ticket.ticketNumber
+    )
+    assert Notification.objects.filter(
+        user=data["resolver"], ticket_number=number
+    ).count() == 1
+
+
+@pytest.mark.parametrize("action", ["confirm", "reopen"])
+def test_a_forged_email_link_is_refused(requester_action_tickets, action):
+    ticket = requester_action_tickets["incident"]
+    payload = {"reason": REOPEN_REASON} if action == "reopen" else {}
+
+    response = APIClient().post(
+        reverse(f"feedback-link-{action}", args=["not-a-token"]),
+        payload,
+        format="json",
+    )
+
+    assert response.status_code == 404
+    assert response.data == {
+        "detail": "This feedback link is not valid or has expired."
+    }
+    ticket.refresh_from_db()
+    assert ticket.status == "RESOLVED"
+
+
+def test_the_email_link_reopen_needs_a_reason(requester_action_tickets):
+    ticket = requester_action_tickets["incident"]
+
+    response = APIClient().post(link_url("reopen", ticket), {}, format="json")
+
+    assert response.status_code == 400
+    ticket.refresh_from_db()
+    assert ticket.status == "RESOLVED"
+
+
+@pytest.mark.parametrize("action", ["confirm", "reopen"])
+def test_the_email_link_only_acts_while_awaiting_confirmation(
+    requester_action_tickets, action
+):
+    ticket = requester_action_tickets["incident"]
+    ticket.status = "IN_PROGRESS"
+    ticket.save(update_fields=["status"])
+    payload = {"reason": REOPEN_REASON} if action == "reopen" else {}
+
+    response = APIClient().post(link_url(action, ticket), payload, format="json")
+
+    assert response.status_code == 409
+
+
+@pytest.mark.parametrize("rating", [3, 5])
+def test_the_email_link_also_stops_reopening_after_a_good_rating(
+    requester_action_tickets, rating
+):
+    ticket = requester_action_tickets["incident"]
+    give_rating(ticket, rating)
+
+    response = APIClient().post(
+        link_url("reopen", ticket), {"reason": REOPEN_REASON}, format="json"
+    )
+
+    assert response.status_code == 409
+    ticket.refresh_from_db()
+    assert ticket.status == "RESOLVED"

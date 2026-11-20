@@ -30,6 +30,8 @@ from ismp.ticket_feedback import (
     TicketFeedbackView,
 )
 from ismp.requester_ticket_actions import (
+    FeedbackLinkConfirmView,
+    FeedbackLinkReopenView,
     RequesterTicketConfirmView,
     RequesterTicketReopenView,
 )
@@ -221,6 +223,16 @@ urlpatterns = [
         "feedback/link/<str:token>/",
         FeedbackLinkView.as_view(),
         name="feedback-link",
+    ),
+    path(
+        "feedback/link/<str:token>/confirm/",
+        FeedbackLinkConfirmView.as_view(),
+        name="feedback-link-confirm",
+    ),
+    path(
+        "feedback/link/<str:token>/reopen/",
+        FeedbackLinkReopenView.as_view(),
+        name="feedback-link-reopen",
     ),
     path(
         "reports/feedback/",

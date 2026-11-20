@@ -29,6 +29,11 @@ from ismp.ticket_closure_info import (
     ACTION_REQUESTER_REOPENED,
     RESOLVED,
 )
+from ismp.ticket_feedback import (
+    REOPEN_BLOCKED_FROM_RATING,
+    saved_rating,
+    ticket_number_from_token,
+)
 from ismp.ticket_status import KIND_INCIDENT, KIND_SERVICE, UPDATED_FIELD
 from ismp.tracking import (
     TRACK_FAILED,
@@ -186,25 +191,32 @@ class RequesterTicketActionView(APIView):
         },
     )
     def post(self, request, ticket_number):
+        return self.handle(request, ticket_number)
+
+    def authorize(self, request, kind, ticket, proof):
+        return _authorize_requester(request, kind, ticket, proof)
+
+    def ticket_not_found(self, request):
+        if request.user.is_authenticated:
+            return Response(
+                {"detail": "Ticket not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        return Response(
+            TRACK_FAILED,
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    def handle(self, request, ticket_number):
         serializer = self.serializer_class(data=request.data)
         serializer.is_valid(raise_exception=True)
         proof = serializer.validated_data.get("proof", "")
         with transaction.atomic():
             found = _find_locked_ticket(ticket_number)
             if found is None:
-                if request.user.is_authenticated:
-                    return Response(
-                        {"detail": "Ticket not found."},
-                        status=status.HTTP_404_NOT_FOUND,
-                    )
-                return Response(
-                    TRACK_FAILED,
-                    status=status.HTTP_403_FORBIDDEN,
-                )
+                return self.ticket_not_found(request)
             kind, ticket = found
-            actor, error = _authorize_requester(
-                request, kind, ticket, proof
-            )
+            actor, error = self.authorize(request, kind, ticket, proof)
             if error is not None:
                 return error
 
@@ -270,6 +282,18 @@ class RequesterTicketReopenView(RequesterTicketActionView):
 
     def perform_action(self, request, kind, ticket, actor, data):
         reason = data["reason"]
+        number = _ticket_number(kind, ticket)
+        rating = saved_rating(number)
+        if rating is not None and rating >= REOPEN_BLOCKED_FROM_RATING:
+            return Response(
+                {
+                    "detail": (
+                        f"This ticket was rated {rating} out of 5, "
+                        "so it can only be closed."
+                    )
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
         now = timezone.now()
         clock_updates = (
             transition_clock(ticket, RESOLVED, "IN_PROGRESS", now)
@@ -336,3 +360,55 @@ class RequesterTicketReopenView(RequesterTicketActionView):
                 "resolved_at": ticket.resolved_at,
             }
         )
+
+
+class FeedbackLinkActionView(RequesterTicketActionView):
+    """Close or reopen from the link in the resolved email.
+
+    The token is signed, names one ticket and expires, so holding the link is
+    the proof: no sign-in and no ticket proof are asked for. This is what lets
+    a public reporter with no account confirm or reopen their ticket.
+    """
+
+    LINK_NOT_FOUND = {"detail": "This feedback link is not valid or has expired."}
+
+    def post(self, request, token):
+        number = ticket_number_from_token(token)
+        if number is None:
+            return Response(
+                self.LINK_NOT_FOUND, status=status.HTTP_404_NOT_FOUND
+            )
+        return self.handle(request, number)
+
+    def authorize(self, request, kind, ticket, proof):
+        # Somebody holding the emailed link may act even without an account.
+        actor = request.user if request.user.is_authenticated else None
+        if actor is not None and ticket.requester_id != actor.pk:
+            # Do not credit the action to a signed-in bystander.
+            actor = None
+        return actor, None
+
+    def ticket_not_found(self, request):
+        return Response(self.LINK_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
+
+
+class FeedbackLinkConfirmView(FeedbackLinkActionView, RequesterTicketConfirmView):
+    @extend_schema(
+        operation_id="confirm_resolved_ticket_by_link",
+        summary="Confirm that a ticket has been resolved, from the email link",
+        tags=["Tickets"],
+        request=RequesterActionSerializer,
+    )
+    def post(self, request, token):
+        return FeedbackLinkActionView.post(self, request, token)
+
+
+class FeedbackLinkReopenView(FeedbackLinkActionView, RequesterTicketReopenView):
+    @extend_schema(
+        operation_id="reopen_resolved_ticket_by_link",
+        summary="Reopen a resolved ticket, from the email link",
+        tags=["Tickets"],
+        request=RequesterTicketReopenSerializer,
+    )
+    def post(self, request, token):
+        return FeedbackLinkActionView.post(self, request, token)
