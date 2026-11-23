@@ -34,6 +34,7 @@ from ismp.executive_report import (
 from ismp.models import Incident, ServiceRequest, TicketFeedback
 from ismp.campus_queue import ROLE_DEPARTMENT_HEAD
 from ismp.throttles import TrackVerifyThrottle
+from ismp.ticket_closure_info import closed_by
 from ismp.ticket_events import announce_rating
 
 RATABLE_STATUSES = {"RESOLVED", "CLOSED"}
@@ -160,6 +161,7 @@ def _ticket_payload(kind, ticket, feedback):
         "title": ticket_title_of(kind, ticket),
         "kind": kind,
         "status": ticket.status,
+        "closed_by": closed_by(kind, ticket),
         "department": ticket.department.name if ticket.department_id else "",
         "can_rate": feedback is None and ticket.status in RATABLE_STATUSES,
         "feedback": _feedback_payload(feedback),

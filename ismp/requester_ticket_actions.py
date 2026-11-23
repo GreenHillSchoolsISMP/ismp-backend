@@ -24,9 +24,10 @@ from ismp.sla_clock import transition_clock
 from ismp.sla_service import transition_service_clock
 from ismp.throttles import TrackVerifyThrottle
 from ismp.ticket_events import announce_reopened
-from ismp.ticket_closure import close_ticket
+from ismp.ticket_closure import already_closed_payload, close_ticket
 from ismp.ticket_closure_info import (
     ACTION_REQUESTER_REOPENED,
+    CLOSED,
     RESOLVED,
 )
 from ismp.ticket_feedback import (
@@ -186,7 +187,11 @@ class RequesterTicketActionView(APIView):
             403: OpenApiResponse(description="Requester verification failed."),
             404: OpenApiResponse(description="Ticket not found."),
             409: OpenApiResponse(
-                description="The ticket is not awaiting requester confirmation."
+                description=(
+                    "The ticket is not awaiting requester confirmation. "
+                    "Confirming a closed ticket answers with code "
+                    "ticket_already_closed."
+                )
             ),
         },
     )
@@ -207,6 +212,13 @@ class RequesterTicketActionView(APIView):
             status=status.HTTP_403_FORBIDDEN,
         )
 
+    def refuse_not_awaiting(self, kind, ticket):
+        """409 for a ticket this action cannot run on."""
+        return Response(
+            {"detail": "The ticket is not awaiting confirmation."},
+            status=status.HTTP_409_CONFLICT,
+        )
+
     def handle(self, request, ticket_number):
         serializer = self.serializer_class(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -221,10 +233,7 @@ class RequesterTicketActionView(APIView):
                 return error
 
             if ticket.status != RESOLVED or ticket.resolved_at is None:
-                return Response(
-                    {"detail": "The ticket is not awaiting confirmation."},
-                    status=status.HTTP_409_CONFLICT,
-                )
+                return self.refuse_not_awaiting(kind, ticket)
             return self.perform_action(
                 request,
                 kind,
@@ -238,6 +247,19 @@ class RequesterTicketActionView(APIView):
 
 
 class RequesterTicketConfirmView(RequesterTicketActionView):
+    def refuse_not_awaiting(self, kind, ticket):
+        """Refuse a confirmation of a ticket that is already closed.
+
+        Both confirm paths, signed in and email link, come through here, so
+        the answer is written once.
+        """
+        if ticket.status == CLOSED:
+            return Response(
+                already_closed_payload(kind, ticket),
+                status=status.HTTP_409_CONFLICT,
+            )
+        return super().refuse_not_awaiting(kind, ticket)
+
     @extend_schema(
         operation_id="confirm_resolved_ticket",
         summary="Confirm that a ticket has been resolved",
@@ -255,10 +277,8 @@ class RequesterTicketConfirmView(RequesterTicketActionView):
             requester_confirmed=True,
         )
         if closed is None:
-            return Response(
-                {"detail": "The ticket is no longer awaiting confirmation."},
-                status=status.HTTP_409_CONFLICT,
-            )
+            ticket.refresh_from_db(fields=["status"])
+            return self.refuse_not_awaiting(kind, ticket)
         return Response(
             {
                 "ticket_number": _ticket_number(kind, closed),

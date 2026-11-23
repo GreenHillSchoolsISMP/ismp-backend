@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from threading import Barrier
 
 import pytest
@@ -21,7 +22,9 @@ from ismp.models import (
     TicketFeedback,
     UserProfile,
 )
+from ismp.ticket_closure import close_ticket
 from ismp.ticket_feedback import feedback_token
+from ismp.ticket_status import KIND_INCIDENT, KIND_SERVICE
 
 User = get_user_model()
 REOPEN_REASON = "The leaking pipe is still causing water damage."
@@ -126,6 +129,40 @@ def requester_client(user):
     client = APIClient()
     client.force_authenticate(user)
     return client
+
+
+def ticket_number_of(ticket):
+    return (
+        ticket.ticket_number
+        if isinstance(ticket, Incident)
+        else ticket.ticketNumber
+    )
+
+
+def owner_filter_of(ticket):
+    """The audit entry's foreign key to this ticket."""
+    return (
+        {"incident": ticket}
+        if isinstance(ticket, Incident)
+        else {"service_request": ticket}
+    )
+
+
+def confirm_once(path, data, ticket):
+    """Confirm the way the app does, or the way the emailed link does."""
+    if path == "link":
+        return APIClient().post(link_url("confirm", ticket), {}, format="json")
+    return requester_client(data["requester"]).post(
+        action_url("confirm", ticket), {}, format="json"
+    )
+
+
+def close_automatically(ticket):
+    """Run the same automatic closure the 48-hour job runs."""
+    ticket.resolved_at = timezone.now() - timedelta(hours=49)
+    ticket.save(update_fields=["resolved_at"])
+    kind = KIND_INCIDENT if isinstance(ticket, Incident) else KIND_SERVICE
+    return close_ticket(kind, ticket.pk, auto=True)
 
 
 @pytest.mark.parametrize("ticket_key", ["incident", "service_request"])
@@ -526,6 +563,156 @@ def test_action_retry_or_conflicting_action_does_not_duplicate_effects(
         assert Notification.objects.filter(
             user=person, ticket_number=incident.ticket_number
         ).count() == 1
+
+
+# ---- a ticket can only be confirmed once ---------------------------------
+
+
+@pytest.mark.parametrize("path", ["app", "link"])
+@pytest.mark.parametrize("ticket_key", ["incident", "service_request"])
+def test_confirming_a_closed_ticket_is_refused_and_changes_nothing(
+    requester_action_tickets, path, ticket_key
+):
+    data = requester_action_tickets
+    ticket = data[ticket_key]
+    number = ticket_number_of(ticket)
+
+    first = confirm_once(path, data, ticket)
+    assert first.status_code == 200
+    ticket.refresh_from_db()
+    closed_at = ticket.closed_at
+    notifications = Notification.objects.filter(ticket_number=number).count()
+
+    # A double click or a second visit to the same email link.
+    second = confirm_once(path, data, ticket)
+
+    assert second.status_code == 409
+    assert second.data == {
+        "code": "ticket_already_closed",
+        "detail": f"Ticket {number} has been confirmed and closed.",
+        "ticket_number": number,
+        "closed_by": "requester",
+    }
+    ticket.refresh_from_db()
+    assert ticket.status == "CLOSED"
+    assert ticket.closed_at == closed_at
+    assert TicketAuditEntry.objects.filter(
+        **owner_filter_of(ticket), action="REQUESTER_CONFIRMED"
+    ).count() == 1
+    assert TicketAuditEntry.objects.filter(
+        **owner_filter_of(ticket),
+        action=TicketAuditEntry.ACTION_STATUS_CHANGED,
+        old_value="RESOLVED",
+        new_value="CLOSED",
+    ).count() == 1
+    assert Notification.objects.filter(ticket_number=number).count() == notifications
+
+
+@pytest.mark.parametrize("path", ["app", "link"])
+def test_a_ticket_that_closed_itself_does_not_claim_the_requester_confirmed(
+    requester_action_tickets, path
+):
+    data = requester_action_tickets
+    ticket = data["incident"]
+    assert close_automatically(ticket) is not None
+    ticket.refresh_from_db()
+    closed_at = ticket.closed_at
+
+    response = confirm_once(path, data, ticket)
+
+    assert response.status_code == 409
+    assert response.data["code"] == "ticket_already_closed"
+    assert response.data["closed_by"] == "auto"
+    assert response.data["detail"] == (
+        f"Ticket {ticket.ticket_number} has been closed."
+    )
+    ticket.refresh_from_db()
+    assert ticket.closed_at == closed_at
+    assert not TicketAuditEntry.objects.filter(
+        incident=ticket, action="REQUESTER_CONFIRMED"
+    ).exists()
+    assert Notification.objects.filter(
+        user=data["requester"], ticket_number=ticket.ticket_number
+    ).count() == 1
+
+
+def test_a_reopened_and_resolved_ticket_can_be_confirmed_again(
+    requester_action_tickets,
+):
+    data = requester_action_tickets
+    ticket = data["incident"]
+    client = requester_client(data["requester"])
+
+    reopened = client.post(
+        action_url("reopen", ticket), {"reason": REOPEN_REASON}, format="json"
+    )
+    assert reopened.status_code == 200
+
+    # The team works on it and resolves it again.
+    ticket.refresh_from_db()
+    ticket.status = "RESOLVED"
+    ticket.resolved_at = timezone.now()
+    ticket.save(update_fields=["status", "resolved_at"])
+
+    confirmed = client.post(action_url("confirm", ticket), {}, format="json")
+    assert confirmed.status_code == 200
+    ticket.refresh_from_db()
+    assert ticket.status == "CLOSED"
+    assert TicketAuditEntry.objects.filter(
+        incident=ticket, action="REQUESTER_CONFIRMED"
+    ).count() == 1
+
+    again = client.post(action_url("confirm", ticket), {}, format="json")
+    assert again.status_code == 409
+    assert again.data["code"] == "ticket_already_closed"
+
+
+def test_the_feedback_payload_reports_who_closed_the_ticket(
+    requester_action_tickets,
+):
+    data = requester_action_tickets
+    ticket = data["incident"]
+    link = reverse("feedback-link", args=[feedback_token(ticket.ticket_number)])
+
+    before = APIClient().get(link)
+    assert before.status_code == 200
+    assert before.data["status"] == "RESOLVED"
+    assert before.data["closed_by"] is None
+
+    requester_client(data["requester"]).post(
+        action_url("confirm", ticket), {}, format="json"
+    )
+
+    after = APIClient().get(link)
+    assert after.status_code == 200
+    assert after.data["status"] == "CLOSED"
+    assert after.data["closed_by"] == "requester"
+    # The page shows only the ticket number and title; nothing else is added.
+    assert set(after.data) == {
+        "ticket_number",
+        "title",
+        "kind",
+        "status",
+        "closed_by",
+        "department",
+        "can_rate",
+        "feedback",
+    }
+
+
+def test_the_feedback_payload_says_when_a_ticket_closed_itself(
+    requester_action_tickets,
+):
+    ticket = requester_action_tickets["incident"]
+    close_automatically(ticket)
+
+    response = APIClient().get(
+        reverse("feedback-link", args=[feedback_token(ticket.ticket_number)])
+    )
+
+    assert response.status_code == 200
+    assert response.data["status"] == "CLOSED"
+    assert response.data["closed_by"] == "auto"
 
 
 def test_public_tracking_timeline_displays_reopen_reason(
