@@ -137,6 +137,17 @@ def already_closed_payload(kind, ticket):
     }
 
 
+def mark_closed(ticket, *, now=None):
+    """Write the closed state onto a ticket: status and ``closed_at``.
+
+    The only place that sets either field, so a closed ticket can never end
+    up with one and not the other. The caller saves.
+    """
+    ticket.status = CLOSED
+    ticket.closed_at = now or timezone.now()
+    return ticket
+
+
 def close_ticket(
     kind, pk, *, actor=None, auto=False, requester_confirmed=False, now=None
 ):
@@ -156,8 +167,7 @@ def close_ticket(
         ):
             return None
 
-        ticket.status = CLOSED
-        ticket.closed_at = now
+        mark_closed(ticket, now=now)
         ticket.save(
             update_fields=["status", "closed_at", UPDATED_FIELD[kind]]
         )

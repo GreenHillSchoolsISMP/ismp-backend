@@ -19,6 +19,7 @@ from ismp.campus_queue import get_queue_scope
 from ismp.models import TicketAuditEntry
 from ismp.oidc_auth import ISMPBearerRequired
 from ismp.priority_labels import PRIORITY_LABELS
+from ismp.ticket_state import closure_flags
 from ismp.ticket_status import KIND_INCIDENT, find_ticket
 
 HISTORY_LIMIT = 60
@@ -182,6 +183,7 @@ class TicketDetailsView(APIView):
                 "kind": kind,
                 "title": ticket.title,
                 "status": ticket.status,
+                **closure_flags(ticket),
                 **details,
                 "history": history_for(ticket),
             }

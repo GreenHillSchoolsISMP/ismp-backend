@@ -39,6 +39,7 @@ from ismp.sla_display import sla_display_fields
 from ismp.ticket_closure_info import annotate_reopened, closure_fields
 from ismp.ticket_state import (
     STATE_ORDER,
+    closure_flags,
     get_state,
     get_state_label,
     statuses_for_states,
@@ -520,6 +521,7 @@ def _serialize_incident(incident, now, viewer_id=None):
         "status": incident.status,
         "state": get_state(incident.status),
         "state_label": get_state_label(incident.status),
+        **closure_flags(incident),
         "priority": incident.priority,
         "sla": incident.sla,
         "required_by": incident.required_by,
@@ -566,6 +568,7 @@ def _serialize_service(ticket, now, viewer_id=None):
         "status": ticket.status,
         "state": get_state(ticket.status),
         "state_label": get_state_label(ticket.status),
+        **closure_flags(ticket),
         "priority": None,
         "sla": None,
         "required_by": ticket.required_by,
