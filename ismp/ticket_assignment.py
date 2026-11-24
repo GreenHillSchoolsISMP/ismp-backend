@@ -59,6 +59,13 @@ UNASSIGNABLE_STATUSES = {
     "PENDING_APPROVAL": "This request is still waiting for approval.",
 }
 
+
+# A reopened ticket is assigned by a supervisor, never claimed by an officer.
+REOPENED_STATUS = "REOPENED"
+REOPENED_SELF_ASSIGN_MESSAGE = (
+    "This ticket was reopened. A supervisor will assign it."
+)
+
 # Tickets in these statuses have not been started. Claiming or accepting one
 # moves it to In Progress. Waiting statuses (Pending, Pending Parts) and
 # tickets already In Progress keep the status they have.
@@ -530,6 +537,7 @@ class SelfAssignTicketView(TicketAssignmentBaseView):
                     pk=ticket.pk,
                 )
                 .exclude(status__in=UNASSIGNABLE_STATUSES)
+                .exclude(status=REOPENED_STATUS)
                 .update(
                     assigned_to=request.user,
                     accepted_at=now,
@@ -593,6 +601,8 @@ class SelfAssignTicketView(TicketAssignmentBaseView):
             ticket.refresh_from_db()
             if ticket.status in UNASSIGNABLE_STATUSES:
                 return _conflict(UNASSIGNABLE_STATUSES[ticket.status])
+            if ticket.status == REOPENED_STATUS:
+                return _conflict(REOPENED_SELF_ASSIGN_MESSAGE)
             if ticket.assigned_to_id == request.user.pk:
                 return _conflict("This ticket is already assigned to you.")
             return _conflict("This ticket is already assigned to someone else.")
