@@ -64,7 +64,7 @@ from ismp.sla_display import sla_display_fields
 # Same set the SLA escalation queue uses: a resolved or closed ticket is no
 # longer running against its SLA. Kept here so this module stands alone; if
 # ismp.sla_escalations.ACTIVE_INCIDENT_STATUSES changes, change this too.
-ACTIVE_INCIDENT_STATUSES = {"OPEN", "IN_PROGRESS", "PENDING", "PENDING_PARTS"}
+ACTIVE_INCIDENT_STATUSES = {"OPEN","REOPENED", "IN_PROGRESS", "PENDING", "PENDING_PARTS"}
 
 SLA_STATES = {"ON_TRACK", "AT_RISK", "BREACHED", "NO_SLA"}
 ESCALATION_TIERS = {"NONE", "AT_RISK", "BREACHED"}

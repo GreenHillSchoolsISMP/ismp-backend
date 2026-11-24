@@ -46,6 +46,7 @@ STATUS_WORDS = {
     "IN_PROGRESS": "In progress",
     "PENDING": "On hold",
     "PENDING_PARTS": "On hold",
+    "REOPENED": "Reopened",
     "RESOLVED": "Resolved",
     "CLOSED": "Closed",
 }
@@ -145,7 +146,7 @@ def announce(kind, ticket, targets, actor=None, write_note=True):
     try:
         with transaction.atomic():
             _announce(kind, ticket, targets, actor, write_note)
-    except Exception:  # noqa: BLE001 - never break the action itself
+    except Exception:
         logger.exception("Ticket notifications could not be sent.")
 
 
@@ -235,7 +236,7 @@ def deliver_event_email(user_id, kind, number, title, headline, detail):
     try:
         subject = headline if number in headline else f"{number}: {headline}"
         mail._send(address, subject[:200], html, text)
-    except Exception:  # noqa: BLE001 - mail errors can hold the address
+    except Exception:
         logger.exception("The event email for %s was not sent.", number)
         return
     logger.info("Event email for %s was sent.", number)
@@ -372,7 +373,7 @@ def targets_for(kind, ticket, entry):
         # is announced by the reopen flow itself.
         reopened_by_requester = (
             entry.old_value == "RESOLVED"
-            and entry.new_value in ("OPEN", "IN_PROGRESS", "PENDING", "PENDING_PARTS")
+            and entry.new_value in ("OPEN", "IN_PROGRESS", "PENDING", "PENDING_PARTS", "REOPENED")
             and (by_requester or entry.actor_id is None)
         )
         if reopened_by_requester:
@@ -428,7 +429,7 @@ def on_audit(kind, ticket, entry):
             return
         actor = entry.actor
         announce(kind, ticket, targets, actor=actor)
-    except Exception:  # noqa: BLE001 - never break the action itself
+    except Exception:
         logger.exception("Ticket notifications could not be worked out.")
 
 
