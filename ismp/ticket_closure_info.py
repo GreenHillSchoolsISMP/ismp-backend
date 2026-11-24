@@ -19,7 +19,7 @@ ACTION_REQUESTER_REOPENED = "REQUESTER_REOPENED"
 REOPEN_Q = Q(action=ACTION_REQUESTER_REOPENED) | Q(
     action=TicketAuditEntry.ACTION_STATUS_CHANGED,
     old_value=RESOLVED,
-    new_value__in=("OPEN", "IN_PROGRESS", "PENDING", "PENDING_PARTS"),
+    new_value__in=("OPEN", "IN_PROGRESS", "PENDING", "PENDING_PARTS", "REOPENED"),
 )
 
 
@@ -77,3 +77,9 @@ def closed_by(kind, ticket):
         action=TicketAuditEntry.ACTION_AUTO_CLOSED,
     ).exists()
     return "auto" if automatic else "requester"
+
+def requester_reopen_count(kind, ticket):
+    """How many times the requester has reopened this ticket."""
+    return TicketAuditEntry.objects.filter(
+        **_owner(kind, ticket), action=ACTION_REQUESTER_REOPENED
+    ).count()

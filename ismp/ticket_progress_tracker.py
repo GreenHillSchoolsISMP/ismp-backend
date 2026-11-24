@@ -7,6 +7,7 @@ STAGES = ("Reported", "In Progress", "On Hold", "Resolved", "Closed")
 STATUS_STAGE = {
     "incident": {
         "OPEN": "Reported",
+        "REOPENED": "Reported",
         "IN_PROGRESS": "In Progress",
         "PENDING": "On Hold",
         "PENDING_PARTS": "On Hold",
@@ -17,6 +18,7 @@ STATUS_STAGE = {
         "SUBMITTED": "Reported",
         "PENDING_APPROVAL": "Reported",
         "OPEN": "Reported",
+        "REOPENED": "Reported",
         "IN_PROGRESS": "In Progress",
         "PENDING_PARTS": "On Hold",
         "RESOLVED": "Resolved",

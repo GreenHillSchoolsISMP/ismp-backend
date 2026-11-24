@@ -149,6 +149,7 @@ STATUS_RANK = {
     "SUBMITTED": 0,
     "PENDING_APPROVAL": 1,
     "OPEN": 2,
+    "REOPENED": 2,
     "IN_PROGRESS": 3,
     "PENDING": 4,
     "PENDING_PARTS": 4,

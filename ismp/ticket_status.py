@@ -53,6 +53,7 @@ RESOLVED = "RESOLVED"
 STATUS_LABELS = {
     "IN_PROGRESS": "In Progress",
     "PENDING_PARTS": "Pending Parts",
+    "REOPENED": "Reopened",
     RESOLVED: "Resolved",
 }
 
@@ -64,7 +65,7 @@ LOCKED_STATUSES = {
 
 # Tickets in these statuses have not been started. Nobody can change their
 # status until an officer has picked them up or accepted them.
-NOT_STARTED_STATUSES = {"OPEN", "SUBMITTED"}
+NOT_STARTED_STATUSES = {"OPEN", "SUBMITTED", "REOPENED"}
 PICK_FIRST_MESSAGE = (
     "Pick up or accept this ticket before updating its status."
 )

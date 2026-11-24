@@ -939,6 +939,7 @@ INCIDENT_PROGRESS = {
     "PENDING": "Your incident is pending further action or information.",
     "PENDING_PARTS": "Your incident is on hold while parts are being sourced.",
     "RESOLVED": "Your incident has been resolved.",
+    "REOPENED": "Your incident was reopened and sent back to the service team.",
     "CLOSED": "Your incident has been closed.",
 }
 
@@ -949,6 +950,7 @@ SERVICE_PROGRESS = {
     "IN_PROGRESS": "Your request is being worked on by the service team.",
     "PENDING_PARTS": "Your request is on hold while parts are being sourced.",
     "RESOLVED": "Your request has been fulfilled.",
+    "REOPENED":"Your request was reopened and sent back to the service team.",
     "CLOSED": "Your request has been closed.",
 }
 

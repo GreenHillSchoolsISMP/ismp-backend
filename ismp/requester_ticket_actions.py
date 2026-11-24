@@ -20,16 +20,23 @@ from ismp.models import (
     ServiceRequest,
     UserProfile,
 )
+from ismp.reopen_routing import (
+    next_tier_recipients,
+    record_reopen_escalation,
+    reopen_recipients,
+    resolver_tier,
+)
 from ismp.sla_clock import transition_clock
 from ismp.sla_service import transition_service_clock
 from ismp.throttles import TrackVerifyThrottle
-from ismp.ticket_events import announce_reopened
 from ismp.ticket_closure import already_closed_payload, close_ticket
 from ismp.ticket_closure_info import (
     ACTION_REQUESTER_REOPENED,
     CLOSED,
     RESOLVED,
+    requester_reopen_count,
 )
+from ismp.ticket_events import announce_reopened
 from ismp.ticket_feedback import (
     REOPEN_BLOCKED_FROM_RATING,
     saved_rating,
@@ -43,6 +50,12 @@ from ismp.tracking import (
 
 MAX_REOPEN_REASON_LENGTH = 1000
 
+REOPENED = "REOPENED"
+MAX_REQUESTER_REOPENS = 2
+REOPEN_LIMIT_MESSAGE = (
+    "This ticket has been reopened twice. Please report a new issue, "
+    "or contact the service team."
+)
 
 class RequesterActionSerializer(serializers.Serializer):
     proof = serializers.CharField(
@@ -164,15 +177,15 @@ def _reopening_recipients(ticket, actor):
     ]
 
 
-def _notify_reopening(kind, ticket, actor, reason):
+def _notify_reopening(kind, ticket, actor, reason, recipients=None):
     number = _ticket_number(kind, ticket)
     title = ticket.title if kind == KIND_INCIDENT else ticket.title or ticket.category
-    recipients = _reopening_recipients(ticket, actor)
+    if recipients is None:
+        recipients = _reopening_recipients(ticket, actor)
     for recipient in recipients:
         create_reopen_notification(recipient, number, title, reason)
     announce_reopened(kind, ticket, actor, recipients, reason)
-
-
+    
 class RequesterTicketActionView(APIView):
     permission_classes = [AllowAny]
     throttle_classes = [TrackVerifyThrottle]
@@ -243,7 +256,90 @@ class RequesterTicketActionView(APIView):
             )
 
     def perform_action(self, request, kind, ticket, actor, data):
-        raise NotImplementedError
+        reason = data["reason"]
+        number = _ticket_number(kind, ticket)
+        rating = saved_rating(number)
+        if rating is not None and rating >= REOPEN_BLOCKED_FROM_RATING:
+            return Response(
+                {
+                    "detail": (
+                        f"This ticket was rated {rating} out of 5, "
+                        "so it can only be closed."
+                    )
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        audit_kind = "incident" if kind == KIND_INCIDENT else "service"
+        if requester_reopen_count(audit_kind, ticket) >= MAX_REQUESTER_REOPENS:
+            return Response(
+                {"detail": REOPEN_LIMIT_MESSAGE},
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        previous_holder = ticket.assigned_to
+        resolved_at_tier = resolver_tier(ticket)
+
+        now = timezone.now()
+        clock_updates = (
+            transition_clock(ticket, RESOLVED, REOPENED, now)
+            if kind == KIND_INCIDENT
+            else transition_service_clock(ticket, RESOLVED, REOPENED, now)
+        )
+        updates = {
+            "status": REOPENED,
+            UPDATED_FIELD[kind]: now,
+            "assigned_to": None,
+            "accepted_at": None,
+            "auto_assigned": False,
+            **clock_updates,
+        }
+        if kind == KIND_INCIDENT:
+            updates.update(
+                unpicked_since=now,
+                unpicked_episode=F("unpicked_episode") + 1,
+                sla_breach_at=None,
+                sla_escalation_episode=F("sla_escalation_episode") + 1,
+            )
+
+        updated = type(ticket).objects.filter(
+            pk=ticket.pk,
+            status=RESOLVED,
+            deleted_at__isnull=True,
+        ).update(**updates)
+        if not updated:
+            return Response(
+                {"detail": "The ticket is no longer awaiting confirmation."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        ticket.refresh_from_db()
+
+        record_status_change(audit_kind, ticket, actor, RESOLVED, REOPENED, now)
+        record_audit(
+            audit_kind,
+            ticket,
+            actor,
+            ACTION_REQUESTER_REOPENED,
+            field="status",
+            old_value=RESOLVED,
+            new_value=REOPENED,
+            reason=reason,
+            created_at=now,
+        )
+
+        tier, tier_users = next_tier_recipients(ticket, resolved_at_tier)
+        if kind == KIND_INCIDENT:
+            record_reopen_escalation(ticket, tier, actor, reason, previous_holder)
+        recipients = reopen_recipients(ticket, tier_users, previous_holder)
+        _notify_reopening(kind, ticket, actor, reason, recipients)
+        return Response(
+            {
+                "ticket_number": _ticket_number(kind, ticket),
+                "status": ticket.status,
+                "resolution_summary": ticket.resolution_summary,
+                "resolved_at": ticket.resolved_at,
+            }
+        )
 
 
 class RequesterTicketConfirmView(RequesterTicketActionView):

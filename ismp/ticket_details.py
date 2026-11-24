@@ -53,6 +53,7 @@ STATUS_WORDS = {
     "PENDING": "On hold",
     "PENDING_PARTS": "On hold",
     "RESOLVED": "Resolved",
+    "REOPENED": "Reopened",
     "CLOSED": "Closed",
 }
 

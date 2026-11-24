@@ -270,6 +270,7 @@ class Incident(models.Model):
         ("IN_PROGRESS", "In Progress"),
         ("PENDING", "Pending"),
         ("PENDING_PARTS", "Pending Parts"),
+        ("REOPENED", "Reopened"),
         ("RESOLVED", "Resolved"),
         ("CLOSED", "Closed"),
     )
@@ -565,6 +566,7 @@ class ServiceRequest(models.Model):
         ("OPEN", "Open"),
         ("IN_PROGRESS", "In Progress"),
         ("PENDING_PARTS", "Pending Parts"),
+        ("REOPENED", "Reopened"),
         ("RESOLVED", "Resolved"),
         ("CLOSED", "Closed"),
     )
