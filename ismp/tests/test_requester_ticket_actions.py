@@ -9,12 +9,13 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from ismp.audit import record_status_change
+from ismp.audit import record_audit, record_status_change
 from ismp.models import (
     Campus,
     Category,
     Department,
     Incident,
+    IncidentSlaEscalation,
     Notification,
     ServiceRequest,
     Subcategory,
@@ -22,7 +23,10 @@ from ismp.models import (
     TicketFeedback,
     UserProfile,
 )
+from ismp.requester_ticket_actions import REOPEN_LIMIT_MESSAGE
+from ismp.sla_escalations import MANUAL_EVENT, ROLE_ADMINISTRATOR, ROLE_SUPERVISOR
 from ismp.ticket_closure import close_ticket
+from ismp.ticket_closure_info import ACTION_REQUESTER_REOPENED
 from ismp.ticket_feedback import feedback_token
 from ismp.ticket_status import KIND_INCIDENT, KIND_SERVICE
 
@@ -301,7 +305,7 @@ def test_requester_reopen_records_reason_preserves_summary_and_notifies_resolver
 
     assert response.status_code == 200
     ticket.refresh_from_db()
-    assert ticket.status == "IN_PROGRESS"
+    assert ticket.status == "REOPENED"
     assert ticket.resolved_at == original_resolved_at
     assert ticket.resolution_summary == "Repaired the pipe."
     assert ticket.sla_clock_started_at is not None
@@ -317,19 +321,19 @@ def test_requester_reopen_records_reason_preserves_summary_and_notifies_resolver
     assert reopened.reason == REOPEN_REASON
     assert (reopened.old_value, reopened.new_value) == (
         "RESOLVED",
-        "IN_PROGRESS",
+        "REOPENED",
     )
     assert TicketAuditEntry.objects.filter(
         **owner_filter,
         action=TicketAuditEntry.ACTION_STATUS_CHANGED,
         old_value="RESOLVED",
-        new_value="IN_PROGRESS",
+        new_value="REOPENED",
     ).exists()
     assert TicketAuditEntry.objects.filter(
         **owner_filter,
         action=TicketAuditEntry.ACTION_STATUS_CHANGED,
-        old_value="IN_PROGRESS",
-        new_value="RESOLVED",
+        old_value="RESOLVED",
+        new_value="REOPENED",
     ).exists()
     notification = Notification.objects.get(
         user=data["resolver"], ticket_number=number
@@ -349,13 +353,32 @@ def test_requester_reopen_records_reason_preserves_summary_and_notifies_resolver
     assert REOPEN_REASON in reopen_event["note"]
 
 
-def test_reopening_without_an_assignee_notifies_the_resolver_pool(
+def make_staff(ticket, role, username):
+    user = get_user_model().objects.create_user(
+        username=username,
+        password="pass-12345",
+        email=f"{username}@example.com",
+    )
+    UserProfile.objects.update_or_create(
+        user=user,
+        defaults={
+            "role": role,
+            "campus": ticket.campus,
+            "department": ticket.department,
+            "full_name": username,
+        },
+    )
+    return user
+
+
+def test_reopening_without_an_assignee_notifies_the_next_tier(
     requester_action_tickets,
 ):
     data = requester_action_tickets
     incident = data["incident"]
     incident.assigned_to = None
     incident.save(update_fields=["assigned_to"])
+    supervisor = make_staff(incident, ROLE_SUPERVISOR, "reopen-supervisor")
 
     response = requester_client(data["requester"]).post(
         action_url("reopen", incident),
@@ -365,10 +388,14 @@ def test_reopening_without_an_assignee_notifies_the_resolver_pool(
 
     assert response.status_code == 200
     assert Notification.objects.filter(
-        user=data["resolver"],
-        ticket_number=incident.ticket_number,
+        user=supervisor, ticket_number=incident.ticket_number
     ).count() == 1
-
+    assert not Notification.objects.filter(
+        user=data["resolver"], ticket_number=incident.ticket_number
+    ).exists()
+    assert IncidentSlaEscalation.objects.filter(
+        incident=incident, event_type=MANUAL_EVENT[2]
+    ).exists()
 
 def test_reopening_respects_assigned_resolver_notification_preference(
     requester_action_tickets,
@@ -842,7 +869,7 @@ def test_a_low_rating_still_allows_reopening(requester_action_tickets, rating):
 
     assert response.status_code == 200
     ticket.refresh_from_db()
-    assert ticket.status == "IN_PROGRESS"
+    assert ticket.status == "REOPENED"
 
 
 # ---- the same two actions from the email link -----------------------------
@@ -893,7 +920,7 @@ def test_the_email_link_reopens_with_its_reason_and_notifies_the_resolver(
 
     assert response.status_code == 200
     ticket.refresh_from_db()
-    assert ticket.status == "IN_PROGRESS"
+    assert ticket.status == "REOPENED"
     owner_filter = (
         {"incident": ticket}
         if isinstance(ticket, Incident)
@@ -971,3 +998,51 @@ def test_the_email_link_also_stops_reopening_after_a_good_rating(
     assert response.status_code == 409
     ticket.refresh_from_db()
     assert ticket.status == "RESOLVED"
+
+def test_a_third_reopen_is_refused(requester_action_tickets):
+    data = requester_action_tickets
+    incident = data["incident"]
+    for _ in range(2):
+        record_audit(
+            "incident",
+            incident,
+            data["requester"],
+            ACTION_REQUESTER_REOPENED,
+            field="status",
+            old_value="RESOLVED",
+            new_value="REOPENED",
+            reason="An earlier reopen",
+        )
+
+    response = requester_client(data["requester"]).post(
+        action_url("reopen", incident),
+        {"reason": REOPEN_REASON},
+        format="json",
+    )
+
+    assert response.status_code == 409
+    assert response.data["detail"] == REOPEN_LIMIT_MESSAGE
+    incident.refresh_from_db()
+    assert incident.status == "RESOLVED"
+
+
+def test_reopening_goes_to_tier_three_when_nobody_is_at_tier_two(
+    requester_action_tickets,
+):
+    data = requester_action_tickets
+    incident = data["incident"]
+    admin = make_staff(incident, ROLE_ADMINISTRATOR, "reopen-admin")
+
+    response = requester_client(data["requester"]).post(
+        action_url("reopen", incident),
+        {"reason": REOPEN_REASON},
+        format="json",
+    )
+
+    assert response.status_code == 200
+    assert Notification.objects.filter(
+        user=admin, ticket_number=incident.ticket_number
+    ).count() == 1
+    assert IncidentSlaEscalation.objects.filter(
+        incident=incident, event_type=MANUAL_EVENT[3]
+    ).exists()

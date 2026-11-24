@@ -288,9 +288,9 @@ def test_reopening_a_resolved_ticket_clears_the_awaiting_state(closure_world):
 
     incident.refresh_from_db()
     words = state_words(incident)
-    assert incident.status == "IN_PROGRESS"
+    assert incident.status == "REOPENED"
     assert incident.closed_at is None
-    assert words["queue"] == "In Progress"
+    assert words["queue"] == "Open"
     assert words["queue_closed"] is False
     assert words["queue_awaiting"] is False
 

@@ -57,6 +57,7 @@ REOPEN_LIMIT_MESSAGE = (
     "or contact the service team."
 )
 
+
 class RequesterActionSerializer(serializers.Serializer):
     proof = serializers.CharField(
         required=False,
@@ -185,7 +186,8 @@ def _notify_reopening(kind, ticket, actor, reason, recipients=None):
     for recipient in recipients:
         create_reopen_notification(recipient, number, title, reason)
     announce_reopened(kind, ticket, actor, recipients, reason)
-    
+
+
 class RequesterTicketActionView(APIView):
     permission_classes = [AllowAny]
     throttle_classes = [TrackVerifyThrottle]
@@ -254,6 +256,64 @@ class RequesterTicketActionView(APIView):
                 actor,
                 serializer.validated_data,
             )
+
+    def perform_action(self, request, kind, ticket, actor, data):
+        raise NotImplementedError
+
+
+class RequesterTicketConfirmView(RequesterTicketActionView):
+    def refuse_not_awaiting(self, kind, ticket):
+        """Refuse a confirmation of a ticket that is already closed.
+
+        Both confirm paths, signed in and email link, come through here, so
+        the answer is written once.
+        """
+        if ticket.status == CLOSED:
+            return Response(
+                already_closed_payload(kind, ticket),
+                status=status.HTTP_409_CONFLICT,
+            )
+        return super().refuse_not_awaiting(kind, ticket)
+
+    @extend_schema(
+        operation_id="confirm_resolved_ticket",
+        summary="Confirm that a ticket has been resolved",
+        tags=["Tickets"],
+        request=RequesterActionSerializer,
+    )
+    def post(self, request, ticket_number):
+        return super().post(request, ticket_number)
+
+    def perform_action(self, request, kind, ticket, actor, data):
+        closed = close_ticket(
+            kind,
+            ticket.pk,
+            actor=actor,
+            requester_confirmed=True,
+        )
+        if closed is None:
+            ticket.refresh_from_db(fields=["status"])
+            return self.refuse_not_awaiting(kind, ticket)
+        return Response(
+            {
+                "ticket_number": _ticket_number(kind, closed),
+                "status": closed.status,
+                "closed_at": closed.closed_at,
+            }
+        )
+
+
+class RequesterTicketReopenView(RequesterTicketActionView):
+    serializer_class = RequesterTicketReopenSerializer
+
+    @extend_schema(
+        operation_id="reopen_resolved_ticket",
+        summary="Reopen a resolved ticket",
+        tags=["Tickets"],
+        request=RequesterTicketReopenSerializer,
+    )
+    def post(self, request, ticket_number):
+        return super().post(request, ticket_number)
 
     def perform_action(self, request, kind, ticket, actor, data):
         reason = data["reason"]
@@ -332,142 +392,6 @@ class RequesterTicketActionView(APIView):
             record_reopen_escalation(ticket, tier, actor, reason, previous_holder)
         recipients = reopen_recipients(ticket, tier_users, previous_holder)
         _notify_reopening(kind, ticket, actor, reason, recipients)
-        return Response(
-            {
-                "ticket_number": _ticket_number(kind, ticket),
-                "status": ticket.status,
-                "resolution_summary": ticket.resolution_summary,
-                "resolved_at": ticket.resolved_at,
-            }
-        )
-
-
-class RequesterTicketConfirmView(RequesterTicketActionView):
-    def refuse_not_awaiting(self, kind, ticket):
-        """Refuse a confirmation of a ticket that is already closed.
-
-        Both confirm paths, signed in and email link, come through here, so
-        the answer is written once.
-        """
-        if ticket.status == CLOSED:
-            return Response(
-                already_closed_payload(kind, ticket),
-                status=status.HTTP_409_CONFLICT,
-            )
-        return super().refuse_not_awaiting(kind, ticket)
-
-    @extend_schema(
-        operation_id="confirm_resolved_ticket",
-        summary="Confirm that a ticket has been resolved",
-        tags=["Tickets"],
-        request=RequesterActionSerializer,
-    )
-    def post(self, request, ticket_number):
-        return super().post(request, ticket_number)
-
-    def perform_action(self, request, kind, ticket, actor, data):
-        closed = close_ticket(
-            kind,
-            ticket.pk,
-            actor=actor,
-            requester_confirmed=True,
-        )
-        if closed is None:
-            ticket.refresh_from_db(fields=["status"])
-            return self.refuse_not_awaiting(kind, ticket)
-        return Response(
-            {
-                "ticket_number": _ticket_number(kind, closed),
-                "status": closed.status,
-                "closed_at": closed.closed_at,
-            }
-        )
-
-
-class RequesterTicketReopenView(RequesterTicketActionView):
-    serializer_class = RequesterTicketReopenSerializer
-
-    @extend_schema(
-        operation_id="reopen_resolved_ticket",
-        summary="Reopen a resolved ticket",
-        tags=["Tickets"],
-        request=RequesterTicketReopenSerializer,
-    )
-    def post(self, request, ticket_number):
-        return super().post(request, ticket_number)
-
-    def perform_action(self, request, kind, ticket, actor, data):
-        reason = data["reason"]
-        number = _ticket_number(kind, ticket)
-        rating = saved_rating(number)
-        if rating is not None and rating >= REOPEN_BLOCKED_FROM_RATING:
-            return Response(
-                {
-                    "detail": (
-                        f"This ticket was rated {rating} out of 5, "
-                        "so it can only be closed."
-                    )
-                },
-                status=status.HTTP_409_CONFLICT,
-            )
-        now = timezone.now()
-        clock_updates = (
-            transition_clock(ticket, RESOLVED, "IN_PROGRESS", now)
-            if kind == KIND_INCIDENT
-            else transition_service_clock(
-                ticket, RESOLVED, "IN_PROGRESS", now
-            )
-        )
-        updates = {
-            "status": "IN_PROGRESS",
-            UPDATED_FIELD[kind]: now,
-            **clock_updates,
-        }
-        if kind == KIND_INCIDENT:
-            updates.update(
-                unpicked_since=(
-                    now
-                    if ticket.assigned_to_id is None
-                    or ticket.accepted_at is None
-                    else None
-                ),
-                unpicked_episode=F("unpicked_episode") + 1,
-                sla_breach_at=None,
-                sla_escalation_episode=F("sla_escalation_episode") + 1,
-            )
-
-        updated = type(ticket).objects.filter(
-            pk=ticket.pk,
-            status=RESOLVED,
-            deleted_at__isnull=True,
-        ).update(**updates)
-        if not updated:
-            return Response(
-                {"detail": "The ticket is no longer awaiting confirmation."},
-                status=status.HTTP_409_CONFLICT,
-            )
-        ticket.refresh_from_db()
-
-        record_status_change(
-            "incident" if kind == KIND_INCIDENT else "service",
-            ticket,
-            actor,
-            RESOLVED,
-            "IN_PROGRESS",
-            now,
-        )
-        record_audit(
-            "incident" if kind == KIND_INCIDENT else "service",
-            ticket,
-            actor,
-            ACTION_REQUESTER_REOPENED,
-            field="status",
-            old_value=RESOLVED,
-            new_value="IN_PROGRESS",
-            reason=reason,
-            created_at=now,
-        )
-        _notify_reopening(kind, ticket, actor, reason)
         return Response(
             {
                 "ticket_number": _ticket_number(kind, ticket),
