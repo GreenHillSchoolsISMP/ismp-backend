@@ -490,20 +490,54 @@ def announce_transfer(kind, ticket, actor, summary, reason, previous_assignee=No
     announce(kind, ticket, targets, actor=actor)
 
 
-def announce_reopened(kind, ticket, actor, recipients, reason):
-    """The requester reopened a resolved ticket (the in-app notice exists)."""
+def _reopen_person(user):
+    if user is None:
+        return ""
+    profile = getattr(user, "profile", None)
+    return (
+        profile.full_name if profile is not None else ""
+    ) or user.get_username()
+
+
+def reopen_message(kind, ticket, reason, user, previous_holder=None):
+    """The headline and detail for one person told about a reopen."""
     number, title = _number(kind, ticket), _title(kind, ticket)
-    targets = [
-        Target(
-            user,
-            "assignee" if user.pk == getattr(_assignee(ticket), "pk", None) else "team",
+    if previous_holder is not None and user.pk == previous_holder.pk:
+        return (
             f"Ticket {number} was reopened",
-            f'The requester reopened "{title}". Reason: {reason}',
-            in_app=False,
-            in_app_exists=True,
+            f'The requester reopened "{title}" because it is not fixed. '
+            f'Reason: "{reason}". It has been sent to the next tier to be '
+            "reassigned.",
         )
-        for user in recipients
-    ]
+    detail = f'The requester reopened "{title}". Reason: "{reason}".'
+    if previous_holder is not None:
+        detail += f" Last handled by {_reopen_person(previous_holder)}."
+    detail += " Please assign it to an officer."
+    return f"Ticket {number} was reopened and needs assigning", detail
+
+
+def announce_reopened(
+    kind, ticket, actor, recipients, reason, previous_holder=None
+):
+    """The requester reopened a resolved ticket (the in-app notice exists)."""
+    targets = []
+    for user in recipients:
+        headline, detail = reopen_message(
+            kind, ticket, reason, user, previous_holder
+        )
+        is_previous = (
+            previous_holder is not None and user.pk == previous_holder.pk
+        )
+        targets.append(
+            Target(
+                user,
+                "assignee" if is_previous else "team",
+                headline,
+                detail,
+                in_app=False,
+                in_app_exists=True,
+            )
+        )
     announce(kind, ticket, targets, actor=actor)
 
 

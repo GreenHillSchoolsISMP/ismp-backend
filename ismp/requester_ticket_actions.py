@@ -36,7 +36,7 @@ from ismp.ticket_closure_info import (
     RESOLVED,
     requester_reopen_count,
 )
-from ismp.ticket_events import announce_reopened
+from ismp.ticket_events import announce_reopened, reopen_message
 from ismp.ticket_feedback import (
     REOPEN_BLOCKED_FROM_RATING,
     saved_rating,
@@ -178,15 +178,21 @@ def _reopening_recipients(ticket, actor):
     ]
 
 
-def _notify_reopening(kind, ticket, actor, reason, recipients=None):
+def _notify_reopening(
+    kind, ticket, actor, reason, recipients=None, previous_holder=None
+):
     number = _ticket_number(kind, ticket)
     title = ticket.title if kind == KIND_INCIDENT else ticket.title or ticket.category
     if recipients is None:
         recipients = _reopening_recipients(ticket, actor)
     for recipient in recipients:
-        create_reopen_notification(recipient, number, title, reason)
-    announce_reopened(kind, ticket, actor, recipients, reason)
-
+        headline, detail = reopen_message(
+            kind, ticket, reason, recipient, previous_holder
+        )
+        create_reopen_notification(
+            recipient, number, title, reason, headline=headline, detail=detail
+        )
+    announce_reopened(kind, ticket, actor, recipients, reason, previous_holder)
 
 class RequesterTicketActionView(APIView):
     permission_classes = [AllowAny]
@@ -391,7 +397,7 @@ class RequesterTicketReopenView(RequesterTicketActionView):
         if kind == KIND_INCIDENT:
             record_reopen_escalation(ticket, tier, actor, reason, previous_holder)
         recipients = reopen_recipients(ticket, tier_users, previous_holder)
-        _notify_reopening(kind, ticket, actor, reason, recipients)
+        _notify_reopening(kind, ticket, actor, reason, recipients, previous_holder)
         return Response(
             {
                 "ticket_number": _ticket_number(kind, ticket),

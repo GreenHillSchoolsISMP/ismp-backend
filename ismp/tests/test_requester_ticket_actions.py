@@ -1091,3 +1091,26 @@ def test_reopening_still_works_when_nobody_is_set_up_to_be_told(
     incident.refresh_from_db()
     assert incident.status == "REOPENED"
     assert "has nobody to tell" in caplog.text
+
+def test_the_next_tier_is_told_who_handled_the_ticket(requester_action_tickets):
+    data = requester_action_tickets
+    incident = data["incident"]
+    supervisor = make_staff(incident, ROLE_SUPERVISOR, "tier-two-lead")
+
+    response = requester_client(data["requester"]).post(
+        action_url("reopen", incident),
+        {"reason": REOPEN_REASON},
+        format="json",
+    )
+
+    assert response.status_code == 200
+    lead_note = Notification.objects.get(
+        user=supervisor, ticket_number=incident.ticket_number
+    )
+    assert "needs assigning" in lead_note.title
+    assert "Last handled by" in lead_note.message
+    assert REOPEN_REASON in lead_note.message
+    officer_note = Notification.objects.get(
+        user=data["resolver"], ticket_number=incident.ticket_number
+    )
+    assert "next tier" in officer_note.message

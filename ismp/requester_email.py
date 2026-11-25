@@ -46,6 +46,7 @@ INCIDENT_STAGES = {
     "PENDING": "On hold",
     "PENDING_PARTS": "On hold",
     "RESOLVED": "Resolved",
+    "REOPENED": "Reopened",
     "CLOSED": "Closed",
 }
 SERVICE_STAGES = {
@@ -54,6 +55,7 @@ SERVICE_STAGES = {
     "PENDING_PARTS": "On hold",
     "PENDING_APPROVAL": "Pending approval",
     "RESOLVED": "Resolved",
+    "REOPENED": "Reopened",
     "CLOSED": "Closed",
 }
 STAGES = {"incident": INCIDENT_STAGES, "service": SERVICE_STAGES}
@@ -65,6 +67,7 @@ HEADINGS = {
     "On hold": "Your {noun} is on hold.",
     "Pending approval": "Your request needs approval.",
     "Resolved": "Your {noun} has been resolved.",
+    "Reopened": "Your {noun} has been reopened.",
     "Closed": "Your {noun} is closed.",
 }
 INTROS = {
@@ -82,6 +85,11 @@ INTROS = {
         "{Team} has marked your {noun} as resolved. If it is not fixed, "
         "open the ticket and reopen it. If we do not hear from you, it "
         "closes automatically 48 hours after it was resolved."
+    ),
+        "Reopened": (
+        "Thank you for telling us the problem is not fixed. Your {noun} "
+        "has been sent to the team lead, who will assign someone to it. "
+        "We will email you again when work starts."
     ),
     "Closed": "Your {noun} is now closed. Thank you for letting us know.",
 }
@@ -422,3 +430,4 @@ def deliver_status(kind, ticket_id, entry_id):
     log.sent = True
     log.save(update_fields=["sent"])
     logger.info("Status email for %s was sent (%s).", ticket_number, stage)
+
