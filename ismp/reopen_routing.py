@@ -1,5 +1,7 @@
 """Where a reopened ticket goes: one tier above whoever resolved it."""
 
+import logging
+
 from django.contrib.auth import get_user_model
 from django.db.models import Q
 from django.utils import timezone
@@ -12,6 +14,8 @@ from ismp.sla_escalations import (
     ROLE_OFFICER,
     ROLE_SUPERVISOR,
 )
+
+logger = logging.getLogger(__name__)
 
 TOP_TIER = 3
 
@@ -57,21 +61,49 @@ def _users_at_tier(ticket, tier, exclude_ids):
         .order_by("pk")
     )
 
+def _department_supervisors_anywhere(ticket, exclude_ids):
+    """Last resort: the department's supervisors on any campus."""
+    profiles = UserProfile.objects.filter(
+        role=ROLE_SUPERVISOR,
+        department_id=ticket.department_id,
+    )
+    return list(
+        get_user_model()
+        .objects.filter(
+            pk__in=profiles.values_list("user_id", flat=True),
+            is_active=True,
+        )
+        .exclude(pk__in=exclude_ids)
+        .order_by("pk")
+    )
 
 def next_tier_recipients(ticket, resolved_at_tier):
     """The tier above the resolver, and the people there to tell.
 
     If nobody holds that tier for this campus and department, it moves one
-    tier up, so a reopened ticket never lands where nobody will see it.
+    tier up. If even the top tier is empty, the department's supervisors on
+    any campus are told, so a reopened ticket never lands where nobody will
+    see it.
     """
     tier = min(resolved_at_tier + 1, TOP_TIER)
     exclude = [ticket.requester_id] if ticket.requester_id else []
     while True:
         users = _users_at_tier(ticket, tier, exclude)
-        if users or tier >= TOP_TIER:
+        if users:
             return tier, users
+        if tier >= TOP_TIER:
+            break
         tier += 1
 
+    users = _department_supervisors_anywhere(ticket, exclude)
+    if not users:
+        logger.warning(
+            "Reopened ticket %s has nobody to tell: no supervisor, "
+            "department head or administrator is set up for it.",
+            getattr(ticket, "ticket_number", None)
+            or getattr(ticket, "ticketNumber", ""),
+        )
+    return TOP_TIER, users
 
 def _name(user):
     if user is None:

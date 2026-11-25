@@ -353,7 +353,7 @@ def test_requester_reopen_records_reason_preserves_summary_and_notifies_resolver
     assert REOPEN_REASON in reopen_event["note"]
 
 
-def make_staff(ticket, role, username):
+def make_staff(ticket, role, username, campus=None):
     user = get_user_model().objects.create_user(
         username=username,
         password="pass-12345",
@@ -363,7 +363,7 @@ def make_staff(ticket, role, username):
         user=user,
         defaults={
             "role": role,
-            "campus": ticket.campus,
+            "campus":  campus or ticket.campus,
             "department": ticket.department,
             "full_name": username,
         },
@@ -1046,3 +1046,48 @@ def test_reopening_goes_to_tier_three_when_nobody_is_at_tier_two(
     assert IncidentSlaEscalation.objects.filter(
         incident=incident, event_type=MANUAL_EVENT[3]
     ).exists()
+
+def test_reopening_tells_the_departments_supervisors_on_another_campus_as_a_last_resort(
+    requester_action_tickets,
+):
+    data = requester_action_tickets
+    incident = data["incident"]
+    other_campus = Campus.objects.create(name="Other campus for reopen")
+    supervisor = make_staff(
+        incident,
+        ROLE_SUPERVISOR,
+        "other-campus-supervisor",
+        campus=other_campus,
+    )
+
+    response = requester_client(data["requester"]).post(
+        action_url("reopen", incident),
+        {"reason": REOPEN_REASON},
+        format="json",
+    )
+
+    assert response.status_code == 200
+    assert Notification.objects.filter(
+        user=supervisor, ticket_number=incident.ticket_number
+    ).count() == 1
+    assert IncidentSlaEscalation.objects.filter(
+        incident=incident, event_type=MANUAL_EVENT[3]
+    ).exists()
+
+
+def test_reopening_still_works_when_nobody_is_set_up_to_be_told(
+    requester_action_tickets, caplog
+):
+    data = requester_action_tickets
+    incident = data["incident"]
+
+    response = requester_client(data["requester"]).post(
+        action_url("reopen", incident),
+        {"reason": REOPEN_REASON},
+        format="json",
+    )
+
+    assert response.status_code == 200
+    incident.refresh_from_db()
+    assert incident.status == "REOPENED"
+    assert "has nobody to tell" in caplog.text
