@@ -15,3 +15,8 @@ test-media/
 prod_*_backup.json
 demo_roster*.json
 new_officer.json
+roster_final.json
+passwords.csv
+old_roster.json
+merged_roster.json
+Campus_Account_Creation_Template*.docx
