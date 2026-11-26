@@ -6,6 +6,7 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
+from ismp.audit import record_audit
 from ismp.models import (
     Campus,
     Category,
@@ -60,6 +61,103 @@ class TicketAssignmentTests(APITestCase):
 
     def setUp(self):
         self.client.force_authenticate(self.officer)
+
+    def reopened_ticket(self, resolver):
+        """A reopened ticket nobody holds, last resolved by `resolver`."""
+        incident = self.make_incident(status="REOPENED", assigned_to=None)
+        record_audit(
+            "incident",
+            incident,
+            resolver,
+            TicketAuditEntry.ACTION_STATUS_CHANGED,
+            field="status",
+            old_value="IN_PROGRESS",
+            new_value="RESOLVED",
+        )
+        return incident
+
+    def tickets_url(self, incident, action):
+        return f"/api/v1/technician/tickets/{incident.ticket_number}/{action}/"
+
+    def test_reopened_ticket_list_leaves_out_the_last_resolver(self):
+        lead = make_user(
+            "tier2.lead", "Department Supervisor", self.campus, self.department
+        )
+        incident = self.reopened_ticket(self.officer)
+        self.client.force_authenticate(lead)
+
+        response = self.client.get(
+            self.tickets_url(incident, "eligible-technicians")
+        )
+
+        self.assertEqual(response.status_code, 200)
+        ids = [row["technician_id"] for row in response.data["technicians"]]
+        self.assertIn(self.other_officer.pk, ids)
+        self.assertNotIn(self.officer.pk, ids)
+        self.assertTrue(response.data["reopened"])
+        self.assertTrue(response.data["last_handled_by"])
+
+    def test_reopened_ticket_cannot_go_back_to_the_last_resolver(self):
+        lead = make_user(
+            "tier2.lead", "Department Supervisor", self.campus, self.department
+        )
+        incident = self.reopened_ticket(self.officer)
+        self.client.force_authenticate(lead)
+        reason = "Sending it to a fresh pair of eyes after the reopen"
+
+        refused = self.client.post(
+            self.tickets_url(incident, "reassign"),
+            {"technician_id": self.officer.pk, "reason": reason},
+            format="json",
+        )
+        accepted = self.client.post(
+            self.tickets_url(incident, "reassign"),
+            {"technician_id": self.other_officer.pk, "reason": reason},
+            format="json",
+        )
+
+        self.assertEqual(refused.status_code, 400)
+        self.assertEqual(accepted.status_code, 200)
+        incident.refresh_from_db()
+        self.assertEqual(incident.assigned_to_id, self.other_officer.pk)
+
+    def test_a_supervisor_can_take_a_reopened_ticket(self):
+        lead = make_user(
+            "tier2.lead", "Department Supervisor", self.campus, self.department
+        )
+        incident = self.reopened_ticket(self.officer)
+        self.client.force_authenticate(lead)
+
+        response = self.client.post(self.tickets_url(incident, "assign-to-me"))
+
+        self.assertEqual(response.status_code, 200)
+        incident.refresh_from_db()
+        self.assertEqual(incident.assigned_to_id, lead.pk)
+
+    def test_an_officer_still_cannot_take_a_reopened_ticket(self):
+        incident = self.reopened_ticket(self.officer)
+        self.client.force_authenticate(self.other_officer)
+
+        response = self.client.post(self.tickets_url(incident, "assign-to-me"))
+
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("supervisor will assign", str(response.data))
+        incident.refresh_from_db()
+        self.assertIsNone(incident.assigned_to_id)
+
+    def test_a_supervisor_who_resolved_it_last_cannot_take_it_again(self):
+        lead = make_user(
+            "tier2.lead", "Department Supervisor", self.campus, self.department
+        )
+        incident = self.reopened_ticket(lead)
+        self.client.force_authenticate(lead)
+
+        response = self.client.post(self.tickets_url(incident, "assign-to-me"))
+
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("resolved this ticket last", str(response.data))
+        incident.refresh_from_db()
+        self.assertIsNone(incident.assigned_to_id)
 
     def make_incident(self, **overrides):
         fields = {
