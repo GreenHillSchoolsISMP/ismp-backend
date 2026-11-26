@@ -716,6 +716,7 @@ def test_the_feedback_payload_reports_who_closed_the_ticket(
     assert after.data["closed_by"] == "requester"
     # The page shows only the ticket number and title; nothing else is added.
     assert set(after.data) == {
+        "can_change_rating",
         "ticket_number",
         "title",
         "kind",
