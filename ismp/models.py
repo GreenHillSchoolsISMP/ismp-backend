@@ -25,6 +25,17 @@ class Department(models.Model):
     short_name = models.CharField(max_length=50, blank=True)
     tagline = models.CharField(max_length=200, blank=True)
     about = models.TextField(blank=True)
+    # The picture on the department's card. A plain file field (checked as an
+    # image in the serializer) so no image library is needed.
+    image = models.FileField(
+        upload_to="department_images/",
+        blank=True,
+        null=True,
+    )
+    # Where the department's card appears. A department kept only for its FAQs
+    # turns both off. Existing departments stay in both flows.
+    offers_incidents = models.BooleanField(default=True)
+    offers_services = models.BooleanField(default=True)
     assignment_method = models.CharField(
         max_length=20,
         choices=ASSIGNMENT_METHOD_CHOICES,
