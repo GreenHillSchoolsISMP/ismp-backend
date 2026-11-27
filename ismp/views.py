@@ -96,6 +96,7 @@ from .models import (
     ServiceCategory,
     ServiceRequest,
     ServiceRequestAttachment,
+    ServiceSubcategory,
     SLATarget,
     Subcategory,
     TicketAuditEntry,
@@ -117,6 +118,7 @@ from .serializers import (
     ServiceCategorySerializer,
     ServiceRequestHistorySerializer,
     ServiceSerializer,
+    ServiceSubcategorySerializer,
     SLATargetSerializer,
     SubcategorySerializer,
     TicketSerializer,
@@ -324,6 +326,24 @@ class ServiceCategoryDetailView(APIView):
             )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
+
+class ServiceSubcategoryListView(APIView):
+    """Subcategories of a service category, for the request form."""
+
+    permission_classes = [AllowAny]
+
+    @extend_schema(
+        tags=["Services"],
+        responses=ServiceSubcategorySerializer(many=True),
+    )
+    def get(self, request, category_id):
+        in_use = Service.objects.filter(
+            is_active=True, service_subcategory__isnull=False
+        ).values("service_subcategory")
+        subcategories = ServiceSubcategory.objects.filter(
+            service_category_id=category_id, pk__in=in_use
+        ).order_by("pk")
+        return Response(ServiceSubcategorySerializer(subcategories, many=True).data)
 '''
 category views that allow listing, creating, updating, and deleting categories.
 these views are accessible to both admin users and the public, with appropriate permissions enforced for each action.
@@ -1294,6 +1314,14 @@ def create_service(request):
         search_query = request.query_params.get("search", "").strip()
         category_id = request.query_params.get("category")
         department_id = request.query_params.get("department")
+        subcategory_id = request.query_params.get("subcategory")
+        if subcategory_id:
+            if not subcategory_id.isdigit():
+                return Response(
+                    {"detail": "Subcategory must be a valid ID."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            services = services.filter(service_subcategory_id=int(subcategory_id))
 
         if search_query:
             services = services.filter(
@@ -2064,7 +2092,7 @@ def serialize_bin_ticket(ticket):
         "categoryId": str(ticket.service.department_id) if ticket.service_id else "",
         "categoryName": ticket.category,
         "title": ticket.category,
-        "subcategory": ticket.service.name if ticket.service_id else "",
+        "subcategory":ticket.service.name if ticket.service_id else ticket.service_other,
         "location": "",
         "description": ticket.description,
         "campus": "",

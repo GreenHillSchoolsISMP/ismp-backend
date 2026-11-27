@@ -9,9 +9,9 @@ from ismp.audit_log_api import (
 )
 from ismp.availability import ResolverAvailabilityView
 from ismp.bff_views import SsoLogoutView, SsoSessionView
-from ismp.demo_login import DemoLoginView
 from ismp.campus_queue import CampusQueueView
 from ismp.capital_approvals import CapitalRequisitionListView
+from ismp.demo_login import DemoLoginView
 from ismp.department_assignment import DepartmentAssignmentMethodView
 from ismp.department_report import DepartmentReportView
 from ismp.executive_report import ExecutiveReportView
@@ -22,12 +22,6 @@ from ismp.rca import (
     RcaReturnView,
     RcaSignOffView,
     RcaSubmitView,
-)
-from ismp.ticket_details import TicketDetailsView
-from ismp.ticket_feedback import (
-    FeedbackLinkView,
-    FeedbackSummaryView,
-    TicketFeedbackView,
 )
 from ismp.requester_ticket_actions import (
     FeedbackLinkConfirmView,
@@ -64,7 +58,13 @@ from ismp.ticket_attachments import (
     TicketAttachmentDownloadView,
     TicketAttachmentListUploadView,
 )
+from ismp.ticket_details import TicketDetailsView
 from ismp.ticket_export import TicketExportView
+from ismp.ticket_feedback import (
+    FeedbackLinkView,
+    FeedbackSummaryView,
+    TicketFeedbackView,
+)
 from ismp.ticket_priority import TicketPriorityChangeView
 from ismp.ticket_progress import TicketProgressDetailsView
 from ismp.ticket_search import TicketSearchView
@@ -82,6 +82,7 @@ from ismp.views import (
     IncidentTitleOptionListView,
     ServiceCategoryDetailView,
     ServiceCategoryListView,
+    ServiceSubcategoryListView,
     ServiceTitleOptionListView,
     SubcategoryDetailView,
     SubcategoryListView,
@@ -118,6 +119,11 @@ urlpatterns = [
         "service-categories/<int:pk>/",
         ServiceCategoryDetailView.as_view(),
         name="service-category-detail",
+    ),
+    path(
+        "service-categories/<int:category_id>/subcategories/",
+        ServiceSubcategoryListView.as_view(),
+        name="service-subcategory-list",
     ),
     path(
         "categories/",
