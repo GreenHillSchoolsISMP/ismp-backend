@@ -79,10 +79,14 @@ from ismp.views import (
     DepartmentListView,
     IncidentHistoryView,
     IncidentSubmissionView,
+    DepartmentImageView,
+    IncidentTitleOptionDetailView,
     IncidentTitleOptionListView,
     ServiceCategoryDetailView,
     ServiceCategoryListView,
+    ServiceSubcategoryDetailView,
     ServiceSubcategoryListView,
+    ServiceTitleOptionDetailView,
     ServiceTitleOptionListView,
     SubcategoryDetailView,
     SubcategoryListView,
@@ -99,6 +103,11 @@ urlpatterns = [
         "departments/",
         DepartmentListView.as_view(),
         name="department-list",
+    ),
+    path(
+        "departments/<int:pk>/image/",
+        DepartmentImageView.as_view(),
+        name="department-image",
     ),
     path(
         "departments/<int:pk>/",
@@ -166,6 +175,11 @@ urlpatterns = [
     name="incident-title-options",
 ),
     path(
+        "incident-title-options/<int:pk>/",
+        IncidentTitleOptionDetailView.as_view(),
+        name="incident-title-option-detail",
+    ),
+    path(
         "incidents/history/",
         IncidentHistoryView.as_view(),
         name="incident-history",
@@ -184,6 +198,16 @@ urlpatterns = [
         "service-title-options/",
         ServiceTitleOptionListView.as_view(),
         name="service-title-options",
+    ),
+    path(
+        "service-title-options/<int:pk>/",
+        ServiceTitleOptionDetailView.as_view(),
+        name="service-title-option-detail",
+    ),
+    path(
+        "service-subcategories/<int:pk>/",
+        ServiceSubcategoryDetailView.as_view(),
+        name="service-subcategory-detail",
     ),
     path(
         "service-request-attachments/<int:attachment_id>/download/",

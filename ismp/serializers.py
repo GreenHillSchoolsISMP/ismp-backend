@@ -54,11 +54,59 @@ from ismp.ticket_closure_info import closure_fields
 logger = logging.getLogger(__name__)
 
 
+MAX_DEPARTMENT_IMAGE_SIZE = 5 * 1024 * 1024
+
+
+class OptionalBooleanField(serializers.BooleanField):
+    """A yes/no that stays as it was when the request does not mention it.
+
+    An ordinary boolean reads a missing form-data key as "off", which would
+    switch things off for a client that simply did not send the box.
+    """
+
+    default_empty_html = serializers.empty
+
+
+def ensure_department_categories(department):
+    """Give a department the categories the flows it is in start from.
+
+    A department in the incident flow gets an incident category named after
+    it, and one in the service flow gets a service category, so its card works
+    at once. A department that already has categories keeps them: editing its
+    details never adds another, and one kept only for its FAQs gets none.
+    """
+    if department.offers_incidents and not Category.objects.filter(
+        department=department
+    ).exists():
+        Category.objects.create(department=department, name=department.name)
+
+    if department.offers_services and not ServiceCategory.objects.filter(
+        department=department
+    ).exists():
+        service_category, created = ServiceCategory.objects.get_or_create(
+            name=department.name,
+            defaults={"department": department},
+        )
+        if not created and service_category.department_id is None:
+            service_category.department = department
+            service_category.save(update_fields=["department"])
+
+
 class DepartmentSerializer(serializers.ModelSerializer):
     assignment_method = serializers.ChoiceField(
         choices=Department.ASSIGNMENT_METHOD_CHOICES,
         read_only=True,
     )
+    # The picture is uploaded here and read back through `image_url`.
+    image = serializers.FileField(
+        required=False, allow_null=True, write_only=True
+    )
+    remove_image = serializers.BooleanField(
+        required=False, default=False, write_only=True
+    )
+    offers_incidents = OptionalBooleanField(required=False)
+    offers_services = OptionalBooleanField(required=False)
+    image_url = serializers.SerializerMethodField()
 
     class Meta:
         model = Department
@@ -70,7 +118,60 @@ class DepartmentSerializer(serializers.ModelSerializer):
             "description",
             "about",
             "assignment_method",
+            "offers_incidents",
+            "offers_services",
+            "image",
+            "remove_image",
+            "image_url",
         ]
+
+    def validate_image(self, file):
+        if file is None:
+            return file
+        try:
+            validate_photo(file)
+            validate_file(file)
+        except ValidationError as error:
+            raise serializers.ValidationError(error.messages) from error
+        if file.size > MAX_DEPARTMENT_IMAGE_SIZE:
+            raise serializers.ValidationError(
+                "A department picture cannot exceed 5 MB."
+            )
+        return file
+
+    def get_image_url(self, department):
+        """Where the picture is served from, or None when there is none.
+
+        It is a path on this API, not a storage link, so it works whether the
+        file sits on disk or in a private bucket. The file name in the query
+        changes with each upload, so a new picture is never served from cache.
+        """
+        if not department.image:
+            return None
+        version = department.image.name.rsplit("/", 1)[-1]
+        return f"/api/v1/departments/{department.pk}/image/?v={version}"
+
+    @transaction.atomic
+    def create(self, validated_data):
+        validated_data.pop("remove_image", None)
+        department = super().create(validated_data)
+        ensure_department_categories(department)
+        return department
+
+    def update(self, instance, validated_data):
+        remove = validated_data.pop("remove_image", False)
+        replacing = bool(validated_data.get("image"))
+        old_image = instance.image if (remove or replacing) else None
+        if remove and not replacing:
+            validated_data["image"] = None
+        old_name = old_image.name if old_image else ""
+        old_storage = old_image.storage if old_image else None
+        department = super().update(instance, validated_data)
+        # Turning a flow on gives the department its starting category.
+        ensure_department_categories(department)
+        if old_name and department.image.name != old_name:
+            old_storage.delete(old_name)
+        return department
 
 
 class DepartmentAssignmentMethodSerializer(serializers.Serializer):
@@ -134,18 +235,43 @@ class ServiceSerializer(serializers.ModelSerializer):
         }
 
     def validate(self, attrs):
-        # Keep the legacy category in step with the department, so the
-        # catalogue never needs a separate category to be chosen.
         department = attrs.get("department") or (
             self.instance.department if self.instance else None
         )
+
+        # A service filed under a subcategory takes that subcategory's
+        # category, and the subcategory must belong to the same department.
+        subcategory = attrs.get("service_subcategory")
+        if subcategory is not None:
+            parent = subcategory.service_category
+            if parent is None:
+                raise serializers.ValidationError(
+                    {"service_subcategory": ["This subcategory has no category."]}
+                )
+            if (
+                department
+                and parent.department_id
+                and parent.department_id != department.pk
+            ):
+                raise serializers.ValidationError(
+                    {
+                        "service_subcategory": [
+                            "This subcategory belongs to another department."
+                        ]
+                    }
+                )
+            attrs["category"] = parent
+
+        # Keep the legacy category in step with the department, so the
+        # catalogue never needs a separate category to be chosen.
         if (
             department
             and not attrs.get("category")
             and not (self.instance and self.instance.category_id)
         ):
             category, _ = ServiceCategory.objects.get_or_create(
-                name=department.name
+                name=department.name,
+                defaults={"department": department},
             )
             attrs["category"] = category
         return attrs
@@ -154,6 +280,16 @@ class ServiceSubcategorySerializer(serializers.ModelSerializer):
     class Meta:
         model = ServiceSubcategory
         fields = ["id", "name", "service_category"]
+
+
+def _reject_other_title(value):
+    """"Other" is added by the form itself, so it is never stored as a title."""
+    title = " ".join(value.split())
+    if title.lower() in {"other", "others"}:
+        raise serializers.ValidationError(
+            'Leave out "Other": the form always offers it.'
+        )
+    return title
 class CategorySerializer(serializers.ModelSerializer):
     department_name = serializers.CharField(
         source="department.name",
@@ -464,15 +600,43 @@ class IncidentSerializer(serializers.ModelSerializer):
         return incident
 
 class IncidentTitleOptionSerializer(serializers.ModelSerializer):
+    """What the public report page reads: just the title text."""
+
     class Meta:
         model = IncidentTitleOption
         fields = ["id", "title"]
 
+
 class ServiceTitleOptionSerializer(serializers.ModelSerializer):
+    """What the public request page reads: just the title text."""
+
     class Meta:
         model = ServiceTitleOption
         fields = ["id", "title"]
-        
+
+
+class IncidentTitleOptionAdminSerializer(serializers.ModelSerializer):
+    """What an administrator adds, edits and lists."""
+
+    class Meta:
+        model = IncidentTitleOption
+        fields = ["id", "title", "subcategory", "sort_order", "is_active"]
+
+    def validate_title(self, value):
+        return _reject_other_title(value)
+
+
+class ServiceTitleOptionAdminSerializer(serializers.ModelSerializer):
+    """What an administrator adds, edits and lists."""
+
+    class Meta:
+        model = ServiceTitleOption
+        fields = ["id", "title", "service", "sort_order", "is_active"]
+
+    def validate_title(self, value):
+        return _reject_other_title(value)
+
+
 class ServiceRequestHistorySerializer(serializers.ModelSerializer):
     service_name = serializers.CharField(
         source="service.name",
