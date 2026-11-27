@@ -109,6 +109,13 @@ class ServiceCategory(models.Model):
 
     name = models.CharField(max_length=100, unique=True)
     description = models.TextField(blank=True)
+    department = models.ForeignKey(
+        "Department",
+        on_delete=models.PROTECT,
+        related_name="service_categories",
+        null=True,
+        blank=True,
+    )
 
     class Meta:
         verbose_name = "Service Category"
@@ -161,7 +168,11 @@ class ServiceSubcategory(models.Model):
             models.UniqueConstraint(
                 fields=["category", "name"],
                 name="unique_service_subcategory_per_category",
-            )
+            ),
+            models.UniqueConstraint(
+                fields=["service_category", "name"],
+                name="unique_subcategory_per_service_category",
+            ),
         ]
         ordering = ["service_category__name", "name"]
         verbose_name = "Service subcategory"
@@ -649,6 +660,15 @@ class ServiceRequest(models.Model):
         default=dict,
         blank=True,
     )
+    service_subcategory = models.ForeignKey(
+        ServiceSubcategory,
+        on_delete=models.PROTECT,
+        related_name="tickets",
+        null=True,
+        blank=True,
+    )
+    # Typed in when the requester chose "Other" for the service.
+    service_other = models.CharField(max_length=200, blank=True)
 
     # Replay protection for submission retries.
     idempotency_key = models.CharField(
