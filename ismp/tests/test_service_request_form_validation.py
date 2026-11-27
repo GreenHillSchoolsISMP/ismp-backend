@@ -55,7 +55,7 @@ def valid_form():
 
 
 @pytest.mark.django_db
-def test_service_request_requires_title_and_location():
+def test_service_request_requires_a_title_but_not_a_location():
     service, campus, _ = create_service()
 
     response = signed_in_client().post(
@@ -72,8 +72,8 @@ def test_service_request_requires_title_and_location():
 
     assert response.status_code == 400, response.data
 
-    for field in ("title", "service_location"):
-        assert field in response.data, response.data
+    assert "title" in response.data, response.data
+    assert "service_location" not in response.data
 
     assert "urgency" not in response.data
     assert "business_justification" not in response.data
@@ -81,7 +81,7 @@ def test_service_request_requires_title_and_location():
     assert not ServiceRequest.objects.filter(ticket_type="SERVICE").exists()
 
 @pytest.mark.django_db
-def test_service_request_rejects_blank_title_and_location():
+def test_service_request_rejects_a_blank_title():
     service, campus, _ = create_service()
 
     form = valid_form()
@@ -103,7 +103,7 @@ def test_service_request_rejects_blank_title_and_location():
 
     assert response.status_code == 400, response.data
     assert "title" in response.data
-    assert "service_location" in response.data
+    assert "service_location" not in response.data
 
 
 @pytest.mark.django_db

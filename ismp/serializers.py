@@ -576,6 +576,9 @@ class TicketSerializer(serializers.ModelSerializer):
             "resolution_summary",
             "resolved_at",
         ]
+        extra_kwargs = {
+            "service_location": {"required": False, "allow_blank": True},
+        }
 
     def validate_attachments(self, files):
         try:
@@ -731,7 +734,6 @@ class TicketSerializer(serializers.ModelSerializer):
         errors = {}
         required_text = {
             "title": "Enter a title for this request.",
-            "service_location": "Enter the location where the service is needed.",
         }
         for field, message in required_text.items():
             value = attrs.get(field)
