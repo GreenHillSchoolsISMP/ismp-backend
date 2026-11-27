@@ -9,9 +9,13 @@ from ismp.models import (
     Department,
     Service,
     ServiceCategory,
+    ServiceSubcategory,
     ServiceTitleOption,
 )
-from ismp.service_title_defaults import SERVICE_TITLE_DEFAULTS
+from ismp.service_catalogue_structure import (
+    CATALOGUE_STRUCTURE,
+    RETIRED_SERVICES,
+)
 
 # department -> (approval, target, requirements, [services])
 # The approval and target here are the department defaults. A service can
@@ -25,10 +29,9 @@ CATALOGUE = {
             "New staff hardware provisioning",
             "Software license / installation request",
             "Shared folder / system access permission",
-            "Classroom A/V setup for an upcoming event",
-            "Camera previews",
-            "Computer systems and hardware upgrade",
             "Access/Software Provisioning",
+            "Classroom A/V setup for an upcoming event",
+            "Computer systems and hardware upgrade",
         ],
     ),
     "Facilities Management": (
@@ -37,6 +40,7 @@ CATALOGUE = {
         "Minimum 3 days advance notice for events.",
         [
             "Event furniture arrangement (hall setup, extra chairs)",
+            "Meeting room / venue booking",
             "Office or classroom painting / refurbishment",
             "Room signage / notice board installation",
             "Additional office furniture allocation",
@@ -51,6 +55,7 @@ CATALOGUE = {
             "Event security detail reservation (date, location, amount of security)",
             "Extended campus access outside normal hours",
             "Public relation and customer care communication",
+            "Camera previews",
         ],
     ),
     "Transport": (
@@ -70,7 +75,6 @@ CATALOGUE = {
         [
             "New student locker allocation",
             "Student ID card replacement",
-            "Hostel / room swap request",
             "Student club event space booking",
         ],
     ),
@@ -119,7 +123,6 @@ CATALOGUE = {
         [
             "Boarding room swap request",
             "Boarder weekend leave / exeat pass authorisation",
-            "Special dietary notice to boarding kitchen",
             "Boarding storage locker assignment",
         ],
     ),
@@ -162,17 +165,13 @@ SERVICE_REQUIREMENTS = {
 #   department default (or blank), so edits made in the admin are never
 #   overwritten by a deploy.
 SERVICE_DETAILS = {
-    "Camera previews": {
+    "Access/Software Provisioning": {
         "approval_person": "Line Manager / Head of Department",
-        "fulfilment_target": "2–5 business days",
+        "fulfilment_target": "48 hours",
     },
     "Computer systems and hardware upgrade": {
         "approval_person": "Line Manager / Head of Department",
         "fulfilment_target": "2–5 business days",
-    },
-    "Access/Software Provisioning": {
-        "approval_person": "Line Manager / Head of Department",
-        "fulfilment_target": "48 hours",
     },
     "Event media and digital coverage": {
         "approval_person": "Approved event brief, programme & key messages",
@@ -211,7 +210,7 @@ SERVICE_DETAILS = {
         "approval_person": "School Doctor / Nurse",
         "fulfilment_target": "24 hours",
         "advance_notice": "1 business day",
-        "requirements": "Sick leave certificates, PE exemption slips, kitchen dietary restriction notices.",
+        "requirements": "Sick leave certificates, PE exemption slips and medical notes.",
     },
     "Special Event & Meeting Catering": {
         "approval_person": "Event Organizer + Campus Operations Lead",
@@ -280,11 +279,50 @@ DETAIL_FIELDS = (
 )
 
 
+
+# service name -> its subcategory, titles and questions, from the structure file
+SERVICE_SPECS = {}
+for _dept in CATALOGUE_STRUCTURE:
+    for _sub in _dept["subcategories"]:
+        for _svc in _sub["services"]:
+            SERVICE_SPECS[_svc["name"]] = {
+                **_svc,
+                "department": _dept["department"],
+                "subcategory": _sub["name"],
+            }
+
+# Text that the approved catalogue made untrue. Applied by --restructure only,
+# and only where the stored value is still the old one.
+REQUIREMENT_FIXES = {
+    "Medical Exemption Letters": (
+        "Sick leave certificates, PE exemption slips, kitchen dietary restriction notices.",
+        "Sick leave certificates, PE exemption slips and medical notes.",
+    ),
+}
+
+# Camera previews used to sit under ICT with these defaults.
+OLD_CAMERA_APPROVER = "Line Manager / Head of Department"
+OLD_CAMERA_TARGET = "2–5 business days"
+
+
 class Command(BaseCommand):
     help = (
-        "Create departments, link incident categories, seed services and "
-        "their default title options. Only adds; never renames or removes."
+        "Create departments, link incident categories, seed services, their "
+        "subcategories, title options and form questions. Only adds by "
+        "default. Run with --restructure once per environment to also move "
+        "Camera previews to Security, retire the three replaced services and "
+        "hide title options that are not in the approved six."
     )
+
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "--restructure",
+            action="store_true",
+            help=(
+                "Apply the catalogue restructure to existing rows. Safe to "
+                "run again."
+            ),
+        )
 
     @staticmethod
     def apply_details(service, details, approver, target):
@@ -308,11 +346,85 @@ class Command(BaseCommand):
             service.save(update_fields=changed)
         return bool(changed)
 
+    @staticmethod
+    def move_service(service, department, svc_cat, approver, target):
+        """Hand a service to another department (Camera previews)."""
+        service.department = department
+        service.category = svc_cat
+        service.service_subcategory = None
+        changed = ["department", "category", "service_subcategory"]
+        if service.approval_person == OLD_CAMERA_APPROVER:
+            service.approval_person = approver
+            changed.append("approval_person")
+        if service.fulfilment_target == OLD_CAMERA_TARGET:
+            service.fulfilment_target = target
+            changed.append("fulfilment_target")
+        service.save(update_fields=changed)
+        return service
+
+    @staticmethod
+    def fix_requirements(service):
+        fix = REQUIREMENT_FIXES.get(service.name)
+        if fix and service.requirements == fix[0]:
+            service.requirements = fix[1]
+            service.save(update_fields=["requirements"])
+
+    def apply_spec(self, service, spec, svc_cat, subcategories, restructure, counts):
+        """Subcategory link, questions and titles for one service."""
+        sub_name = spec["subcategory"]
+        if sub_name not in subcategories:
+            subcategories[sub_name], made = (
+                ServiceSubcategory.objects.get_or_create(
+                    service_category=svc_cat, name=sub_name
+                )
+            )
+            counts["new_subcategories"] += made
+
+        # Never overwrite what an admin has already set.
+        changed = []
+        if service.service_subcategory_id is None:
+            service.service_subcategory = subcategories[sub_name]
+            changed.append("service_subcategory")
+        if not service.form_fields:
+            service.form_fields = spec["fields"]
+            changed.append("form_fields")
+        if changed:
+            service.save(update_fields=changed)
+
+        titles = spec["titles"]
+        for order, title in enumerate(titles, start=1):
+            _, made = ServiceTitleOption.objects.get_or_create(
+                service=service,
+                title=title,
+                defaults={"sort_order": order},
+            )
+            counts["new_titles"] += made
+
+        if restructure:
+            ServiceTitleOption.objects.filter(
+                service=service, title__in=titles, is_active=False
+            ).update(is_active=True)
+            counts["hidden_titles"] += (
+                ServiceTitleOption.objects.filter(
+                    service=service, is_active=True
+                )
+                .exclude(title__in=titles)
+                .update(is_active=False)
+            )
+
     @transaction.atomic
     def handle(self, *args, **options):
-        new_services = 0
-        updated_services = 0
-        new_titles = 0
+        restructure = options["restructure"]
+        counts = {
+            "new_services": 0,
+            "updated_services": 0,
+            "new_subcategories": 0,
+            "new_titles": 0,
+            "moved": 0,
+            "retired": 0,
+            "hidden_titles": 0,
+            "waiting_for_move": 0,
+        }
 
         for dept_name, (approver, target, reqs, services) in CATALOGUE.items():
             department, _ = Department.objects.get_or_create(
@@ -329,48 +441,79 @@ class Command(BaseCommand):
             ).update(department=department)
 
             svc_cat, _ = ServiceCategory.objects.get_or_create(name=dept_name)
+            # Lets an "Other" request still reach this department.
+            if svc_cat.department_id is None:
+                svc_cat.department = department
+                svc_cat.save(update_fields=["department"])
+
+            subcategories = {}
 
             for name in services:
                 details = SERVICE_DETAILS.get(name, {})
-                service, created = Service.objects.get_or_create(
-                    department=department,
-                    name=name,
-                    defaults={
-                        "description": name,
-                        "category": svc_cat,
-                        "approval_person": details.get(
+                spec = SERVICE_SPECS.get(name)
+                service = Service.objects.filter(
+                    department=department, name=name
+                ).first()
+
+                if service is None:
+                    # Same service still under its old department? Never
+                    # create a second copy of it.
+                    elsewhere = (
+                        Service.objects.filter(name=name)
+                        .exclude(department=department)
+                        .first()
+                    )
+                    if elsewhere is not None:
+                        if not restructure:
+                            counts["waiting_for_move"] += 1
+                            self.stdout.write(
+                                f"Waiting for --restructure to move: {name}"
+                            )
+                            continue
+                        service = self.move_service(
+                            elsewhere, department, svc_cat, approver, target
+                        )
+                        counts["moved"] += 1
+
+                if service is None:
+                    service = Service.objects.create(
+                        department=department,
+                        name=name,
+                        description=(spec or {}).get("description") or name,
+                        category=svc_cat,
+                        approval_person=details.get(
                             "approval_person", approver
                         ),
-                        "fulfilment_target": details.get(
+                        fulfilment_target=details.get(
                             "fulfilment_target", target
                         ),
-                        "advance_notice": details.get("advance_notice", ""),
-                        "requirements": details.get(
+                        advance_notice=details.get("advance_notice", ""),
+                        requirements=details.get(
                             "requirements",
                             SERVICE_REQUIREMENTS.get(name, ""),
                         ),
-                        "is_active": True,
-                    },
-                )
-                if created:
-                    new_services += 1
-                elif self.apply_details(service, details, approver, target):
-                    updated_services += 1
-
-                for order, title in enumerate(
-                    SERVICE_TITLE_DEFAULTS.get(name, []), start=1
-                ):
-                    _, title_created = ServiceTitleOption.objects.get_or_create(
-                        service=service,
-                        title=title,
-                        defaults={"sort_order": order},
+                        is_active=True,
                     )
-                    new_titles += title_created
+                    counts["new_services"] += 1
+                elif self.apply_details(service, details, approver, target):
+                    counts["updated_services"] += 1
+
+                if restructure:
+                    self.fix_requirements(service)
+                if spec:
+                    self.apply_spec(
+                        service, spec, svc_cat, subcategories, restructure, counts
+                    )
+
+        if restructure:
+            counts["retired"] = Service.objects.filter(
+                name__in=RETIRED_SERVICES, is_active=True
+            ).update(is_active=False)
 
         self.stdout.write(
             self.style.SUCCESS(
-                f"Done. {new_services} services created, "
-                f"{updated_services} updated, {new_titles} title options "
-                f"created, {Service.objects.count()} services total."
+                "Done. "
+                + ", ".join(f"{key.replace('_', ' ')} {value}" for key, value in counts.items())
+                + f". {Service.objects.count()} services total."
             )
         )
