@@ -45,7 +45,10 @@ from ismp.models import (
     UserProfile,
     UserSession,
 )
-from ismp.serviceformvalidation import collect_service_detail_errors
+from ismp.serviceformvalidation import (
+    collect_form_definition_errors,
+    collect_service_detail_errors,
+)
 from ismp.sla_config import load_calendar
 from ismp.sla_display import requester_sla_fields, sla_display_fields
 from ismp.sla_service import start_service_clock
@@ -233,6 +236,14 @@ class ServiceSerializer(serializers.ModelSerializer):
         extra_kwargs = {
             "category": {"required": False, "allow_null": True},
         }
+
+    def validate_form_fields(self, value):
+        # The questions a service asks: refuse a definition the request form
+        # could not draw or the answer checks could not apply.
+        errors = collect_form_definition_errors(value)
+        if errors:
+            raise serializers.ValidationError(errors)
+        return value
 
     def validate(self, attrs):
         department = attrs.get("department") or (
