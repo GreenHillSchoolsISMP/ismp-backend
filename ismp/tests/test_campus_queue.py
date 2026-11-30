@@ -384,6 +384,7 @@ def test_incident_and_service_results_share_one_shape(world, officer_client):
         "was_reopened",
         "current_escalation_tier",
         "escalation_history",
+        "details",
     }
     incident_item = by_number[number_of(incident)]
     service_item = by_number[number_of(service)]
