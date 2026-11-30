@@ -209,8 +209,26 @@ def _validate_number(field, label, value):
     return errors
 
 
+# Every dropdown and tick-list question also offers "Other", so a person whose
+# answer is not listed can type their own. The form sends it as "Other: <text>".
+OTHER_PREFIX = "Other: "
+OTHER_MAX_LENGTH = 200
+
+
+def is_other_answer(value):
+    """True for a typed "Other: ..." answer with some text after the prefix."""
+    return (
+        isinstance(value, str)
+        and value.startswith(OTHER_PREFIX)
+        and 0 < len(value[len(OTHER_PREFIX):].strip()) <= OTHER_MAX_LENGTH
+    )
+
+
 def _validate_select(field, label, value):
     options = option_values(field)
+
+    if is_other_answer(value):
+        return []
 
     if options and value not in options:
         allowed = ", ".join(str(option) for option in options)
@@ -228,7 +246,9 @@ def _validate_multi_select(field, label, value):
 
     if options:
         invalid = [
-            item for item in value if item not in options
+            item
+            for item in value
+            if item not in options and not is_other_answer(item)
         ]
 
         if invalid:
