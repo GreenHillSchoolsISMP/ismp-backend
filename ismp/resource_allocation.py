@@ -467,8 +467,16 @@ def give_back(ticket, user, now, condition="", note=""):
     allocation = current_allocation(ticket)
     if allocation is None:
         return None
+    return return_allocation(
+        allocation, user, now, condition, note, source=ticket.ticketNumber
+    )
+
+
+def return_allocation(allocation, user, now, condition="", note="", source=""):
+    """Take one allocation back. ``source`` names it in the resource's history."""
     stored = CONDITIONS.get(condition, "")
     resource = Resource.objects.select_for_update().get(pk=allocation.resource_id)
+    source = source or f"issue ISS-{allocation.pk:04d}"
     working = max(resource.total_quantity - resource.under_repair_quantity, 0)
     units = min(allocation.quantity, working) if stored in (
         ResourceAllocation.CONDITION_DAMAGED,
@@ -479,13 +487,13 @@ def give_back(ticket, user, now, condition="", note=""):
         resource.under_repair_quantity += units
         _note_adjustment(
             resource, user, ResourceAdjustment.KIND_REPAIR_STARTED, units,
-            f"Came back damaged from {ticket.ticketNumber}",
+            f"Came back damaged from {source}",
         )
     elif stored == ResourceAllocation.CONDITION_LOST and units:
         resource.total_quantity -= units
         _note_adjustment(
             resource, user, ResourceAdjustment.KIND_LOST, units,
-            f"Not returned from {ticket.ticketNumber}",
+            f"Not returned from {source}",
         )
     if units:
         resource.save(update_fields=["total_quantity", "under_repair_quantity", "updated_at"])

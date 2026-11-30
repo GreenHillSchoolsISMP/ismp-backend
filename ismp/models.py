@@ -2394,6 +2394,9 @@ class ResourceAllocation(models.Model):
     # Changing a rule later never moves a booking already confirmed.
     buffer_before_minutes = models.PositiveSmallIntegerField(default=0)
     buffer_after_minutes = models.PositiveSmallIntegerField(default=0)
+    # Who an item was issued to, when it was handed over without a request.
+    holder_name = models.CharField(max_length=150, blank=True)
+    holder_department = models.CharField(max_length=150, blank=True)
     # Approved with fewer units free than asked for, by someone allowed to.
     over_capacity = models.BooleanField(default=False)
     override_reason = models.TextField(blank=True)
@@ -2415,6 +2418,10 @@ class ResourceAllocation(models.Model):
             ),
         ]
         indexes = [models.Index(fields=["resource", "status"])]
+
+    @property
+    def issue_code(self):
+        return f"ISS-{self.pk:04d}" if self.pk else ""
 
     def __str__(self):
         return f"{self.quantity} x {self.resource_id} for {self.ticket_number}"
@@ -2439,3 +2446,127 @@ class SchedulingRule(models.Model):
 
     def __str__(self):
         return f"{self.department}: {self.buffer_before_minutes}/{self.buffer_after_minutes} min"
+
+
+class WorkOrder(models.Model):
+    """A piece of maintenance or facilities work to assign, do and close.
+
+    It may come from an incident or a service request (``ticket_number``) or
+    stand alone, such as planned maintenance. It belongs to one department on
+    one campus and moves Open, In progress, Completed.
+    """
+
+    STATUS_OPEN = "OPEN"
+    STATUS_IN_PROGRESS = "IN_PROGRESS"
+    STATUS_COMPLETED = "COMPLETED"
+    STATUS_CHOICES = (
+        (STATUS_OPEN, "Open"),
+        (STATUS_IN_PROGRESS, "In progress"),
+        (STATUS_COMPLETED, "Completed"),
+    )
+
+    PRIORITY_LOW = "LOW"
+    PRIORITY_NORMAL = "NORMAL"
+    PRIORITY_HIGH = "HIGH"
+    PRIORITY_URGENT = "URGENT"
+    PRIORITY_CHOICES = (
+        (PRIORITY_LOW, "Low"),
+        (PRIORITY_NORMAL, "Normal"),
+        (PRIORITY_HIGH, "High"),
+        (PRIORITY_URGENT, "Urgent"),
+    )
+
+    title = models.CharField(max_length=200)
+    description = models.TextField(blank=True)
+    department = models.ForeignKey(
+        Department, on_delete=models.PROTECT, related_name="work_orders"
+    )
+    campus = models.ForeignKey(
+        Campus, on_delete=models.PROTECT, related_name="work_orders"
+    )
+    # Where the work is: "Primary Block", "Room P6".
+    location = models.CharField(max_length=150, blank=True)
+    priority = models.CharField(
+        max_length=10, choices=PRIORITY_CHOICES, default=PRIORITY_NORMAL
+    )
+    status = models.CharField(
+        max_length=12, choices=STATUS_CHOICES, default=STATUS_OPEN
+    )
+    assigned_to = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="work_orders_assigned",
+        null=True,
+        blank=True,
+    )
+    # Who does the work when they have no account, or who it was assigned to
+    # at the time. Shown on the card.
+    assignee_name = models.CharField(max_length=150, blank=True)
+    due_date = models.DateField(null=True, blank=True)
+    # The incident or service request this work comes from, if any.
+    ticket_number = models.CharField(max_length=50, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="work_orders_created",
+        null=True,
+        blank=True,
+    )
+    created_at = models.DateTimeField(default=timezone.now)
+    started_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    completed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="work_orders_completed",
+        null=True,
+        blank=True,
+    )
+    completion_note = models.TextField(blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [models.Index(fields=["department", "campus", "status"])]
+
+    @property
+    def code(self):
+        return f"WO-{self.pk:04d}" if self.pk else ""
+
+    def __str__(self):
+        return f"{self.code} {self.title}"
+
+
+class WorkOrderEvent(models.Model):
+    """One step in a work order's life: who did what, and when."""
+
+    KIND_CREATED = "CREATED"
+    KIND_ASSIGNED = "ASSIGNED"
+    KIND_EDITED = "EDITED"
+    KIND_STARTED = "STARTED"
+    KIND_COMPLETED = "COMPLETED"
+    KIND_CHOICES = (
+        (KIND_CREATED, "Created"),
+        (KIND_ASSIGNED, "Assigned"),
+        (KIND_EDITED, "Details edited"),
+        (KIND_STARTED, "Work started"),
+        (KIND_COMPLETED, "Completed"),
+    )
+
+    work_order = models.ForeignKey(
+        WorkOrder, on_delete=models.CASCADE, related_name="events"
+    )
+    kind = models.CharField(max_length=12, choices=KIND_CHOICES)
+    note = models.TextField(blank=True)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="work_order_events",
+        null=True,
+        blank=True,
+    )
+    actor_name = models.CharField(max_length=150, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]

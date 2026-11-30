@@ -80,6 +80,14 @@ from ismp.bookings import (
     SchedulingRuleListView,
     SchedulingRuleView,
 )
+from ismp.issuance import IssueListView, IssueReturnView
+from ismp.work_orders import (
+    AssigneeListView,
+    WorkOrderCompleteView,
+    WorkOrderDetailView,
+    WorkOrderListView,
+    WorkOrderStartView,
+)
 from ismp.request_lifecycle import RequestLifecycleView, RequestResourceOptionsView
 from ismp.resources import (
     ResourceAdjustView,
@@ -532,6 +540,13 @@ urlpatterns = [
         TicketStatusUpdateView.as_view(),
         name="ticket-status-update",
     ),
+    path("work-orders/", WorkOrderListView.as_view(), name="work-order-list"),
+    path("work-orders/assignees/", AssigneeListView.as_view(), name="work-order-assignees"),
+    path("work-orders/<int:pk>/", WorkOrderDetailView.as_view(), name="work-order-detail"),
+    path("work-orders/<int:pk>/start/", WorkOrderStartView.as_view(), name="work-order-start"),
+    path("work-orders/<int:pk>/complete/", WorkOrderCompleteView.as_view(), name="work-order-complete"),
+    path("issuance/", IssueListView.as_view(), name="issuance"),
+    path("issuance/<int:pk>/return/", IssueReturnView.as_view(), name="issuance-return"),
     path("bookings/calendar/", BookingCalendarView.as_view(), name="booking-calendar"),
     path("bookings/", BookingCreateView.as_view(), name="booking-create"),
     path("bookings/<int:pk>/cancel/", BookingCancelView.as_view(), name="booking-cancel"),
