@@ -1,5 +1,6 @@
 from django.core.management.base import BaseCommand
 from django.db import transaction
+from django.db.models import ProtectedError
 
 from ismp.management.commands.seed_initial_configuration import (
     DEPARTMENT_PRESENTATION,
@@ -17,137 +18,81 @@ from ismp.service_catalogue_structure import (
     RETIRED_SERVICES,
 )
 
-# department -> (approval, target, requirements, [services])
+# department -> (approval, target, requirements)
 # The approval and target here are the department defaults. A service can
 # override them in SERVICE_DETAILS below.
-CATALOGUE = {
+_DEPARTMENT_DEFAULTS = {
     "ICT": (
         "Line Manager / Head of Department",
         "2–5 business days",
         "48 hours' notice for event setups.",
-        [
-            "New staff hardware provisioning",
-            "Software license / installation request",
-            "Shared folder / system access permission",
-            "Access/Software Provisioning",
-            "Classroom A/V setup for an upcoming event",
-            "Computer systems and hardware upgrade",
-        ],
     ),
     "Facilities Management": (
         "Campus Operations Lead / Facilities Manager",
         "3–7 business days",
         "Minimum 3 days advance notice for events.",
-        [
-            "Event furniture arrangement (hall setup, extra chairs)",
-            "Meeting room / venue booking",
-            "Office or classroom painting / refurbishment",
-            "Room signage / notice board installation",
-            "Additional office furniture allocation",
-        ],
     ),
     "Security": (
         "Campus Administrator or Head of Security",
         "24–48 hours",
         "",
-        [
-            "Access management: visitor clearance pass, contractor badge provisioning, parking decal issuance",
-            "Event security detail reservation (date, location, amount of security)",
-            "Extended campus access outside normal hours",
-            "Public relation and customer care communication",
-            "Camera previews",
-        ],
     ),
     "Transport": (
         "School Principal / Transport Coordinator",
         "3–5 business days",
         "Advance notice required.",
-        [
-            "School bus booking for field trip or sport fixture",
-            "Special staff transit/ transfer",
-            "Route adjustment for temporary student pickup",
-        ],
     ),
     "Student Affairs": (
         "Dean of Students / Boarding Master",
         "2–4 business days",
         "",
-        [
-            "New student locker allocation",
-            "Student ID card replacement",
-            "Student club event space booking",
-        ],
     ),
     "Administration": (
         "Campus Admin / Operations Lead",
         "1–3 business days",
         "",
-        [
-            "Business card / ID printing",
-            "Stationery and printer paper bulk order",
-            "Executive boardroom reservation & catering setup",
-            "Official school stamp / document notarization",
-        ],
     ),
     "HR": (
         "HR Business Partner",
         "3–5 business days",
         "",
-        [
-            "Employment / salary confirmation letter",
-            "Leave application adjustments",
-            "Medical insurance dependant addition",
-            "Staff loan / salary advance documentation",
-            "Letters of undertaking",
-            "Reviews",
-        ],
     ),
     "Marketing & Communication": (
         "Head of Marketing",
         "5–7 business days",
         "",
-        [
-            "Graphic design for school events (posters, banners)",
-            "Campus photographer / videographer booking",
-            "Parent newsletter announcement blast",
-            "Website/social media content updates",
-            "Event media and digital coverage",
-            "Media releases and external publicity",
-            "Marketing campaigns and enrolment promotions",
-        ],
     ),
     "Boarding & Pastoral": (
         "Boarding Master / Head Matron",
         "2 business days",
         "",
-        [
-            "Boarding room swap request",
-            "Boarder weekend leave / exeat pass authorisation",
-            "Boarding storage locker assignment",
-        ],
     ),
     "Sickbay (Infirmary)": (
         "Nurse / Head of Health",
         "2 days",
         "",
-        [
-            "Routine Health Screenings & Medical Clearances",
-            "Chronic Medication Storage & Dispensing Plans",
-            "First Aid Kit Restocking / Event Standby",
-            "Medical Exemption Letters",
-        ],
     ),
     "Kitchen & Catering": (
         "Campus Operations Lead",
         "2 business days",
         "",
-        [
-            "Special Event & Meeting Catering",
-            "Special Dietary & Allergy Profiling",
-            "Packed Meals for Field Trips",
-            "Bulk Dining Hall Requisitions",
-        ],
     ),
+}
+
+# The services of each department come from the structure file, so the two can
+# never disagree: department -> (approval, target, requirements, [services]).
+CATALOGUE = {
+    _dept: (
+        *_defaults,
+        [
+            _svc["name"]
+            for _entry in CATALOGUE_STRUCTURE
+            if _entry["department"] == _dept
+            for _sub in _entry["subcategories"]
+            for _svc in _sub["services"]
+        ],
+    )
+    for _dept, _defaults in _DEPARTMENT_DEFAULTS.items()
 }
 
 # Requirements apply to individual services, not whole departments.
@@ -291,6 +236,71 @@ for _dept in CATALOGUE_STRUCTURE:
                 "subcategory": _sub["name"],
             }
 
+# Services that were already in the database and now sit in a different
+# subcategory. --restructure moves one only while it is still in the old one,
+# so a subcategory an admin chose is never overwritten.
+SUBCATEGORY_MOVES = {
+    "Software license / installation request": ("Software & Access", "Software & Licences"),
+    "Shared folder / system access permission": ("Software & Access", "Accounts & Access"),
+    "Access/Software Provisioning": ("Software & Access", "Accounts & Access"),
+    "Classroom A/V setup for an upcoming event": ("AV & Events", "Classrooms, Labs & Events"),
+    "Access management: visitor clearance pass, contractor badge provisioning, parking decal issuance": ("Passes & Access", "Visitor & Contractor Passes"),
+    "Extended campus access outside normal hours": ("Passes & Access", "After-Hours & Special Access"),
+    "Event security detail reservation (date, location, amount of security)": ("Events & Communication", "Events & Crowd Control"),
+    "Camera previews": ("Investigations", "Cameras & Footage"),
+    "Public relation and customer care communication": ("Events & Communication", "Investigations & Records"),
+    "Route adjustment for temporary student pickup": ("Staff & Student Transport", "Daily Student Transport"),
+    "School bus booking for field trip or sport fixture": ("Trips & Bookings", "Trips, Fixtures & Tours"),
+    "Special staff transit/ transfer": ("Staff & Student Transport", "Staff Transport"),
+    "Student ID card replacement": ("Student Items", "Student Documents & Letters"),
+    "New student locker allocation": ("Student Items", "Student Items & Uniform"),
+    "Student club event space booking": ("Clubs & Activities", "Clubs, Sports & Activities"),
+    "Business card / ID printing": ("Printing & Supplies", "Printing, Copying & Binding"),
+    "Stationery and printer paper bulk order": ("Printing & Supplies", "Stationery & Office Supplies"),
+    "Official school stamp / document notarization": ("Meetings & Documents", "Documents, Letters & Records"),
+    "Executive boardroom reservation & catering setup": ("Meetings & Documents", "Meetings, Boardroom & Calendar"),
+    "Leave application adjustments": ("Leave & Benefits", "Leave & Absence"),
+    "Medical insurance dependant addition": ("Leave & Benefits", "Pay, Benefits & Insurance"),
+    "Staff loan / salary advance documentation": ("Pay & Performance", "Pay, Benefits & Insurance"),
+    "Reviews": ("Pay & Performance", "Performance & Appraisal"),
+    "Graphic design for school events (posters, banners)": ("Design & Event Media", "Design & Print Materials"),
+    "Campus photographer / videographer booking": ("Design & Event Media", "Photography & Video"),
+    "Event media and digital coverage": ("Design & Event Media", "Photography & Video"),
+    "Website/social media content updates": ("Communications & Promotion", "Digital & Social Media"),
+    "Parent newsletter announcement blast": ("Communications & Promotion", "Parent & Community Communication"),
+    "Media releases and external publicity": ("Communications & Promotion", "Media, PR & Publicity"),
+    "Marketing campaigns and enrolment promotions": ("Communications & Promotion", "Events, Open Days & Admissions"),
+    "Boarder weekend leave / exeat pass authorisation": ("Leave", "Leave, Exeat & Travel"),
+    "Boarding storage locker assignment": ("Accommodation", "Boarding Items & Storage"),
+    "Routine Health Screenings & Medical Clearances": ("Health Checks & Letters", "Health Checks & Screenings"),
+    "Chronic Medication Storage & Dispensing Plans": ("Medication & First Aid", "Medication & Treatment Plans"),
+    "First Aid Kit Restocking / Event Standby": ("Medication & First Aid", "First Aid & Event Cover"),
+    "Medical Exemption Letters": ("Health Checks & Letters", "Health Records & Letters"),
+    "Special Event & Meeting Catering": ("Events & Trips", "Event & Meeting Catering"),
+    "Packed Meals for Field Trips": ("Events & Trips", "Student Meals"),
+    "Special Dietary & Allergy Profiling": ("Diets & Supplies", "Diets, Allergies & Cultural Needs"),
+    "Bulk Dining Hall Requisitions": ("Diets & Supplies", "Bulk Orders & Kitchen Supplies"),
+    "Additional office furniture allocation": ("Furniture & Refurbishment", "Furniture & Fittings"),
+    "Meeting room / venue booking": ("Venues & Event Setup", "Venue & Space Setup"),
+    "Event furniture arrangement (hall setup, extra chairs)": ("Venues & Event Setup", "Venue & Space Setup"),
+    "Office or classroom painting / refurbishment": ("Furniture & Refurbishment", "Building & Structural Maintenance (planned work only)"),
+    "Room signage / notice board installation": ("Furniture & Refurbishment", "Signage & General Facility Support"),
+}
+
+# Subcategories the structure no longer has. --restructure deletes one only
+# when nothing is in it any more.
+OLD_SUBCATEGORIES = {
+    (SERVICE_SPECS[_name]["department"], _old)
+    for _name, (_old, _new) in SUBCATEGORY_MOVES.items()
+    if _old
+    not in {
+        _sub["name"]
+        for _entry in CATALOGUE_STRUCTURE
+        if _entry["department"] == SERVICE_SPECS[_name]["department"]
+        for _sub in _entry["subcategories"]
+    }
+}
+
 # Text that the approved catalogue made untrue. Applied by --restructure only,
 # and only where the stored value is still the old one.
 REQUIREMENT_FIXES = {
@@ -385,6 +395,18 @@ class Command(BaseCommand):
         if service.service_subcategory_id is None:
             service.service_subcategory = subcategories[sub_name]
             changed.append("service_subcategory")
+        # An existing service moves to its new subcategory, but only while it
+        # is still in the old seeded one.
+        move = SUBCATEGORY_MOVES.get(service.name)
+        if (
+            restructure
+            and move
+            and service.service_subcategory_id
+            and service.service_subcategory.name == move[0]
+        ):
+            service.service_subcategory = subcategories[sub_name]
+            changed.append("service_subcategory")
+            counts["moved_subcategory"] += 1
         if not service.form_fields:
             service.form_fields = spec["fields"]
             changed.append("form_fields")
@@ -424,6 +446,8 @@ class Command(BaseCommand):
             "retired": 0,
             "hidden_titles": 0,
             "waiting_for_move": 0,
+            "moved_subcategory": 0,
+            "removed_subcategories": 0,
         }
 
         for dept_name, (approver, target, reqs, services) in CATALOGUE.items():
@@ -504,6 +528,19 @@ class Command(BaseCommand):
                     self.apply_spec(
                         service, spec, svc_cat, subcategories, restructure, counts
                     )
+
+        if restructure:
+            for dept_name, sub_name in OLD_SUBCATEGORIES:
+                for old_sub in ServiceSubcategory.objects.filter(
+                    service_category__name=dept_name, name=sub_name
+                ):
+                    # Keep it when a service or an old request still uses it.
+                    try:
+                        with transaction.atomic():
+                            old_sub.delete()
+                        counts["removed_subcategories"] += 1
+                    except ProtectedError:
+                        pass
 
         if restructure:
             counts["retired"] = Service.objects.filter(
