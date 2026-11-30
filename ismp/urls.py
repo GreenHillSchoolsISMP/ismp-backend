@@ -73,6 +73,13 @@ from ismp.ticket_feedback import (
 from ismp.ticket_priority import TicketPriorityChangeView
 from ismp.ticket_progress import TicketProgressDetailsView
 from ismp.ticket_search import TicketSearchView
+from ismp.bookings import (
+    BookingCalendarView,
+    BookingCancelView,
+    BookingCreateView,
+    SchedulingRuleListView,
+    SchedulingRuleView,
+)
 from ismp.request_lifecycle import RequestLifecycleView, RequestResourceOptionsView
 from ismp.resources import (
     ResourceAdjustView,
@@ -524,6 +531,15 @@ urlpatterns = [
         "technician/tickets/<str:ticket_number>/status/",
         TicketStatusUpdateView.as_view(),
         name="ticket-status-update",
+    ),
+    path("bookings/calendar/", BookingCalendarView.as_view(), name="booking-calendar"),
+    path("bookings/", BookingCreateView.as_view(), name="booking-create"),
+    path("bookings/<int:pk>/cancel/", BookingCancelView.as_view(), name="booking-cancel"),
+    path("scheduling-rules/", SchedulingRuleListView.as_view(), name="scheduling-rules"),
+    path(
+        "scheduling-rules/<int:department_id>/",
+        SchedulingRuleView.as_view(),
+        name="scheduling-rule",
     ),
     path("resources/", ResourceListView.as_view(), name="resource-list"),
     path("resources/<int:pk>/", ResourceDetailView.as_view(), name="resource-detail"),

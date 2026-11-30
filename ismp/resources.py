@@ -46,7 +46,12 @@ from ismp.models import (
     ResourceAllocation,
 )
 from ismp.oidc_auth import ISMPBearerRequired
-from ismp.resource_allocation import held_now, peak_holds, pending_units
+from ismp.resource_allocation import (
+    effective_buffers,
+    held_now,
+    peak_holds,
+    pending_units,
+)
 
 User = get_user_model()
 
@@ -212,6 +217,10 @@ def serialize_resource(resource, usage, profile):
         "custodian": _name_of(resource.custodian),
         "storage_location": resource.storage_location,
         "notes": resource.notes,
+        "buffer_before_minutes": resource.buffer_before_minutes,
+        "buffer_after_minutes": resource.buffer_after_minutes,
+        "effective_buffer_before": effective_buffers(resource)[0],
+        "effective_buffer_after": effective_buffers(resource)[1],
         "total": total,
         "under_repair": repair,
         "allocated": allocated,
@@ -330,6 +339,13 @@ class ResourceEditSerializer(serializers.Serializer):
         max_length=150, required=False, allow_blank=True
     )
     notes = serializers.CharField(required=False, allow_blank=True)
+    # Setup time around a booking. Empty means "use the department's rule".
+    buffer_before_minutes = serializers.IntegerField(
+        required=False, allow_null=True, min_value=0, max_value=240
+    )
+    buffer_after_minutes = serializers.IntegerField(
+        required=False, allow_null=True, min_value=0, max_value=240
+    )
 
     def validate_name(self, value):
         name = value.strip()
@@ -539,6 +555,12 @@ class ResourceDetailView(APIView):
             raise ValidationError(
                 {"name": ["This department already has a resource with that name on this campus."]}
             )
+        if (
+            "buffer_before_minutes" in data or "buffer_after_minutes" in data
+        ) and profile.role not in RETIRE_ROLES:
+            raise PermissionDenied(
+                "Only a department head or an administrator can change the setup time."
+            )
         changed = []
         with transaction.atomic():
             resource = Resource.objects.select_for_update().get(pk=resource.pk)
@@ -549,6 +571,8 @@ class ResourceDetailView(APIView):
                 "custodian",
                 "storage_location",
                 "notes",
+                "buffer_before_minutes",
+                "buffer_after_minutes",
             ):
                 if field in data:
                     value = data[field]
