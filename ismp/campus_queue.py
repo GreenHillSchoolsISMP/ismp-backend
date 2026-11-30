@@ -36,6 +36,7 @@ from ismp.models import (
 from ismp.oidc_auth import ISMPBearerRequired
 from ismp.sla_config import load_calendar
 from ismp.request_stage import lifecycle_stage
+from ismp.resource_allocation import allocation_summary
 from ismp.serviceformvalidation import field_key, field_label
 from ismp.sla_display import sla_display_fields
 from ismp.ticket_closure_info import annotate_reopened, closure_fields
@@ -428,6 +429,7 @@ def _service_queryset(scope, params, now):
     queryset = ServiceRequest.objects.select_related(
         "service", "department", "campus", "requester", "assigned_to__profile"
     ).filter(ticket_type="SERVICE", deleted_at__isnull=True, **scope)
+    queryset = queryset.prefetch_related("allocations__resource")
     queryset = annotate_reopened(queryset, "service")
     if params.get("reopened") is not None:
         queryset = queryset.filter(was_reopened=params["reopened"])
@@ -566,6 +568,7 @@ def _serialize_incident(incident, now, viewer_id=None):
         "provided_at": None,
         "declined_at": None,
         "decline_reason": "",
+        "allocation": None,
     }
 
 
@@ -649,6 +652,7 @@ def _serialize_service(ticket, now, viewer_id=None):
         "provided_at": ticket.provided_at,
         "declined_at": ticket.declined_at,
         "decline_reason": ticket.decline_reason,
+        "allocation": allocation_summary(ticket),
     }
 
 
@@ -751,6 +755,22 @@ QueueResponseSerializer = inline_serializer(
                 "provided_at": serializers.DateTimeField(allow_null=True),
                 "declined_at": serializers.DateTimeField(allow_null=True),
                 "decline_reason": serializers.CharField(allow_blank=True),
+                "allocation": inline_serializer(
+                    name="CampusQueueAllocation",
+                    fields={
+                        "id": serializers.IntegerField(),
+                        "resource_id": serializers.IntegerField(),
+                        "resource": serializers.CharField(),
+                        "code": serializers.CharField(),
+                        "quantity": serializers.IntegerField(),
+                        "status": serializers.CharField(),
+                        "starts_at": serializers.DateTimeField(),
+                        "ends_at": serializers.DateTimeField(allow_null=True),
+                        "condition": serializers.CharField(allow_blank=True),
+                        "over_capacity": serializers.BooleanField(),
+                    },
+                    allow_null=True,
+                ),
                 "details": inline_serializer(
                     name="CampusQueueDetail",
                     many=True,

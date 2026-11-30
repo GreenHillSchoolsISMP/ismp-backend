@@ -38,8 +38,15 @@ from ismp.campus_queue import (
     ROLE_SUPERVISOR,
     get_queue_scope,
 )
-from ismp.models import Campus, Department, Resource, ResourceAdjustment
+from ismp.models import (
+    Campus,
+    Department,
+    Resource,
+    ResourceAdjustment,
+    ResourceAllocation,
+)
 from ismp.oidc_auth import ISMPBearerRequired
+from ismp.resource_allocation import held_now, peak_holds, pending_units
 
 User = get_user_model()
 
@@ -48,6 +55,7 @@ RETIRE_ROLES = {ROLE_ADMINISTRATOR, ROLE_DEPARTMENT_HEAD}
 
 MAX_UNITS = 1_000_000
 HISTORY_LIMIT = 100
+ALLOCATION_LIMIT = 100
 
 # The ways a count can change. The key is what the client sends.
 KIND_ADD = "add"
@@ -108,13 +116,19 @@ class CanUseRegister(BasePermission):
 
 
 def usage_for(resource_ids):
-    """Units out on loan or waiting for approval, for each resource.
+    """Units held now and units asked for and waiting, for each resource.
 
-    Loans arrive with the allocation step: until then nothing is out and
-    nothing is waiting, so every resource reads as fully available.
+    "Allocated" is what is out on loan or reserved for the present moment.
+    "Pending" is what requests still waiting for a decision have asked for.
     """
+    ids = list(resource_ids)
+    if not ids:
+        return {}
+    held = held_now(ids)
+    waiting = pending_units(Resource.objects.filter(pk__in=ids, is_active=True))
     return {
-        pk: {"allocated": 0, "pending": 0} for pk in resource_ids
+        pk: {"allocated": held.get(pk, 0), "pending": waiting.get(pk, 0)}
+        for pk in ids
     }
 
 
@@ -229,6 +243,28 @@ def serialize_entry(entry):
         "actor": entry.actor_name,
         "role": entry.actor_role,
         "created_at": entry.created_at,
+    }
+
+
+def serialize_allocation(allocation):
+    ticket = allocation.service_request
+    return {
+        "id": allocation.pk,
+        "ticket_number": allocation.ticket_number,
+        "title": (ticket.title or ticket.category) if ticket else "",
+        "requested_by": ticket.reportedBy if ticket else "",
+        "quantity": allocation.quantity,
+        "status": allocation.status,
+        "status_label": allocation.get_status_display(),
+        "starts_at": allocation.starts_at,
+        "ends_at": allocation.ends_at,
+        "issued_at": allocation.issued_at,
+        "returned_at": allocation.returned_at,
+        "condition": allocation.condition,
+        "condition_label": allocation.get_condition_display() if allocation.condition else "",
+        "over_capacity": allocation.over_capacity,
+        "override_reason": allocation.override_reason,
+        "override_by": _name_of(allocation.override_by),
     }
 
 
@@ -474,6 +510,12 @@ class ResourceDetailView(APIView):
             serialize_entry(entry)
             for entry in resource.adjustments.all()[:HISTORY_LIMIT]
         ]
+        row["allocations"] = [
+            serialize_allocation(allocation)
+            for allocation in resource.allocations.select_related(
+                "service_request", "reserved_by__profile", "override_by__profile"
+            ).order_by("-starts_at")[:ALLOCATION_LIMIT]
+        ]
         return Response(row)
 
     @extend_schema(
@@ -554,7 +596,8 @@ class ResourceAdjustView(APIView):
 
         with transaction.atomic():
             resource = Resource.objects.select_for_update().get(pk=resource.pk)
-            allocated = usage_for([resource.pk])[resource.pk]["allocated"]
+            # Units promised for any time, not just now, cannot be taken away.
+            allocated = peak_holds(resource)
             total = resource.total_quantity
             repair = resource.under_repair_quantity
             working = total - repair
@@ -601,7 +644,7 @@ class ResourceAdjustView(APIView):
                         {
                             "quantity": [
                                 f"At least {repair + allocated} are needed: "
-                                f"{repair} under repair and {allocated} out on loan."
+                                f"{repair} under repair and {allocated} promised to requests."
                             ]
                         }
                     )
@@ -663,9 +706,11 @@ class ResourceRetireView(APIView):
             if action == "retire":
                 if not resource.is_active:
                     raise ValidationError({"action": ["This resource is already retired."]})
-                if usage_for([resource.pk])[resource.pk]["allocated"] > 0:
+                if resource.allocations.filter(
+                    status__in=ResourceAllocation.HOLDING
+                ).exists():
                     raise ValidationError(
-                        {"action": ["Units are still out on loan. Take them back first."]}
+                        {"action": ["Units are still out or reserved. Take them back first."]}
                     )
                 resource.is_active = False
                 resource.retired_at = timezone.now()

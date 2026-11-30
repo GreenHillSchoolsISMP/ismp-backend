@@ -346,6 +346,14 @@ def apply_status_transition(
             summary,
             transition_at=transitioned_at,
         )
+        # A request closed some other way than the return step still frees the
+        # units it was holding. Nobody checked their condition, so none is set.
+        if kind == KIND_SERVICE and new_status == RESOLVED:
+            from ismp.resource_allocation import give_back
+
+            give_back(
+                ticket, user, transitioned_at, "", "Resolved without a return check."
+            )
     return None
 
 

@@ -21,12 +21,40 @@ from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import serializers, status
+from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ismp.audit import record_audit, record_status_change
-from ismp.campus_queue import _serialize_service, get_queue_scope
-from ismp.models import Notification, ServiceRequest, TicketAuditEntry, UserProfile
+from ismp.campus_queue import (
+    ROLE_ADMINISTRATOR,
+    ROLE_DEPARTMENT_HEAD,
+    _serialize_service,
+    get_queue_scope,
+)
+from ismp.models import (
+    Notification,
+    Resource,
+    ResourceAllocation,
+    ServiceRequest,
+    TicketAuditEntry,
+    UserProfile,
+)
+from ismp.resource_allocation import (
+    CONDITIONS,
+    current_allocation,
+    free_units,
+    give_back,
+    is_borrowed,
+    issue,
+    peak_holds,
+    release,
+    requested_quantity,
+    requested_window,
+    reserve,
+    suggest_resource,
+    usable_units,
+)
 from ismp.oidc_auth import ISMPBearerRequired
 from ismp.request_stage import (
     APPROVED,
@@ -43,10 +71,26 @@ from ismp.ticket_status import (
     MAX_SUMMARY_LENGTH,
     NOT_STARTED_STATUSES,
     PICK_FIRST_MESSAGE,
-    CanUpdateTicketStatus,
+    STATUS_UPDATE_ROLES,
     apply_status_transition,
     find_ticket,
 )
+
+# The people who can move a request along. Department heads are here as well
+# as the status roles: they approve over capacity when a request needs it.
+LIFECYCLE_ROLES = STATUS_UPDATE_ROLES | {ROLE_DEPARTMENT_HEAD}
+
+
+class CanActOnRequests(BasePermission):
+    message = (
+        "Only a Campus Action Officer, Department Supervisor, Department Head "
+        "or Administrator can approve, provide or complete a request."
+    )
+
+    def has_permission(self, request, view):
+        scope = get_queue_scope(request.user)
+        return scope is not None and scope[0].role in LIFECYCLE_ROLES
+
 
 ACTION_APPROVE = "approve"
 ACTION_DECLINE = "decline"
@@ -76,11 +120,12 @@ STAGE_REFUSALS = {
 class LifecycleRefused(Exception):
     """An action that cannot be done now; ``response`` says why."""
 
-    def __init__(self, detail, code=status.HTTP_409_CONFLICT, field=None):
+    def __init__(self, detail, code=status.HTTP_409_CONFLICT, field=None, extra=None):
         super().__init__(detail)
-        self.response = Response(
-            {field: [detail]} if field else {"detail": detail}, status=code
-        )
+        body = {field: [detail]} if field else {"detail": detail}
+        if extra:
+            body.update(extra)
+        self.response = Response(body, status=code)
 
 
 class RequestLifecycleSerializer(serializers.Serializer):
@@ -95,6 +140,17 @@ class RequestLifecycleSerializer(serializers.Serializer):
     )
     summary = serializers.CharField(
         required=False, allow_blank=True, max_length=MAX_SUMMARY_LENGTH
+    )
+    # Approving a borrowed item: which stock it comes from and how much.
+    resource = serializers.IntegerField(required=False, allow_null=True)
+    quantity = serializers.IntegerField(required=False, min_value=1, max_value=1_000_000)
+    untracked = serializers.BooleanField(required=False, default=False)
+    override_reason = serializers.CharField(
+        required=False, allow_blank=True, max_length=MAX_REASON_LENGTH
+    )
+    # Completing a loan: what condition it came back in.
+    condition = serializers.ChoiceField(
+        choices=sorted(CONDITIONS), required=False, allow_blank=True
     )
 
     def validate(self, attrs):
@@ -111,6 +167,7 @@ class RequestLifecycleSerializer(serializers.Serializer):
             )
         attrs["reason"] = reason
         attrs["summary"] = summary
+        attrs["override_reason"] = (attrs.get("override_reason") or "").strip()
         return attrs
 
 
@@ -147,7 +204,105 @@ def _check_can_act(ticket, action):
         raise LifecycleRefused(PICK_FIRST_MESSAGE)
 
 
-def _approve(user, ticket, now):
+OVERRIDE_ROLES = {ROLE_ADMINISTRATOR, ROLE_DEPARTMENT_HEAD}
+
+
+def _role_of(user):
+    profile = getattr(user, "profile", None)
+    return profile.role if profile is not None else ""
+
+
+def _stock_for(ticket):
+    """The active resources of the request's department on its campus."""
+    return Resource.objects.filter(
+        department_id=ticket.department_id,
+        campus_id=ticket.campus_id,
+        is_active=True,
+    )
+
+
+def _plan_reservation(user, ticket, data):
+    """Check a borrowed item against the register and reserve it.
+
+    Returns a sentence for the request's history, or None when nothing is
+    tracked. Raises ``LifecycleRefused`` when the stock cannot cover it.
+    """
+    resource_id = data.get("resource")
+    untracked = data.get("untracked", False)
+    stock = _stock_for(ticket)
+
+    if not resource_id:
+        if untracked or not is_borrowed(ticket) or not stock.exists():
+            return "Not tracked in the register." if (untracked and is_borrowed(ticket)) else None
+        raise LifecycleRefused(
+            "Choose which resource this comes from, or say it is not tracked in the register.",
+            code=status.HTTP_400_BAD_REQUEST,
+            field="resource",
+        )
+
+    resource = (
+        Resource.objects.select_for_update().filter(pk=resource_id, is_active=True).first()
+    )
+    if (
+        resource is None
+        or resource.department_id != ticket.department_id
+        or resource.campus_id != ticket.campus_id
+    ):
+        raise LifecycleRefused(
+            "That resource is not on this request's campus and department.",
+            code=status.HTTP_400_BAD_REQUEST,
+            field="resource",
+        )
+
+    quantity = data.get("quantity") or requested_quantity(ticket)
+    if quantity is None:
+        raise LifecycleRefused(
+            "Enter how many units to set aside.",
+            code=status.HTTP_400_BAD_REQUEST,
+            field="quantity",
+        )
+    start, end = requested_window(ticket)
+    reserve_from = start or timezone.now()
+    free = free_units(resource, reserve_from, end)
+    override_reason = data.get("override_reason", "")
+
+    if quantity > free:
+        role = _role_of(user)
+        capacity = {
+            "resource": resource.name,
+            "asked": quantity,
+            "free": free,
+            "usable": usable_units(resource),
+            "held": peak_holds(resource, reserve_from, end),
+            "can_override": role in OVERRIDE_ROLES,
+        }
+        if not override_reason:
+            raise LifecycleRefused(
+                f"Only {free} of {usable_units(resource)} {resource.name} are free for those "
+                f"dates, and {quantity} were asked for.",
+                extra={"capacity": capacity},
+            )
+        if role not in OVERRIDE_ROLES:
+            raise LifecycleRefused(
+                "Only an administrator or a department head can approve more than is free.",
+                code=status.HTTP_403_FORBIDDEN,
+                extra={"capacity": capacity},
+            )
+        reserve(
+            resource, ticket, user, quantity, reserve_from, end,
+            override_reason=override_reason, overridden_by=user,
+        )
+        return (
+            f"Reserved {quantity} x {resource.name} ({resource.code}) over capacity "
+            f"({free} free): {override_reason}"
+        )
+
+    reserve(resource, ticket, user, quantity, reserve_from, end)
+    return f"Reserved {quantity} x {resource.name} ({resource.code})."
+
+
+def _approve(user, ticket, now, data=None):
+    note = _plan_reservation(user, ticket, data or {})
     ServiceRequest.objects.filter(pk=ticket.pk).update(
         approved_at=now, approved_by=user, updatedAt=now
     )
@@ -163,6 +318,7 @@ def _approve(user, ticket, now):
         ticket,
         user,
         TicketAuditEntry.ACTION_REQUEST_APPROVED,
+        reason=note or "",
         created_at=now,
     )
     _tell_requester(
@@ -191,6 +347,7 @@ def _decline(user, ticket, now, reason):
             "The request changed while this was in progress. Try again."
         )
     ticket.refresh_from_db()
+    release(ticket)
     record_status_change(KIND_SERVICE, ticket, user, old_status, "CLOSED", now)
     record_audit(
         KIND_SERVICE,
@@ -215,6 +372,7 @@ def _provide(user, ticket, now):
         provided_at=now, provided_by=user, updatedAt=now
     )
     ticket.refresh_from_db()
+    issue(ticket, user, now)
     record_audit(
         KIND_SERVICE,
         ticket,
@@ -229,7 +387,16 @@ def _provide(user, ticket, now):
     )
 
 
-def _complete(user, ticket, summary):
+def _complete(user, ticket, summary, condition="", now=None):
+    now = now or timezone.now()
+    if current_allocation(ticket) is not None:
+        if not condition:
+            raise LifecycleRefused(
+                "Say what condition it came back in.",
+                code=status.HTTP_400_BAD_REQUEST,
+                field="condition",
+            )
+        give_back(ticket, user, now, condition, summary)
     conflict = apply_status_transition(
         user, KIND_SERVICE, ticket, ticket.status, "RESOLVED", summary
     )
@@ -238,7 +405,7 @@ def _complete(user, ticket, summary):
 
 
 class RequestLifecycleView(APIView):
-    permission_classes = [ISMPBearerRequired, CanUpdateTicketStatus]
+    permission_classes = [ISMPBearerRequired, CanActOnRequests]
 
     @extend_schema(
         tags=["Tickets"],
@@ -285,17 +452,84 @@ class RequestLifecycleView(APIView):
                 ticket = ServiceRequest.objects.select_for_update().get(pk=ticket.pk)
                 _check_can_act(ticket, action)
                 if action == ACTION_APPROVE:
-                    _approve(request.user, ticket, now)
+                    _approve(request.user, ticket, now, serializer.validated_data)
                 elif action == ACTION_DECLINE:
                     _decline(request.user, ticket, now, reason)
                 elif action == ACTION_PROVIDE:
                     _provide(request.user, ticket, now)
                 else:
-                    _complete(request.user, ticket, summary)
+                    _complete(
+                        request.user,
+                        ticket,
+                        summary,
+                        serializer.validated_data.get("condition", ""),
+                        now,
+                    )
         except LifecycleRefused as refusal:
             return refusal.response
 
-        ticket = ServiceRequest.objects.select_related(
-            "service", "department", "campus", "requester", "assigned_to__profile"
-        ).get(pk=ticket.pk)
+        ticket = (
+            ServiceRequest.objects.select_related(
+                "service", "department", "campus", "requester", "assigned_to__profile"
+            )
+            .prefetch_related("allocations__resource")
+            .get(pk=ticket.pk)
+        )
         return Response(_serialize_service(ticket, timezone.now(), request.user.pk))
+
+
+class RequestResourceOptionsView(APIView):
+    """What an approver can reserve a borrowed item from, and what is free.
+
+    Used by the approval dialog: the stock on the request's campus and
+    department, how many of each are free for the dates asked for, and which
+    one the request probably means.
+    """
+
+    permission_classes = [ISMPBearerRequired, CanActOnRequests]
+
+    @extend_schema(
+        tags=["Resources"],
+        summary="The stock a service request can be reserved from",
+        responses=OpenApiTypes.OBJECT,
+    )
+    def get(self, request, ticket_number):
+        _, scope = get_queue_scope(request.user)
+        found = find_ticket(ticket_number.strip(), scope)
+        if found is None:
+            return Response(
+                {"detail": "Ticket not found."}, status=status.HTTP_404_NOT_FOUND
+            )
+        kind, ticket = found
+        if kind != KIND_SERVICE:
+            return Response(
+                {"detail": "Only service requests have delivery steps."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        stock = list(_stock_for(ticket).select_related("campus"))
+        start, end = requested_window(ticket)
+        reserve_from = start or timezone.now()
+        suggested = suggest_resource(ticket, stock)
+        return Response(
+            {
+                "borrowed": is_borrowed(ticket),
+                "needs_resource": is_borrowed(ticket) and bool(stock),
+                "quantity": requested_quantity(ticket),
+                "starts_at": start,
+                "ends_at": end,
+                "suggested_id": suggested.pk if suggested else None,
+                "can_override": _role_of(request.user) in OVERRIDE_ROLES,
+                "resources": [
+                    {
+                        "id": resource.pk,
+                        "code": resource.code,
+                        "name": resource.name,
+                        "total": resource.total_quantity,
+                        "under_repair": resource.under_repair_quantity,
+                        "free": free_units(resource, reserve_from, end),
+                    }
+                    for resource in stock
+                ],
+            }
+        )

@@ -2301,3 +2301,108 @@ class ResourceAdjustment(models.Model):
 
     def __str__(self):
         return f"{self.resource_id}: {self.kind}"
+
+
+class ResourceAllocation(models.Model):
+    """Units of a resource set aside for, or out on loan to, a service request.
+
+    It starts Reserved when the request is approved, becomes Issued when the
+    item is handed over, and ends Returned (with the condition it came back
+    in) or Released (the request was declined before anything left). Reserved
+    and Issued allocations hold units, so the same units cannot be promised to
+    two requests for overlapping times.
+    """
+
+    STATUS_RESERVED = "RESERVED"
+    STATUS_ISSUED = "ISSUED"
+    STATUS_RETURNED = "RETURNED"
+    STATUS_RELEASED = "RELEASED"
+    STATUS_CHOICES = (
+        (STATUS_RESERVED, "Reserved"),
+        (STATUS_ISSUED, "Issued"),
+        (STATUS_RETURNED, "Returned"),
+        (STATUS_RELEASED, "Released"),
+    )
+    # The statuses that hold units.
+    HOLDING = (STATUS_RESERVED, STATUS_ISSUED)
+
+    CONDITION_GOOD = "GOOD"
+    CONDITION_DAMAGED = "DAMAGED"
+    CONDITION_LOST = "LOST"
+    CONDITION_CHOICES = (
+        (CONDITION_GOOD, "Good"),
+        (CONDITION_DAMAGED, "Damaged, needs repair"),
+        (CONDITION_LOST, "Lost"),
+    )
+
+    resource = models.ForeignKey(
+        Resource, on_delete=models.PROTECT, related_name="allocations"
+    )
+    service_request = models.ForeignKey(
+        ServiceRequest,
+        on_delete=models.SET_NULL,
+        related_name="allocations",
+        null=True,
+        blank=True,
+    )
+    # Kept as text so the loan stays readable if the request is ever removed.
+    ticket_number = models.CharField(max_length=50, blank=True)
+    quantity = models.PositiveIntegerField()
+    starts_at = models.DateTimeField()
+    # Open-ended when the request gave no return time.
+    ends_at = models.DateTimeField(null=True, blank=True)
+    status = models.CharField(
+        max_length=10, choices=STATUS_CHOICES, default=STATUS_RESERVED
+    )
+    reserved_at = models.DateTimeField(default=timezone.now)
+    reserved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="allocations_reserved",
+        null=True,
+        blank=True,
+    )
+    issued_at = models.DateTimeField(null=True, blank=True)
+    issued_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="allocations_issued",
+        null=True,
+        blank=True,
+    )
+    returned_at = models.DateTimeField(null=True, blank=True)
+    returned_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="allocations_returned",
+        null=True,
+        blank=True,
+    )
+    condition = models.CharField(
+        max_length=10, choices=CONDITION_CHOICES, blank=True
+    )
+    return_note = models.TextField(blank=True)
+    # Approved with fewer units free than asked for, by someone allowed to.
+    over_capacity = models.BooleanField(default=False)
+    override_reason = models.TextField(blank=True)
+    override_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="allocations_overridden",
+        null=True,
+        blank=True,
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-starts_at", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(quantity__gte=1),
+                name="allocation_has_at_least_one_unit",
+            ),
+        ]
+        indexes = [models.Index(fields=["resource", "status"])]
+
+    def __str__(self):
+        return f"{self.quantity} x {self.resource_id} for {self.ticket_number}"

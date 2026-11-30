@@ -73,7 +73,7 @@ from ismp.ticket_feedback import (
 from ismp.ticket_priority import TicketPriorityChangeView
 from ismp.ticket_progress import TicketProgressDetailsView
 from ismp.ticket_search import TicketSearchView
-from ismp.request_lifecycle import RequestLifecycleView
+from ismp.request_lifecycle import RequestLifecycleView, RequestResourceOptionsView
 from ismp.resources import (
     ResourceAdjustView,
     ResourceDetailView,
@@ -541,6 +541,11 @@ urlpatterns = [
         "technician/tickets/<str:ticket_number>/lifecycle/",
         RequestLifecycleView.as_view(),
         name="ticket-lifecycle",
+    ),
+    path(
+        "technician/tickets/<str:ticket_number>/resource-options/",
+        RequestResourceOptionsView.as_view(),
+        name="ticket-resource-options",
     ),
     path(
         "technician/tickets/<str:ticket_number>/assign-to-me/",
