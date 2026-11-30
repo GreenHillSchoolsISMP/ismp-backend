@@ -2211,6 +2211,10 @@ class Resource(models.Model):
     )
     storage_location = models.CharField(max_length=150, blank=True)
     notes = models.TextField(blank=True)
+    # Setup time kept clear before and after a booking of a venue. Empty means
+    # "use the department's rule".
+    buffer_before_minutes = models.PositiveSmallIntegerField(null=True, blank=True)
+    buffer_after_minutes = models.PositiveSmallIntegerField(null=True, blank=True)
     is_active = models.BooleanField(default=True)
     retired_at = models.DateTimeField(null=True, blank=True)
     retired_reason = models.TextField(blank=True)
@@ -2382,6 +2386,14 @@ class ResourceAllocation(models.Model):
         max_length=10, choices=CONDITION_CHOICES, blank=True
     )
     return_note = models.TextField(blank=True)
+    # What a booking of a venue is for, and who it is for. A booking made
+    # straight on the calendar has no request, so it carries its own title.
+    title = models.CharField(max_length=200, blank=True)
+    notes = models.TextField(blank=True)
+    # The setup time kept clear around this booking, as it was when it was made.
+    # Changing a rule later never moves a booking already confirmed.
+    buffer_before_minutes = models.PositiveSmallIntegerField(default=0)
+    buffer_after_minutes = models.PositiveSmallIntegerField(default=0)
     # Approved with fewer units free than asked for, by someone allowed to.
     over_capacity = models.BooleanField(default=False)
     override_reason = models.TextField(blank=True)
@@ -2406,3 +2418,24 @@ class ResourceAllocation(models.Model):
 
     def __str__(self):
         return f"{self.quantity} x {self.resource_id} for {self.ticket_number}"
+
+
+class SchedulingRule(models.Model):
+    """A department's default setup time around its bookings."""
+
+    department = models.OneToOneField(
+        Department, on_delete=models.CASCADE, related_name="scheduling_rule"
+    )
+    buffer_before_minutes = models.PositiveSmallIntegerField(default=30)
+    buffer_after_minutes = models.PositiveSmallIntegerField(default=30)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="scheduling_rules_changed",
+        null=True,
+        blank=True,
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.department}: {self.buffer_before_minutes}/{self.buffer_after_minutes} min"

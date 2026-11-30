@@ -666,6 +666,8 @@ def test_the_options_list_the_stock_with_how_many_are_free_for_those_dates(world
             "total": 14,
             "under_repair": 0,
             "free": 2,
+            "is_bookable": False,
+            "clashes": [],
         }
     ]
 

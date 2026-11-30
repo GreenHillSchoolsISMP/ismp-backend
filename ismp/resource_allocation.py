@@ -17,7 +17,7 @@ in ``request_lifecycle`` (approve, provide, complete, decline) and
 
 import re
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 
 from django.db.models import Q, Sum
@@ -28,6 +28,7 @@ from ismp.models import (
     Resource,
     ResourceAdjustment,
     ResourceAllocation,
+    SchedulingRule,
     ServiceRequest,
 )
 from ismp.request_stage import PENDING, lifecycle_stage
@@ -46,7 +47,21 @@ CONDITIONS = {
     "lost": ResourceAllocation.CONDITION_LOST,
 }
 
-_FAR_FUTURE = datetime.max.replace(tzinfo=dt_timezone.utc)
+# Far enough to be "never", and still safe to add a few minutes to.
+_FAR_FUTURE = datetime(9000, 1, 1, tzinfo=dt_timezone.utc)
+
+# The setup time a venue keeps clear around a booking unless a rule says otherwise.
+DEFAULT_BUFFER = 30
+
+# The pairs of questions that give a request its time: when it starts, when it
+# ends. The first pair is every borrowed item; the others are venue bookings.
+WINDOW_KEYS = (
+    ("needed_from", "return_by"),
+    ("start", "end"),
+    ("from", "until"),
+)
+# The questions that name the venue a booking is for.
+VENUE_KEYS = ("venue_wanted", "space_wanted", "venue", "room")
 
 
 # --- What a request asks for ------------------------------------------------
@@ -77,7 +92,17 @@ def _moment(value):
 def requested_window(ticket):
     """``(starts_at, ends_at)`` the request asked for. Either may be None."""
     answers = _answers(ticket)
-    return _moment(answers.get(KEY_FROM)), _moment(answers.get(KEY_UNTIL))
+    for start_key, end_key in WINDOW_KEYS:
+        start, end = _moment(answers.get(start_key)), _moment(answers.get(end_key))
+        if start or end:
+            return start, end
+    return None, None
+
+
+def has_window(ticket):
+    """The request gave both a start and an end: it can be put on a calendar."""
+    start, end = requested_window(ticket)
+    return start is not None and end is not None
 
 
 def requested_quantity(ticket):
@@ -103,6 +128,9 @@ def _words(text):
     return words
 
 
+_FILLER = {"the", "for", "and", "an", "of", "to", "in", "at", "on"}
+
+
 def suggest_resource(ticket, resources):
     """The resource a request most likely means, or None.
 
@@ -116,6 +144,10 @@ def suggest_resource(ticket, resources):
         _words(answers.get(KEY_ITEM) if isinstance(answers.get(KEY_ITEM), str) else ""),
         _words(ticket.title),
     ]
+    for key in VENUE_KEYS:
+        if isinstance(answers.get(key), str):
+            candidates.append(_words(answers[key]))
+    resources = list(resources)
     best, best_score = None, 0.0
     for resource in resources:
         name = _words(resource.name)
@@ -130,6 +162,18 @@ def suggest_resource(ticket, resources):
             score = len(shared) / len(name | words)
             if score > best_score:
                 best, best_score = resource, score
+    if best is not None:
+        return best
+    # A venue is often named loosely ("Hall for an event" for "Assembly hall"):
+    # for those, a shared word is enough to suggest it.
+    venue_words = set().union(*[_words(answers[key]) for key in VENUE_KEYS if isinstance(answers.get(key), str)])
+    most = 0
+    for resource in resources:
+        if not resource.is_bookable:
+            continue
+        shared = len((_words(resource.name) - _FILLER) & (venue_words - _FILLER))
+        if shared > most:
+            best, most = resource, shared
     return best
 
 
@@ -166,9 +210,108 @@ def usable_units(resource):
     return max(resource.total_quantity - resource.under_repair_quantity, 0)
 
 
+def department_buffers(department_id):
+    """The setup time a department keeps around its bookings, before and after."""
+    rule = SchedulingRule.objects.filter(department_id=department_id).first()
+    if rule is None:
+        return DEFAULT_BUFFER, DEFAULT_BUFFER
+    return rule.buffer_before_minutes, rule.buffer_after_minutes
+
+
+def effective_buffers(resource):
+    """``(before, after)`` minutes kept clear around a booking of this resource.
+
+    Only a venue or a team has them: stock lent by the piece does not. A value
+    set on the resource wins; otherwise the department's rule applies.
+    """
+    if not resource.is_bookable:
+        return 0, 0
+    default_before, default_after = department_buffers(resource.department_id)
+    before = resource.buffer_before_minutes
+    after = resource.buffer_after_minutes
+    return (
+        default_before if before is None else before,
+        default_after if after is None else after,
+    )
+
+
+def windows_clash(first, second):
+    """Do two bookings, each ``(start, end, before, after)``, get in each other's way?
+
+    They need a gap between them at least as long as the larger of the earlier
+    one's "after" and the later one's "before". The two buffers are not added,
+    so a booking never blocks more time than it needs.
+    """
+    a_start, a_end, a_before, a_after = first
+    b_start, b_end, b_before, b_after = second
+    a_end = a_end or _FAR_FUTURE
+    b_end = b_end or _FAR_FUTURE
+    after_a = timedelta(minutes=max(a_after, b_before))
+    after_b = timedelta(minutes=max(b_after, a_before))
+    return a_start < b_end + after_b and b_start < a_end + after_a
+
+
+def clashing_allocations(resource, start, end, exclude=None):
+    """Bookings of a venue that clash with ``[start, end)`` plus its setup time."""
+    before, after = effective_buffers(resource)
+    mine = (start, end, before, after)
+    allocations = ResourceAllocation.objects.filter(
+        resource=resource, status__in=HOLDING
+    ).select_related("service_request")
+    if exclude is not None:
+        allocations = allocations.exclude(pk=exclude)
+    return [
+        allocation
+        for allocation in allocations
+        if windows_clash(
+            mine,
+            (
+                allocation.starts_at,
+                allocation.ends_at,
+                allocation.buffer_before_minutes,
+                allocation.buffer_after_minutes,
+            ),
+        )
+    ]
+
+
+def clash_summary(allocations):
+    """Who holds the time, for a message to the person booking."""
+    return [
+        {
+            "ticket_number": allocation.ticket_number,
+            "title": allocation.title
+            or (allocation.service_request.title if allocation.service_request else ""),
+            "starts_at": allocation.starts_at,
+            "ends_at": allocation.ends_at,
+        }
+        for allocation in allocations
+    ]
+
+
 def free_units(resource, start, end):
-    """Units free for the whole of ``[start, end)``: what a request may be given."""
+    """Units free for the whole of ``[start, end)``: what a request may be given.
+
+    A venue or a team is checked against the bookings that get in its way,
+    setup time included. Stock lent by the piece is checked by the peak.
+    """
+    if resource.is_bookable:
+        held = sum(a.quantity for a in clashing_allocations(resource, start, end))
+        return max(usable_units(resource) - held, 0)
     return max(usable_units(resource) - peak_holds(resource, start, end), 0)
+
+
+def needs_stock(ticket, stock):
+    """Must approving this request say where it comes from?
+
+    A borrowed item does. So does a venue booking, when the request gave a start
+    and an end and a venue on the register looks like the one it means.
+    """
+    if is_borrowed(ticket):
+        return True
+    if not has_window(ticket):
+        return False
+    return suggest_resource(ticket, [item for item in stock if item.is_bookable]) is not None
 
 
 def peak_holds(resource, start=None, end=None):
@@ -261,12 +404,20 @@ def pending_units(resources):
 # --- Reserving, issuing and taking back -------------------------------------
 
 
-def reserve(resource, ticket, user, quantity, start, end, override_reason="", overridden_by=None):
-    """Set units aside for an approved request."""
+def reserve(
+    resource, ticket, user, quantity, start, end, override_reason="", overridden_by=None,
+    title="", notes="",
+):
+    """Set units aside, for an approved request or for a booking made on the calendar."""
+    before, after = effective_buffers(resource)
     return ResourceAllocation.objects.create(
         resource=resource,
         service_request=ticket,
-        ticket_number=ticket.ticketNumber,
+        ticket_number=ticket.ticketNumber if ticket else "",
+        title=title or ((ticket.title or ticket.category) if ticket else ""),
+        notes=notes,
+        buffer_before_minutes=before,
+        buffer_after_minutes=after,
         quantity=quantity,
         starts_at=start or timezone.now(),
         ends_at=end,

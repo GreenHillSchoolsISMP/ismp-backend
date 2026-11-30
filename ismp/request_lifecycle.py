@@ -43,10 +43,13 @@ from ismp.models import (
 from ismp.resource_allocation import (
     CONDITIONS,
     current_allocation,
+    clash_summary,
+    clashing_allocations,
     free_units,
     give_back,
     is_borrowed,
     issue,
+    needs_stock,
     peak_holds,
     release,
     requested_quantity,
@@ -232,8 +235,9 @@ def _plan_reservation(user, ticket, data):
     stock = _stock_for(ticket)
 
     if not resource_id:
-        if untracked or not is_borrowed(ticket) or not stock.exists():
-            return "Not tracked in the register." if (untracked and is_borrowed(ticket)) else None
+        wants = needs_stock(ticket, list(stock))
+        if untracked or not wants or not stock.exists():
+            return "Not tracked in the register." if (untracked and wants) else None
         raise LifecycleRefused(
             "Choose which resource this comes from, or say it is not tracked in the register.",
             code=status.HTTP_400_BAD_REQUEST,
@@ -254,7 +258,8 @@ def _plan_reservation(user, ticket, data):
             field="resource",
         )
 
-    quantity = data.get("quantity") or requested_quantity(ticket)
+    # A venue or a team is booked as one; stock is counted by the piece.
+    quantity = data.get("quantity") or (1 if resource.is_bookable else requested_quantity(ticket))
     if quantity is None:
         raise LifecycleRefused(
             "Enter how many units to set aside.",
@@ -276,12 +281,16 @@ def _plan_reservation(user, ticket, data):
             "held": peak_holds(resource, reserve_from, end),
             "can_override": role in OVERRIDE_ROLES,
         }
+        if resource.is_bookable:
+            capacity["clashes"] = clash_summary(clashing_allocations(resource, reserve_from, end))
         if not override_reason:
-            raise LifecycleRefused(
-                f"Only {free} of {usable_units(resource)} {resource.name} are free for those "
-                f"dates, and {quantity} were asked for.",
-                extra={"capacity": capacity},
+            message = (
+                f"{resource.name} is already booked at those times."
+                if resource.is_bookable
+                else f"Only {free} of {usable_units(resource)} {resource.name} are free for "
+                f"those dates, and {quantity} were asked for."
             )
+            raise LifecycleRefused(message, extra={"capacity": capacity})
         if role not in OVERRIDE_ROLES:
             raise LifecycleRefused(
                 "Only an administrator or a department head can approve more than is free.",
@@ -510,11 +519,16 @@ class RequestResourceOptionsView(APIView):
         stock = list(_stock_for(ticket).select_related("campus"))
         start, end = requested_window(ticket)
         reserve_from = start or timezone.now()
+        wants = needs_stock(ticket, stock)
+        # A venue booking offers the venues; a borrowed item offers the stock.
+        if not is_borrowed(ticket) and wants:
+            stock = [item for item in stock if item.is_bookable]
         suggested = suggest_resource(ticket, stock)
         return Response(
             {
                 "borrowed": is_borrowed(ticket),
-                "needs_resource": is_borrowed(ticket) and bool(stock),
+                "booking": wants and not is_borrowed(ticket),
+                "needs_resource": wants and bool(stock),
                 "quantity": requested_quantity(ticket),
                 "starts_at": start,
                 "ends_at": end,
@@ -528,6 +542,12 @@ class RequestResourceOptionsView(APIView):
                         "total": resource.total_quantity,
                         "under_repair": resource.under_repair_quantity,
                         "free": free_units(resource, reserve_from, end),
+                        "is_bookable": resource.is_bookable,
+                        "clashes": clash_summary(
+                            clashing_allocations(resource, reserve_from, end)
+                        )
+                        if resource.is_bookable
+                        else [],
                     }
                     for resource in stock
                 ],
