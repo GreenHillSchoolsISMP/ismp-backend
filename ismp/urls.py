@@ -74,6 +74,12 @@ from ismp.ticket_priority import TicketPriorityChangeView
 from ismp.ticket_progress import TicketProgressDetailsView
 from ismp.ticket_search import TicketSearchView
 from ismp.request_lifecycle import RequestLifecycleView
+from ismp.resources import (
+    ResourceAdjustView,
+    ResourceDetailView,
+    ResourceListView,
+    ResourceRetireView,
+)
 from ismp.ticket_status import TicketStatusUpdateView
 from ismp.ticket_transfer import TicketTransferView
 from ismp.ticket_updates import TicketUpdatesView
@@ -518,6 +524,18 @@ urlpatterns = [
         "technician/tickets/<str:ticket_number>/status/",
         TicketStatusUpdateView.as_view(),
         name="ticket-status-update",
+    ),
+    path("resources/", ResourceListView.as_view(), name="resource-list"),
+    path("resources/<int:pk>/", ResourceDetailView.as_view(), name="resource-detail"),
+    path(
+        "resources/<int:pk>/adjust/",
+        ResourceAdjustView.as_view(),
+        name="resource-adjust",
+    ),
+    path(
+        "resources/<int:pk>/retire/",
+        ResourceRetireView.as_view(),
+        name="resource-retire",
     ),
     path(
         "technician/tickets/<str:ticket_number>/lifecycle/",
