@@ -58,6 +58,7 @@ from ismp.ticket_attachments import (
     TicketAttachmentDownloadView,
     TicketAttachmentListUploadView,
 )
+from ismp.team_workload import TeamWorkloadTicketsView, TeamWorkloadView
 from ismp.ticket_details import TicketDetailsView
 from ismp.ticket_export import TicketExportView
 from ismp.ticket_feedback import (
@@ -469,6 +470,16 @@ urlpatterns = [
         "sla-config/holidays/<int:pk>/",
         SlaHolidayDetailView.as_view(),
         name="sla-config-holiday-detail",
+    ),
+    path(
+        "team-workload/",
+        TeamWorkloadView.as_view(),
+        name="team-workload",
+    ),
+    path(
+        "team-workload/officers/<int:user_id>/tickets/",
+        TeamWorkloadTicketsView.as_view(),
+        name="team-workload-officer-tickets",
     ),
     path(
         "technician/queue/",
