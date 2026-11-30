@@ -35,6 +35,7 @@ from ismp.models import (
 )
 from ismp.oidc_auth import ISMPBearerRequired
 from ismp.sla_config import load_calendar
+from ismp.request_stage import lifecycle_stage
 from ismp.serviceformvalidation import field_key, field_label
 from ismp.sla_display import sla_display_fields
 from ismp.ticket_closure_info import annotate_reopened, closure_fields
@@ -560,6 +561,11 @@ def _serialize_incident(incident, now, viewer_id=None):
             for event in escalations
         ],
         "details": [],
+        "lifecycle": None,
+        "approved_at": None,
+        "provided_at": None,
+        "declined_at": None,
+        "decline_reason": "",
     }
 
 
@@ -638,6 +644,11 @@ def _serialize_service(ticket, now, viewer_id=None):
         "current_escalation_tier": None,
         "escalation_history": [],
         "details": _service_details(ticket),
+        "lifecycle": lifecycle_stage(ticket),
+        "approved_at": ticket.approved_at,
+        "provided_at": ticket.provided_at,
+        "declined_at": ticket.declined_at,
+        "decline_reason": ticket.decline_reason,
     }
 
 
@@ -732,6 +743,14 @@ QueueResponseSerializer = inline_serializer(
                         "created_at": serializers.DateTimeField(),
                     },
                 ),
+                "lifecycle": serializers.ChoiceField(
+                    choices=["pending", "approved", "provided", "completed", "declined"],
+                    allow_null=True,
+                ),
+                "approved_at": serializers.DateTimeField(allow_null=True),
+                "provided_at": serializers.DateTimeField(allow_null=True),
+                "declined_at": serializers.DateTimeField(allow_null=True),
+                "decline_reason": serializers.CharField(allow_blank=True),
                 "details": inline_serializer(
                     name="CampusQueueDetail",
                     many=True,

@@ -238,6 +238,117 @@ def notify_requester(kind, ticket, new_status, summary, transition_at=None):
         transition_at=transition_at,
     )
 
+def apply_status_transition(
+    user, kind, ticket, old_status, new_status, summary="", hold_reason=""
+):
+    """Move a ticket to ``new_status``: the change, its clock, history and notices.
+
+    Returns ``None`` when it worked, or a 409 ``Response`` when the ticket
+    changed underneath. The caller has already checked who may do this and
+    that the move is allowed. On success ``ticket`` is refreshed.
+    """
+
+    transitioned_at = timezone.now()
+    updates = {
+        "status": new_status,
+        UPDATED_FIELD[kind]: transitioned_at,
+    }
+    if new_status == RESOLVED:
+        updates.update(
+            resolution_summary=summary,
+            resolved_at=transitioned_at,
+        )
+    elif old_status == RESOLVED:
+        updates["resolved_at"] = None
+    if kind == KIND_INCIDENT and (
+        new_status == RESOLVED or old_status == RESOLVED
+    ):
+        updates["unpicked_since"] = (
+            transitioned_at
+            if old_status == RESOLVED
+            and (
+                ticket.assigned_to_id is None
+                or ticket.accepted_at is None
+            )
+            else None
+        )
+        updates["unpicked_episode"] = F("unpicked_episode") + 1
+
+    if kind == KIND_INCIDENT:
+        clock_updates = transition_clock(
+            ticket, old_status, new_status, transitioned_at
+        )
+    else:
+        clock_updates = transition_service_clock(
+            ticket, old_status, new_status, transitioned_at
+        )
+
+    # The status change and its notification succeed or fail together.
+    with transaction.atomic():
+        if kind == KIND_INCIDENT and old_status == RESOLVED:
+            
+            reopened = Incident.objects.filter(
+                pk=ticket.pk,
+                status=old_status,
+                category_id=ticket.category_id,
+                priority=ticket.priority,
+                deleted_at__isnull=True,
+            ).update(
+                **updates,
+                **clock_updates,
+                sla_breach_at=None,
+                sla_escalation_episode=F("sla_escalation_episode") + 1,
+            )
+            if not reopened:
+                return Response(
+                    {
+                        "detail": (
+                            "The ticket changed while the status update "
+                            "was in progress."
+                        )
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
+            ticket.refresh_from_db()
+        else:
+
+            updated = type(ticket).objects.filter(
+                pk=ticket.pk,
+                status=old_status,
+                deleted_at__isnull=True,
+            ).update(**updates, **clock_updates)
+            if not updated:
+                return Response(
+                    {
+                        "detail": (
+                            "The ticket changed while the status update "
+                            "was in progress."
+                        )
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
+            ticket.refresh_from_db()
+        record_status_change(
+            kind,
+            ticket,
+            user,
+            old_status,
+            new_status,
+            transitioned_at,
+            requester_visible_reason=(
+                hold_reason if new_status == "PENDING_PARTS" else ""
+            ),
+        )
+        notify_requester(
+            kind,
+            ticket,
+            new_status,
+            summary,
+            transition_at=transitioned_at,
+        )
+    return None
+
+
 class TicketStatusUpdateView(APIView):
     permission_classes = [ISMPBearerRequired, CanUpdateTicketStatus]
 
@@ -312,104 +423,17 @@ class TicketStatusUpdateView(APIView):
                 status=status.HTTP_409_CONFLICT,
             )
 
-        transitioned_at = timezone.now()
-        updates = {
-            "status": new_status,
-            UPDATED_FIELD[kind]: transitioned_at,
-        }
-        if new_status == RESOLVED:
-            updates.update(
-                resolution_summary=summary,
-                resolved_at=transitioned_at,
-            )
-        elif old_status == RESOLVED:
-            updates["resolved_at"] = None
-        if kind == KIND_INCIDENT and (
-            new_status == RESOLVED or old_status == RESOLVED
-        ):
-            updates["unpicked_since"] = (
-                transitioned_at
-                if old_status == RESOLVED
-                and (
-                    ticket.assigned_to_id is None
-                    or ticket.accepted_at is None
-                )
-                else None
-            )
-            updates["unpicked_episode"] = F("unpicked_episode") + 1
-
-        if kind == KIND_INCIDENT:
-            clock_updates = transition_clock(
-                ticket, old_status, new_status, transitioned_at
-            )
-        else:
-            clock_updates = transition_service_clock(
-                ticket, old_status, new_status, transitioned_at
-            )
-
-        # The status change and its notification succeed or fail together.
-        with transaction.atomic():
-            if kind == KIND_INCIDENT and old_status == RESOLVED:
-                
-                reopened = Incident.objects.filter(
-                    pk=ticket.pk,
-                    status=old_status,
-                    category_id=ticket.category_id,
-                    priority=ticket.priority,
-                    deleted_at__isnull=True,
-                ).update(
-                    **updates,
-                    **clock_updates,
-                    sla_breach_at=None,
-                    sla_escalation_episode=F("sla_escalation_episode") + 1,
-                )
-                if not reopened:
-                    return Response(
-                        {
-                            "detail": (
-                                "The ticket changed while the status update "
-                                "was in progress."
-                            )
-                        },
-                        status=status.HTTP_409_CONFLICT,
-                    )
-                ticket.refresh_from_db()
-            else:
-
-                updated = type(ticket).objects.filter(
-                    pk=ticket.pk,
-                    status=old_status,
-                    deleted_at__isnull=True,
-                ).update(**updates, **clock_updates)
-                if not updated:
-                    return Response(
-                        {
-                            "detail": (
-                                "The ticket changed while the status update "
-                                "was in progress."
-                            )
-                        },
-                        status=status.HTTP_409_CONFLICT,
-                    )
-                ticket.refresh_from_db()
-            record_status_change(
-                kind,
-                ticket,
-                request.user,
-                old_status,
-                new_status,
-                transitioned_at,
-                requester_visible_reason=(
-                    hold_reason if new_status == "PENDING_PARTS" else ""
-                ),
-            )
-            notify_requester(
-                kind,
-                ticket,
-                new_status,
-                summary,
-                transition_at=transitioned_at,
-            )
+        conflict = apply_status_transition(
+            request.user,
+            kind,
+            ticket,
+            old_status,
+            new_status,
+            summary,
+            hold_reason,
+        )
+        if conflict is not None:
+            return conflict
 
         return Response(
             {
