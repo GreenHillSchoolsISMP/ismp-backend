@@ -35,6 +35,7 @@ from ismp.models import (
 )
 from ismp.oidc_auth import ISMPBearerRequired
 from ismp.sla_config import load_calendar
+from ismp.serviceformvalidation import field_key, field_label
 from ismp.sla_display import sla_display_fields
 from ismp.ticket_closure_info import annotate_reopened, closure_fields
 from ismp.ticket_state import (
@@ -558,7 +559,48 @@ def _serialize_incident(incident, now, viewer_id=None):
             }
             for event in escalations
         ],
+        "details": [],
     }
+
+
+def _answer_text(value):
+    """An answer as a person reads it: a list is joined, a tick is Yes or No."""
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if isinstance(value, (list, tuple)):
+        return ", ".join(str(item) for item in value)
+    return str(value)
+
+
+def _service_details(ticket):
+    """What the requester answered on the service's own form, in its order.
+
+    Each entry is ``{"key", "label", "type", "value"}``. Questions left blank
+    are skipped, so the queue shows exactly what was filled in.
+    """
+    answers = ticket.service_details
+    if not isinstance(answers, dict) or not answers or not ticket.service_id:
+        return []
+
+    details = []
+    for field in ticket.service.form_fields or []:
+        if not isinstance(field, dict):
+            continue
+        key = field_key(field)
+        if key is None:
+            continue
+        value = answers.get(key)
+        if value in (None, "", [], ()):
+            continue
+        details.append(
+            {
+                "key": key,
+                "label": field_label(field, key),
+                "type": (field.get("type") or "text"),
+                "value": _answer_text(value),
+            }
+        )
+    return details
 
 
 def _serialize_service(ticket, now, viewer_id=None):
@@ -595,6 +637,7 @@ def _serialize_service(ticket, now, viewer_id=None):
         "age_days": _age_days(ticket.createdAt, now),
         "current_escalation_tier": None,
         "escalation_history": [],
+        "details": _service_details(ticket),
     }
 
 
@@ -687,6 +730,16 @@ QueueResponseSerializer = inline_serializer(
                         "tier": serializers.IntegerField(),
                         "episode": serializers.IntegerField(),
                         "created_at": serializers.DateTimeField(),
+                    },
+                ),
+                "details": inline_serializer(
+                    name="CampusQueueDetail",
+                    many=True,
+                    fields={
+                        "key": serializers.CharField(),
+                        "label": serializers.CharField(),
+                        "type": serializers.CharField(),
+                        "value": serializers.CharField(),
                     },
                 ),
             },
