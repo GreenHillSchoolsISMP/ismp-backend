@@ -240,7 +240,7 @@ def _officer_payload(officer, open_, awaiting, overdue, completed, averages):
 
 
 @extend_schema(
-    tags=["Reports"],
+    tags=["Department Reports"],
     parameters=[
         OpenApiParameter("period", str, description="7, 30, 90 or all. Default 30."),
         OpenApiParameter("campus", int, description="Only officers of this campus."),
@@ -383,7 +383,7 @@ def _ticket_row(kind, ticket, now, calendar):
 
 
 @extend_schema(
-    tags=["Reports"],
+    tags=["Department Reports"],
     parameters=[
         OpenApiParameter("state", str, description="open or completed. Default open."),
         OpenApiParameter("kind", str, description="incident, service or all. Default all."),
