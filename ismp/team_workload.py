@@ -154,6 +154,24 @@ def _officers(user, params):
     return profile, scope, officers.order_by("profile__full_name", "username")
 
 
+def _unassigned(model, scope, params):
+    """Open tickets nobody has picked up, in this person's scope.
+
+    They belong to no officer, so only the campus and department filters apply
+    to them, never the filters about officers.
+    """
+    queryset = _tickets(
+        model, assigned_to__isnull=True, status__in=OPEN_STATUSES, **scope
+    )
+    department = _int_param(params, "department")
+    if department is not None:
+        queryset = queryset.filter(department_id=department)
+    campus = _int_param(params, "campus")
+    if campus is not None:
+        queryset = queryset.filter(campus_id=campus)
+    return queryset
+
+
 def _name(user):
     profile = getattr(user, "profile", None)
     return (
@@ -301,16 +319,10 @@ class TeamWorkloadView(APIView):
             average_by_kind[key] = {row["assigned_to_id"]: row["average"] for row in rows}
 
         # Tickets nobody has picked up yet, in the same scope and filters.
-        unassigned_by_kind = {}
-        for key, _kind, model, _created in KINDS:
-            queryset = _tickets(model, assigned_to__isnull=True, status__in=OPEN_STATUSES, **scope)
-            department = _int_param(request.query_params, "department")
-            if department is not None:
-                queryset = queryset.filter(department_id=department)
-            campus = _int_param(request.query_params, "campus")
-            if campus is not None:
-                queryset = queryset.filter(campus_id=campus)
-            unassigned_by_kind[key] = {None: queryset.count()}
+        unassigned_by_kind = {
+            key: {None: _unassigned(model, scope, request.query_params).count()}
+            for key, _kind, model, _created in KINDS
+        }
 
         rows = []
         for officer in officers:
@@ -454,6 +466,123 @@ class TeamWorkloadTicketsView(APIView):
                 "truncated": any(
                     counts.get(key, 0) > MAX_TICKETS_PER_KIND for key, *_ in KINDS
                 ),
+                "results": results,
+            }
+        )
+
+
+METRICS = ("open", "awaiting", "overdue", "unassigned", "completed")
+
+
+@extend_schema(
+    tags=["Department Reports"],
+    parameters=[
+        OpenApiParameter(
+            "metric",
+            str,
+            required=True,
+            description="open, awaiting, overdue, unassigned or completed.",
+        ),
+        OpenApiParameter("kind", str, description="incident, service or all. Default all."),
+        OpenApiParameter("period", str, description="For completed: 7, 30, 90 or all."),
+        OpenApiParameter("campus", int, description="Only this campus."),
+        OpenApiParameter("department", int, description="Only this department."),
+        OpenApiParameter("available", str, description="Officers: true or false."),
+        OpenApiParameter("search", str, description="Officers: part of a name or email."),
+    ],
+    responses={200: OpenApiTypes.OBJECT},
+)
+class TeamWorkloadMetricTicketsView(APIView):
+    """The tickets behind one summary number, across every officer in scope.
+
+    ``open``, ``awaiting``, ``overdue`` and ``completed`` are the tickets of the
+    officers the page is showing (the same filters apply); ``unassigned`` is the
+    open tickets nobody has picked up, which belong to no officer.
+    """
+
+    permission_classes = [ISMPBearerRequired, CanViewTeamWorkload]
+
+    def get(self, request):
+        params = request.query_params
+        metric = params.get("metric")
+        if metric not in METRICS:
+            raise ValidationError({"metric": f"Choose one of: {', '.join(METRICS)}."})
+        wanted = params.get("kind", "all")
+        if wanted not in ("all", KIND_INCIDENT, KIND_SERVICE):
+            raise ValidationError({"kind": "Choose incident, service or all."})
+        _period_value, since = _period(params)
+
+        _profile, scope, officer_query = _officers(request.user, params)
+        officer_ids = list(officer_query.values_list("pk", flat=True))
+
+        now = timezone.now()
+        calendar = load_calendar()
+        results = []
+        counts = {}
+        truncated = False
+
+        for key, kind, model, created_field in KINDS:
+            if wanted not in ("all", kind):
+                continue
+
+            if metric == "unassigned":
+                queryset = _unassigned(model, scope, params).order_by(created_field)
+            else:
+                queryset = _tickets(model, assigned_to_id__in=officer_ids)
+                if metric == "completed":
+                    queryset = queryset.filter(
+                        status__in=DONE_STATUSES, resolved_at__isnull=False
+                    )
+                    if since is not None:
+                        queryset = queryset.filter(resolved_at__gte=since)
+                    queryset = queryset.order_by("-resolved_at")
+                else:
+                    queryset = queryset.filter(status__in=OPEN_STATUSES)
+                    if metric == "awaiting":
+                        queryset = queryset.filter(accepted_at__isnull=True)
+                    if metric == "overdue":
+                        queryset = queryset.filter(sla_due_at__isnull=False)
+                    queryset = queryset.order_by(created_field)
+
+            queryset = queryset.select_related(
+                "campus", "department", "assigned_to__profile"
+            )
+
+            if metric == "overdue":
+                # An overdue ticket is one whose SLA clock is running and past
+                # its deadline, which is worked out per ticket.
+                matching = [t for t in queryset if _is_overdue(t, now, calendar)]
+                counts[key] = len(matching)
+                shown = matching[:MAX_TICKETS_PER_KIND]
+            else:
+                counts[key] = queryset.count()
+                shown = queryset[:MAX_TICKETS_PER_KIND]
+            truncated = truncated or counts[key] > MAX_TICKETS_PER_KIND
+
+            for ticket in shown:
+                row = _ticket_row(kind, ticket, now, calendar)
+                row["officer"] = (
+                    {"id": ticket.assigned_to_id, "name": _name(ticket.assigned_to)}
+                    if ticket.assigned_to_id
+                    else None
+                )
+                results.append(row)
+
+        # Both kinds in one list: the longest waiting first, or the latest
+        # completed first.
+        if metric == "completed":
+            results.sort(key=lambda row: row["resolved_at"], reverse=True)
+        else:
+            results.sort(key=lambda row: row["created_at"])
+
+        counts["incidents"] = counts.get("incidents", 0)
+        counts["service_requests"] = counts.get("service_requests", 0)
+        counts["total"] = counts["incidents"] + counts["service_requests"]
+        return Response(
+            {
+                "metric": metric,
+                "counts": counts,
+                "truncated": truncated,
                 "results": results,
             }
         )

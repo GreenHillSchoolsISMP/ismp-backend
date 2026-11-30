@@ -58,7 +58,11 @@ from ismp.ticket_attachments import (
     TicketAttachmentDownloadView,
     TicketAttachmentListUploadView,
 )
-from ismp.team_workload import TeamWorkloadTicketsView, TeamWorkloadView
+from ismp.team_workload import (
+    TeamWorkloadMetricTicketsView,
+    TeamWorkloadTicketsView,
+    TeamWorkloadView,
+)
 from ismp.ticket_details import TicketDetailsView
 from ismp.ticket_export import TicketExportView
 from ismp.ticket_feedback import (
@@ -475,6 +479,11 @@ urlpatterns = [
         "team-workload/",
         TeamWorkloadView.as_view(),
         name="team-workload",
+    ),
+    path(
+        "team-workload/tickets/",
+        TeamWorkloadMetricTicketsView.as_view(),
+        name="team-workload-tickets",
     ),
     path(
         "team-workload/officers/<int:user_id>/tickets/",
