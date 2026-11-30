@@ -73,6 +73,7 @@ from ismp.ticket_feedback import (
 from ismp.ticket_priority import TicketPriorityChangeView
 from ismp.ticket_progress import TicketProgressDetailsView
 from ismp.ticket_search import TicketSearchView
+from ismp.request_lifecycle import RequestLifecycleView
 from ismp.ticket_status import TicketStatusUpdateView
 from ismp.ticket_transfer import TicketTransferView
 from ismp.ticket_updates import TicketUpdatesView
@@ -517,6 +518,11 @@ urlpatterns = [
         "technician/tickets/<str:ticket_number>/status/",
         TicketStatusUpdateView.as_view(),
         name="ticket-status-update",
+    ),
+    path(
+        "technician/tickets/<str:ticket_number>/lifecycle/",
+        RequestLifecycleView.as_view(),
+        name="ticket-lifecycle",
     ),
     path(
         "technician/tickets/<str:ticket_number>/assign-to-me/",

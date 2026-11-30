@@ -716,7 +716,35 @@ class ServiceRequest(models.Model):
     auto_assigned = models.BooleanField(default=False)
     routing_reason = models.TextField(blank=True, default="")
     accepted_at = models.DateTimeField(null=True, blank=True)
-    
+
+    # The delivery steps of a request: approved or declined, then provided,
+    # then completed (resolved). See ismp/request_lifecycle.py.
+    approved_at = models.DateTimeField(null=True, blank=True)
+    approved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="approved_service_requests",
+        null=True,
+        blank=True,
+    )
+    provided_at = models.DateTimeField(null=True, blank=True)
+    provided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="provided_service_requests",
+        null=True,
+        blank=True,
+    )
+    declined_at = models.DateTimeField(null=True, blank=True)
+    declined_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="declined_service_requests",
+        null=True,
+        blank=True,
+    )
+    decline_reason = models.TextField(blank=True, default="")
+
     # SLA clock in working time, same meaning as on Incident.
     sla_due_at = models.DateTimeField(null=True, blank=True)
     sla_target_minutes = models.PositiveIntegerField(null=True, blank=True)
@@ -1091,6 +1119,9 @@ class TicketAuditEntry(models.Model):
     ACTION_REQUISITION_REJECTED = "REQUISITION_REJECTED"
     ACTION_SLA_ESCALATED = "SLA_ESCALATED"
     ACTION_TICKET_DELETED = "TICKET_DELETED"
+    ACTION_REQUEST_APPROVED = "REQUEST_APPROVED"
+    ACTION_REQUEST_DECLINED = "REQUEST_DECLINED"
+    ACTION_REQUEST_PROVIDED = "REQUEST_PROVIDED"
     ACTION_TICKET_RESTORED = "TICKET_RESTORED"
 
     incident = models.ForeignKey(
