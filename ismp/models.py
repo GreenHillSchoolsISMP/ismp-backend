@@ -2157,3 +2157,147 @@ class TicketFeedback(models.Model):
 
     def __str__(self):
         return f"{self.ticket_number}: {self.rating}/5"
+
+
+class Resource(models.Model):
+    """Something a department keeps for the school to use: stock, a venue, a team.
+
+    One row is one kind of thing at one campus ("Classroom chairs, Kibuli"), so
+    the same kind of thing at two campuses is two resources. The units are
+    counted: ``total_quantity`` is what the department owns and
+    ``under_repair_quantity`` is the part of it out of use. What is out on loan
+    is worked out from the allocations, not stored here.
+    """
+
+    TYPE_FURNITURE = "FURNITURE"
+    TYPE_AV = "AV_EQUIPMENT"
+    TYPE_TEACHING = "TEACHING_AIDS"
+    TYPE_IT = "IT_EQUIPMENT"
+    TYPE_KITCHEN = "KITCHEN_EQUIPMENT"
+    TYPE_VEHICLE = "VEHICLE"
+    TYPE_VENUE = "VENUE"
+    TYPE_SERVICE = "SHARED_SERVICE"
+    TYPE_OTHER = "OTHER"
+    TYPE_CHOICES = (
+        (TYPE_FURNITURE, "Furniture"),
+        (TYPE_AV, "AV equipment"),
+        (TYPE_TEACHING, "Teaching aids"),
+        (TYPE_IT, "IT equipment"),
+        (TYPE_KITCHEN, "Kitchen equipment"),
+        (TYPE_VEHICLE, "Vehicle"),
+        (TYPE_VENUE, "Venue"),
+        (TYPE_SERVICE, "Shared service"),
+        (TYPE_OTHER, "Other"),
+    )
+
+    name = models.CharField(max_length=150)
+    resource_type = models.CharField(max_length=20, choices=TYPE_CHOICES)
+    department = models.ForeignKey(
+        Department, on_delete=models.PROTECT, related_name="resources"
+    )
+    campus = models.ForeignKey(
+        Campus, on_delete=models.PROTECT, related_name="resources"
+    )
+    # A venue or a team is booked for a time, not borrowed by the piece.
+    is_bookable = models.BooleanField(default=False)
+    total_quantity = models.PositiveIntegerField(default=0)
+    under_repair_quantity = models.PositiveIntegerField(default=0)
+    custodian = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="custodian_of_resources",
+        null=True,
+        blank=True,
+    )
+    storage_location = models.CharField(max_length=150, blank=True)
+    notes = models.TextField(blank=True)
+    is_active = models.BooleanField(default=True)
+    retired_at = models.DateTimeField(null=True, blank=True)
+    retired_reason = models.TextField(blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="resources_created",
+        null=True,
+        blank=True,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["department__name", "campus__name", "name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["department", "campus", "name"],
+                name="unique_resource_per_department_and_campus",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    under_repair_quantity__lte=models.F("total_quantity")
+                ),
+                name="resource_repair_within_total",
+            ),
+        ]
+
+    @property
+    def code(self):
+        return f"AST-{self.pk:03d}" if self.pk else ""
+
+    def __str__(self):
+        return f"{self.name} ({self.campus})"
+
+
+class ResourceAdjustment(models.Model):
+    """One entry in a resource's history: what changed, by whom, and why."""
+
+    KIND_REGISTERED = "REGISTERED"
+    KIND_ADDED = "ADDED"
+    KIND_REMOVED = "REMOVED"
+    KIND_REPAIR_STARTED = "REPAIR_STARTED"
+    KIND_REPAIR_DONE = "REPAIR_DONE"
+    KIND_LOST = "LOST"
+    KIND_DISPOSED = "DISPOSED"
+    KIND_CORRECTED = "CORRECTED"
+    KIND_EDITED = "EDITED"
+    KIND_RETIRED = "RETIRED"
+    KIND_RESTORED = "RESTORED"
+    KIND_CHOICES = (
+        (KIND_REGISTERED, "Registered"),
+        (KIND_ADDED, "Stock added"),
+        (KIND_REMOVED, "Stock removed"),
+        (KIND_REPAIR_STARTED, "Sent for repair"),
+        (KIND_REPAIR_DONE, "Back from repair"),
+        (KIND_LOST, "Lost"),
+        (KIND_DISPOSED, "Written off"),
+        (KIND_CORRECTED, "Count corrected"),
+        (KIND_EDITED, "Details edited"),
+        (KIND_RETIRED, "Retired"),
+        (KIND_RESTORED, "Restored"),
+    )
+
+    resource = models.ForeignKey(
+        Resource, on_delete=models.CASCADE, related_name="adjustments"
+    )
+    kind = models.CharField(max_length=20, choices=KIND_CHOICES)
+    # The units this entry is about (0 for a detail edit, a retirement, ...).
+    quantity = models.PositiveIntegerField(default=0)
+    total_after = models.PositiveIntegerField(default=0)
+    under_repair_after = models.PositiveIntegerField(default=0)
+    reason = models.TextField(blank=True)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="resource_adjustments",
+        null=True,
+        blank=True,
+    )
+    # Who acted, kept as text so the entry stays readable if the account changes.
+    actor_name = models.CharField(max_length=150, blank=True)
+    actor_role = models.CharField(max_length=30, blank=True)
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self):
+        return f"{self.resource_id}: {self.kind}"
