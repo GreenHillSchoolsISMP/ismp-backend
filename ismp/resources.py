@@ -297,6 +297,18 @@ def _queryset(scope):
     ).filter(**scope)
 
 
+def _check_custodian(user, department_id, campus_id):
+    """A custodian is someone who works in the resource's department."""
+    if user is None:
+        return
+    profile = getattr(user, "profile", None)
+    roles = (ROLE_OFFICER, ROLE_SUPERVISOR, ROLE_DEPARTMENT_HEAD)
+    if profile is None or profile.role not in roles or profile.department_id != department_id:
+        raise ValidationError({"custodian": ["Choose someone who works in this department."]})
+    if profile.role != ROLE_DEPARTMENT_HEAD and profile.campus_id != campus_id:
+        raise ValidationError({"custodian": ["Choose someone who works on this campus."]})
+
+
 # --- Input ------------------------------------------------------------------
 
 
@@ -471,6 +483,7 @@ class ResourceListView(APIView):
                 "You can only register resources for your own department"
                 + (" and campus." if profile.role == ROLE_SUPERVISOR else ".")
             )
+        _check_custodian(data.get("custodian"), department.pk, campus.pk)
         if Resource.objects.filter(
             department=department, campus=campus, name__iexact=data["name"]
         ).exists():
@@ -555,6 +568,8 @@ class ResourceDetailView(APIView):
             raise ValidationError(
                 {"name": ["This department already has a resource with that name on this campus."]}
             )
+        if "custodian" in data:
+            _check_custodian(data["custodian"], resource.department_id, resource.campus_id)
         if (
             "buffer_before_minutes" in data or "buffer_after_minutes" in data
         ) and profile.role not in RETIRE_ROLES:

@@ -231,6 +231,7 @@ class WorkOrderListView(APIView):
             OpenApiParameter("search", OpenApiTypes.STR, required=False),
             OpenApiParameter("mine", OpenApiTypes.BOOL, required=False),
             OpenApiParameter("completed", OpenApiTypes.STR, required=False),
+            OpenApiParameter("ticket", OpenApiTypes.STR, required=False),
         ],
         responses=OpenApiTypes.OBJECT,
     )
@@ -250,6 +251,9 @@ class WorkOrderListView(APIView):
             if priority not in PRIORITY_ORDER:
                 raise ValidationError({"priority": ["That is not a priority."]})
             orders = orders.filter(priority=priority)
+        ticket = (params.get("ticket") or "").strip()
+        if ticket:
+            orders = orders.filter(ticket_number__iexact=ticket)
         if (params.get("mine") or "").lower() == "true":
             orders = orders.filter(assigned_to=request.user)
         search = (params.get("search") or "").strip()
@@ -266,7 +270,7 @@ class WorkOrderListView(APIView):
             orders = orders.filter(query)
 
         # Finished work stays on the board for a while, then drops off it.
-        window = (params.get("completed") or str(COMPLETED_WINDOW_DAYS)).strip()
+        window = (params.get("completed") or ("all" if ticket else str(COMPLETED_WINDOW_DAYS))).strip()
         if window != "all":
             if not window.isdigit():
                 raise ValidationError({"completed": ["Use a number of days, or all."]})
