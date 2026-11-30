@@ -50,8 +50,15 @@ def test_subcategories_by_category(catalogue):
     assert response.status_code == 200
     assert [row["name"] for row in response.json()] == [
         "Letters & Documents",
-        "Leave & Benefits",
-        "Pay & Performance",
+        "Leave & Absence",
+        "Pay, Benefits & Insurance",
+        "Recruitment & Onboarding",
+        "Contracts & Employment Records",
+        "Training & Development",
+        "Performance & Appraisal",
+        "Staff Welfare & Wellbeing",
+        "Exit & Separation",
+        "HR Policies & Advice",
     ]
 
 
@@ -66,8 +73,9 @@ def test_services_filter_by_subcategory(catalogue):
     )
     assert response.status_code == 200
     assert sorted(row["name"] for row in response.json()) == [
+        "Appraisal form or meeting",
+        "Recognition or award nomination",
         "Reviews",
-        "Staff loan / salary advance documentation",
     ]
 
 
@@ -129,3 +137,46 @@ def test_a_service_and_an_other_service_cannot_be_combined(catalogue, campus):
         )
     )
     assert "service_other" in errors
+
+def _answer_for(field):
+    kind = field["type"]
+    if kind == "number":
+        return "2"
+    if kind == "date":
+        return "2030-06-14"
+    if kind == "datetime-local":
+        return "2030-06-14T10:30"
+    if kind == "select":
+        return field["options"][0]
+    if kind == "multiselect":
+        return [field["options"][0]]
+    return "Some answer"
+
+
+def test_every_service_accepts_a_complete_set_of_answers(catalogue, campus):
+    """Each service's own questions pass the request validator once answered."""
+    from ismp.management.commands.seed_service_catalogue import SERVICE_SPECS
+
+    failures = []
+    for name, spec in SERVICE_SPECS.items():
+        service = Service.objects.get(name=name)
+        answers = {f["key"]: _answer_for(f) for f in spec["fields"]}
+        _, errors = _errors(
+            _data(
+                campus,
+                category=service.department.name,
+                service=service.pk,
+                service_details=answers,
+            )
+        )
+        if errors:
+            failures.append((name, dict(errors)))
+    assert not failures, failures[:3]
+
+
+def test_required_questions_are_enforced_on_new_services(catalogue, campus):
+    service = Service.objects.get(name="Borrow IT equipment")
+    _, errors = _errors(
+        _data(campus, category="ICT", service=service.pk, service_details={})
+    )
+    assert errors
