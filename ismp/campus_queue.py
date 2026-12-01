@@ -35,10 +35,14 @@ from ismp.models import (
 )
 from ismp.oidc_auth import ISMPBearerRequired
 from ismp.sla_config import load_calendar
+from ismp.request_stage import lifecycle_stage
+from ismp.resource_allocation import allocation_summary
+from ismp.serviceformvalidation import field_key, field_label
 from ismp.sla_display import sla_display_fields
 from ismp.ticket_closure_info import annotate_reopened, closure_fields
 from ismp.ticket_state import (
     STATE_ORDER,
+    closure_flags,
     get_state,
     get_state_label,
     statuses_for_states,
@@ -148,6 +152,7 @@ STATUS_RANK = {
     "SUBMITTED": 0,
     "PENDING_APPROVAL": 1,
     "OPEN": 2,
+    "REOPENED": 2,
     "IN_PROGRESS": 3,
     "PENDING": 4,
     "PENDING_PARTS": 4,
@@ -424,6 +429,7 @@ def _service_queryset(scope, params, now):
     queryset = ServiceRequest.objects.select_related(
         "service", "department", "campus", "requester", "assigned_to__profile"
     ).filter(ticket_type="SERVICE", deleted_at__isnull=True, **scope)
+    queryset = queryset.prefetch_related("allocations__resource")
     queryset = annotate_reopened(queryset, "service")
     if params.get("reopened") is not None:
         queryset = queryset.filter(was_reopened=params["reopened"])
@@ -520,6 +526,7 @@ def _serialize_incident(incident, now, viewer_id=None):
         "status": incident.status,
         "state": get_state(incident.status),
         "state_label": get_state_label(incident.status),
+        **closure_flags(incident),
         "priority": incident.priority,
         "sla": incident.sla,
         "required_by": incident.required_by,
@@ -555,7 +562,54 @@ def _serialize_incident(incident, now, viewer_id=None):
             }
             for event in escalations
         ],
+        "details": [],
+        "lifecycle": None,
+        "approved_at": None,
+        "provided_at": None,
+        "declined_at": None,
+        "decline_reason": "",
+        "allocation": None,
     }
+
+
+def _answer_text(value):
+    """An answer as a person reads it: a list is joined, a tick is Yes or No."""
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if isinstance(value, (list, tuple)):
+        return ", ".join(str(item) for item in value)
+    return str(value)
+
+
+def _service_details(ticket):
+    """What the requester answered on the service's own form, in its order.
+
+    Each entry is ``{"key", "label", "type", "value"}``. Questions left blank
+    are skipped, so the queue shows exactly what was filled in.
+    """
+    answers = ticket.service_details
+    if not isinstance(answers, dict) or not answers or not ticket.service_id:
+        return []
+
+    details = []
+    for field in ticket.service.form_fields or []:
+        if not isinstance(field, dict):
+            continue
+        key = field_key(field)
+        if key is None:
+            continue
+        value = answers.get(key)
+        if value in (None, "", [], ()):
+            continue
+        details.append(
+            {
+                "key": key,
+                "label": field_label(field, key),
+                "type": (field.get("type") or "text"),
+                "value": _answer_text(value),
+            }
+        )
+    return details
 
 
 def _serialize_service(ticket, now, viewer_id=None):
@@ -566,6 +620,7 @@ def _serialize_service(ticket, now, viewer_id=None):
         "status": ticket.status,
         "state": get_state(ticket.status),
         "state_label": get_state_label(ticket.status),
+        **closure_flags(ticket),
         "priority": None,
         "sla": None,
         "required_by": ticket.required_by,
@@ -591,6 +646,13 @@ def _serialize_service(ticket, now, viewer_id=None):
         "age_days": _age_days(ticket.createdAt, now),
         "current_escalation_tier": None,
         "escalation_history": [],
+        "details": _service_details(ticket),
+        "lifecycle": lifecycle_stage(ticket),
+        "approved_at": ticket.approved_at,
+        "provided_at": ticket.provided_at,
+        "declined_at": ticket.declined_at,
+        "decline_reason": ticket.decline_reason,
+        "allocation": allocation_summary(ticket),
     }
 
 
@@ -683,6 +745,40 @@ QueueResponseSerializer = inline_serializer(
                         "tier": serializers.IntegerField(),
                         "episode": serializers.IntegerField(),
                         "created_at": serializers.DateTimeField(),
+                    },
+                ),
+                "lifecycle": serializers.ChoiceField(
+                    choices=["pending", "approved", "provided", "completed", "declined"],
+                    allow_null=True,
+                ),
+                "approved_at": serializers.DateTimeField(allow_null=True),
+                "provided_at": serializers.DateTimeField(allow_null=True),
+                "declined_at": serializers.DateTimeField(allow_null=True),
+                "decline_reason": serializers.CharField(allow_blank=True),
+                "allocation": inline_serializer(
+                    name="CampusQueueAllocation",
+                    fields={
+                        "id": serializers.IntegerField(),
+                        "resource_id": serializers.IntegerField(),
+                        "resource": serializers.CharField(),
+                        "code": serializers.CharField(),
+                        "quantity": serializers.IntegerField(),
+                        "status": serializers.CharField(),
+                        "starts_at": serializers.DateTimeField(),
+                        "ends_at": serializers.DateTimeField(allow_null=True),
+                        "condition": serializers.CharField(allow_blank=True),
+                        "over_capacity": serializers.BooleanField(),
+                    },
+                    allow_null=True,
+                ),
+                "details": inline_serializer(
+                    name="CampusQueueDetail",
+                    many=True,
+                    fields={
+                        "key": serializers.CharField(),
+                        "label": serializers.CharField(),
+                        "type": serializers.CharField(),
+                        "value": serializers.CharField(),
                     },
                 ),
             },

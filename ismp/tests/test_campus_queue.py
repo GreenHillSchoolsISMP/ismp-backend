@@ -364,6 +364,7 @@ def test_incident_and_service_results_share_one_shape(world, officer_client):
         "assigned_to_name",
         "accepted_at",
         "auto_assigned",
+        "awaiting_confirmation",
         "routing_reason",
         "picked_up",
         "suggested_for_me",
@@ -378,10 +379,18 @@ def test_incident_and_service_results_share_one_shape(world, officer_client):
         "sla_paused",
         "closure_deadline_at",
         "closure_reminder_sent_at",
+        "closed",
         "closed_at",
         "was_reopened",
         "current_escalation_tier",
         "escalation_history",
+        "details",
+        "lifecycle",
+        "approved_at",
+        "provided_at",
+        "declined_at",
+        "decline_reason",
+        "allocation",
     }
     incident_item = by_number[number_of(incident)]
     service_item = by_number[number_of(service)]

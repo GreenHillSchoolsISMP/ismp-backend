@@ -68,7 +68,7 @@ def record_audit(
 
     extra = {"created_at": created_at} if created_at is not None else {}
 
-    return TicketAuditEntry.objects.create(
+    entry = TicketAuditEntry.objects.create(
         actor=actor,
         actor_name=actor_name,
         actor_role=actor_role,
@@ -81,6 +81,11 @@ def record_audit(
         **owner,
         **extra,
     )
+    # Tell the people this concerns (in-app, email, internal note). Never raises.
+    from ismp.ticket_events import on_audit
+
+    on_audit(kind, ticket, entry)
+    return entry
 
 def record_status_history_started(kind, ticket, initial_status=None):
     """Mark the beginning of complete, tracked status history for a ticket."""

@@ -27,6 +27,7 @@ from ismp.ticket_closure_info import (
     CLOSURE_DELAY,
     REMINDER_DELAY,
     RESOLVED,
+    closed_by,
     closure_deadline,
 )
 from ismp.ticket_status import KIND_INCIDENT, UPDATED_FIELD
@@ -36,6 +37,9 @@ logger = logging.getLogger(__name__)
 AUTO_CLOSE_REASON = (
     "The requester did not respond within 48 hours of resolution."
 )
+
+# Stable code the app recognises when a close is refused because it is done.
+ALREADY_CLOSED_CODE = "ticket_already_closed"
 
 
 def _tickets(kind):
@@ -113,6 +117,37 @@ def _notification_owner(ticket, preference):
     return None if allowed is False else owner
 
 
+def already_closed_payload(kind, ticket):
+    """The 409 body for a ticket that has already been closed.
+
+    Only a requester confirmation may say the ticket "has been confirmed and
+    closed"; an automatic closure just says it has been closed.
+    """
+    number = _number_and_title(kind, ticket)[0]
+    by = closed_by(kind, ticket)
+    if by == "requester":
+        detail = f"Ticket {number} has been confirmed and closed."
+    else:
+        detail = f"Ticket {number} has been closed."
+    return {
+        "code": ALREADY_CLOSED_CODE,
+        "detail": detail,
+        "ticket_number": number,
+        "closed_by": by,
+    }
+
+
+def mark_closed(ticket, *, now=None):
+    """Write the closed state onto a ticket: status and ``closed_at``.
+
+    The only place that sets either field, so a closed ticket can never end
+    up with one and not the other. The caller saves.
+    """
+    ticket.status = CLOSED
+    ticket.closed_at = now or timezone.now()
+    return ticket
+
+
 def close_ticket(
     kind, pk, *, actor=None, auto=False, requester_confirmed=False, now=None
 ):
@@ -132,8 +167,7 @@ def close_ticket(
         ):
             return None
 
-        ticket.status = CLOSED
-        ticket.closed_at = now
+        mark_closed(ticket, now=now)
         ticket.save(
             update_fields=["status", "closed_at", UPDATED_FIELD[kind]]
         )
@@ -172,6 +206,7 @@ def close_ticket(
             number, title = _number_and_title(kind, ticket)
             create_closure_notification(owner, number, title, auto=auto)
     return ticket
+
 
 def send_closure_reminder(kind, pk, *, now=None):
     """Send the one reminder. Returns True if this call sent it."""

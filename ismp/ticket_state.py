@@ -22,6 +22,7 @@ STATUS_TO_STATE = {
     "SUBMITTED": OPEN,
     "PENDING_APPROVAL": OPEN,
     "OPEN": OPEN,
+    "REOPENED": OPEN,
     "IN_PROGRESS": IN_PROGRESS,
     "PENDING": IN_PROGRESS,
     "PENDING_PARTS": IN_PROGRESS,
@@ -39,6 +40,27 @@ def get_state(status):
 def get_state_label(status):
     state = get_state(status)
     return STATE_LABELS[state] if state else ""
+
+
+def is_closed(ticket) -> bool:
+    """Whether the ticket is closed, whichever path closed it."""
+
+    return get_state(ticket.status) == CLOSED
+
+
+def is_awaiting_confirmation(ticket) -> bool:
+    """Whether the ticket is resolved and still waiting for the requester."""
+
+    return get_state(ticket.status) == RESOLVED
+
+
+def closure_flags(ticket) -> dict:
+    """The two closure answers every payload reports, decided once here."""
+
+    return {
+        "closed": is_closed(ticket),
+        "awaiting_confirmation": is_awaiting_confirmation(ticket),
+    }
 
 
 def statuses_for_states(states):

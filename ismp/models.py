@@ -25,6 +25,17 @@ class Department(models.Model):
     short_name = models.CharField(max_length=50, blank=True)
     tagline = models.CharField(max_length=200, blank=True)
     about = models.TextField(blank=True)
+    # The picture on the department's card. A plain file field (checked as an
+    # image in the serializer) so no image library is needed.
+    image = models.FileField(
+        upload_to="department_images/",
+        blank=True,
+        null=True,
+    )
+    # Where the department's card appears. A department kept only for its FAQs
+    # turns both off. Existing departments stay in both flows.
+    offers_incidents = models.BooleanField(default=True)
+    offers_services = models.BooleanField(default=True)
     assignment_method = models.CharField(
         max_length=20,
         choices=ASSIGNMENT_METHOD_CHOICES,
@@ -109,6 +120,13 @@ class ServiceCategory(models.Model):
 
     name = models.CharField(max_length=100, unique=True)
     description = models.TextField(blank=True)
+    department = models.ForeignKey(
+        "Department",
+        on_delete=models.PROTECT,
+        related_name="service_categories",
+        null=True,
+        blank=True,
+    )
 
     class Meta:
         verbose_name = "Service Category"
@@ -161,7 +179,11 @@ class ServiceSubcategory(models.Model):
             models.UniqueConstraint(
                 fields=["category", "name"],
                 name="unique_service_subcategory_per_category",
-            )
+            ),
+            models.UniqueConstraint(
+                fields=["service_category", "name"],
+                name="unique_subcategory_per_service_category",
+            ),
         ]
         ordering = ["service_category__name", "name"]
         verbose_name = "Service subcategory"
@@ -270,6 +292,7 @@ class Incident(models.Model):
         ("IN_PROGRESS", "In Progress"),
         ("PENDING", "Pending"),
         ("PENDING_PARTS", "Pending Parts"),
+        ("REOPENED", "Reopened"),
         ("RESOLVED", "Resolved"),
         ("CLOSED", "Closed"),
     )
@@ -565,6 +588,7 @@ class ServiceRequest(models.Model):
         ("OPEN", "Open"),
         ("IN_PROGRESS", "In Progress"),
         ("PENDING_PARTS", "Pending Parts"),
+        ("REOPENED", "Reopened"),
         ("RESOLVED", "Resolved"),
         ("CLOSED", "Closed"),
     )
@@ -647,6 +671,15 @@ class ServiceRequest(models.Model):
         default=dict,
         blank=True,
     )
+    service_subcategory = models.ForeignKey(
+        ServiceSubcategory,
+        on_delete=models.PROTECT,
+        related_name="tickets",
+        null=True,
+        blank=True,
+    )
+    # Typed in when the requester chose "Other" for the service.
+    service_other = models.CharField(max_length=200, blank=True)
 
     # Replay protection for submission retries.
     idempotency_key = models.CharField(
@@ -683,7 +716,35 @@ class ServiceRequest(models.Model):
     auto_assigned = models.BooleanField(default=False)
     routing_reason = models.TextField(blank=True, default="")
     accepted_at = models.DateTimeField(null=True, blank=True)
-    
+
+    # The delivery steps of a request: approved or declined, then provided,
+    # then completed (resolved). See ismp/request_lifecycle.py.
+    approved_at = models.DateTimeField(null=True, blank=True)
+    approved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="approved_service_requests",
+        null=True,
+        blank=True,
+    )
+    provided_at = models.DateTimeField(null=True, blank=True)
+    provided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="provided_service_requests",
+        null=True,
+        blank=True,
+    )
+    declined_at = models.DateTimeField(null=True, blank=True)
+    declined_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="declined_service_requests",
+        null=True,
+        blank=True,
+    )
+    decline_reason = models.TextField(blank=True, default="")
+
     # SLA clock in working time, same meaning as on Incident.
     sla_due_at = models.DateTimeField(null=True, blank=True)
     sla_target_minutes = models.PositiveIntegerField(null=True, blank=True)
@@ -1058,6 +1119,9 @@ class TicketAuditEntry(models.Model):
     ACTION_REQUISITION_REJECTED = "REQUISITION_REJECTED"
     ACTION_SLA_ESCALATED = "SLA_ESCALATED"
     ACTION_TICKET_DELETED = "TICKET_DELETED"
+    ACTION_REQUEST_APPROVED = "REQUEST_APPROVED"
+    ACTION_REQUEST_DECLINED = "REQUEST_DECLINED"
+    ACTION_REQUEST_PROVIDED = "REQUEST_PROVIDED"
     ACTION_TICKET_RESTORED = "TICKET_RESTORED"
 
     incident = models.ForeignKey(
@@ -2093,3 +2157,416 @@ class TicketFeedback(models.Model):
 
     def __str__(self):
         return f"{self.ticket_number}: {self.rating}/5"
+
+
+class Resource(models.Model):
+    """Something a department keeps for the school to use: stock, a venue, a team.
+
+    One row is one kind of thing at one campus ("Classroom chairs, Kibuli"), so
+    the same kind of thing at two campuses is two resources. The units are
+    counted: ``total_quantity`` is what the department owns and
+    ``under_repair_quantity`` is the part of it out of use. What is out on loan
+    is worked out from the allocations, not stored here.
+    """
+
+    TYPE_FURNITURE = "FURNITURE"
+    TYPE_AV = "AV_EQUIPMENT"
+    TYPE_TEACHING = "TEACHING_AIDS"
+    TYPE_IT = "IT_EQUIPMENT"
+    TYPE_KITCHEN = "KITCHEN_EQUIPMENT"
+    TYPE_VEHICLE = "VEHICLE"
+    TYPE_VENUE = "VENUE"
+    TYPE_SERVICE = "SHARED_SERVICE"
+    TYPE_OTHER = "OTHER"
+    TYPE_CHOICES = (
+        (TYPE_FURNITURE, "Furniture"),
+        (TYPE_AV, "AV equipment"),
+        (TYPE_TEACHING, "Teaching aids"),
+        (TYPE_IT, "IT equipment"),
+        (TYPE_KITCHEN, "Kitchen equipment"),
+        (TYPE_VEHICLE, "Vehicle"),
+        (TYPE_VENUE, "Venue"),
+        (TYPE_SERVICE, "Shared service"),
+        (TYPE_OTHER, "Other"),
+    )
+
+    name = models.CharField(max_length=150)
+    resource_type = models.CharField(max_length=20, choices=TYPE_CHOICES)
+    department = models.ForeignKey(
+        Department, on_delete=models.PROTECT, related_name="resources"
+    )
+    campus = models.ForeignKey(
+        Campus, on_delete=models.PROTECT, related_name="resources"
+    )
+    # A venue or a team is booked for a time, not borrowed by the piece.
+    is_bookable = models.BooleanField(default=False)
+    total_quantity = models.PositiveIntegerField(default=0)
+    under_repair_quantity = models.PositiveIntegerField(default=0)
+    custodian = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="custodian_of_resources",
+        null=True,
+        blank=True,
+    )
+    storage_location = models.CharField(max_length=150, blank=True)
+    notes = models.TextField(blank=True)
+    # Setup time kept clear before and after a booking of a venue. Empty means
+    # "use the department's rule".
+    buffer_before_minutes = models.PositiveSmallIntegerField(null=True, blank=True)
+    buffer_after_minutes = models.PositiveSmallIntegerField(null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+    retired_at = models.DateTimeField(null=True, blank=True)
+    retired_reason = models.TextField(blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="resources_created",
+        null=True,
+        blank=True,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["department__name", "campus__name", "name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["department", "campus", "name"],
+                name="unique_resource_per_department_and_campus",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    under_repair_quantity__lte=models.F("total_quantity")
+                ),
+                name="resource_repair_within_total",
+            ),
+        ]
+
+    @property
+    def code(self):
+        return f"AST-{self.pk:03d}" if self.pk else ""
+
+    def __str__(self):
+        return f"{self.name} ({self.campus})"
+
+
+class ResourceAdjustment(models.Model):
+    """One entry in a resource's history: what changed, by whom, and why."""
+
+    KIND_REGISTERED = "REGISTERED"
+    KIND_ADDED = "ADDED"
+    KIND_REMOVED = "REMOVED"
+    KIND_REPAIR_STARTED = "REPAIR_STARTED"
+    KIND_REPAIR_DONE = "REPAIR_DONE"
+    KIND_LOST = "LOST"
+    KIND_DISPOSED = "DISPOSED"
+    KIND_CORRECTED = "CORRECTED"
+    KIND_EDITED = "EDITED"
+    KIND_RETIRED = "RETIRED"
+    KIND_RESTORED = "RESTORED"
+    KIND_CHOICES = (
+        (KIND_REGISTERED, "Registered"),
+        (KIND_ADDED, "Stock added"),
+        (KIND_REMOVED, "Stock removed"),
+        (KIND_REPAIR_STARTED, "Sent for repair"),
+        (KIND_REPAIR_DONE, "Back from repair"),
+        (KIND_LOST, "Lost"),
+        (KIND_DISPOSED, "Written off"),
+        (KIND_CORRECTED, "Count corrected"),
+        (KIND_EDITED, "Details edited"),
+        (KIND_RETIRED, "Retired"),
+        (KIND_RESTORED, "Restored"),
+    )
+
+    resource = models.ForeignKey(
+        Resource, on_delete=models.CASCADE, related_name="adjustments"
+    )
+    kind = models.CharField(max_length=20, choices=KIND_CHOICES)
+    # The units this entry is about (0 for a detail edit, a retirement, ...).
+    quantity = models.PositiveIntegerField(default=0)
+    total_after = models.PositiveIntegerField(default=0)
+    under_repair_after = models.PositiveIntegerField(default=0)
+    reason = models.TextField(blank=True)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="resource_adjustments",
+        null=True,
+        blank=True,
+    )
+    # Who acted, kept as text so the entry stays readable if the account changes.
+    actor_name = models.CharField(max_length=150, blank=True)
+    actor_role = models.CharField(max_length=30, blank=True)
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self):
+        return f"{self.resource_id}: {self.kind}"
+
+
+class ResourceAllocation(models.Model):
+    """Units of a resource set aside for, or out on loan to, a service request.
+
+    It starts Reserved when the request is approved, becomes Issued when the
+    item is handed over, and ends Returned (with the condition it came back
+    in) or Released (the request was declined before anything left). Reserved
+    and Issued allocations hold units, so the same units cannot be promised to
+    two requests for overlapping times.
+    """
+
+    STATUS_RESERVED = "RESERVED"
+    STATUS_ISSUED = "ISSUED"
+    STATUS_RETURNED = "RETURNED"
+    STATUS_RELEASED = "RELEASED"
+    STATUS_CHOICES = (
+        (STATUS_RESERVED, "Reserved"),
+        (STATUS_ISSUED, "Issued"),
+        (STATUS_RETURNED, "Returned"),
+        (STATUS_RELEASED, "Released"),
+    )
+    # The statuses that hold units.
+    HOLDING = (STATUS_RESERVED, STATUS_ISSUED)
+
+    CONDITION_GOOD = "GOOD"
+    CONDITION_DAMAGED = "DAMAGED"
+    CONDITION_LOST = "LOST"
+    CONDITION_CHOICES = (
+        (CONDITION_GOOD, "Good"),
+        (CONDITION_DAMAGED, "Damaged, needs repair"),
+        (CONDITION_LOST, "Lost"),
+    )
+
+    resource = models.ForeignKey(
+        Resource, on_delete=models.PROTECT, related_name="allocations"
+    )
+    service_request = models.ForeignKey(
+        ServiceRequest,
+        on_delete=models.SET_NULL,
+        related_name="allocations",
+        null=True,
+        blank=True,
+    )
+    # Kept as text so the loan stays readable if the request is ever removed.
+    ticket_number = models.CharField(max_length=50, blank=True)
+    quantity = models.PositiveIntegerField()
+    starts_at = models.DateTimeField()
+    # Open-ended when the request gave no return time.
+    ends_at = models.DateTimeField(null=True, blank=True)
+    status = models.CharField(
+        max_length=10, choices=STATUS_CHOICES, default=STATUS_RESERVED
+    )
+    reserved_at = models.DateTimeField(default=timezone.now)
+    reserved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="allocations_reserved",
+        null=True,
+        blank=True,
+    )
+    issued_at = models.DateTimeField(null=True, blank=True)
+    issued_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="allocations_issued",
+        null=True,
+        blank=True,
+    )
+    returned_at = models.DateTimeField(null=True, blank=True)
+    returned_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="allocations_returned",
+        null=True,
+        blank=True,
+    )
+    condition = models.CharField(
+        max_length=10, choices=CONDITION_CHOICES, blank=True
+    )
+    return_note = models.TextField(blank=True)
+    # What a booking of a venue is for, and who it is for. A booking made
+    # straight on the calendar has no request, so it carries its own title.
+    title = models.CharField(max_length=200, blank=True)
+    notes = models.TextField(blank=True)
+    # The setup time kept clear around this booking, as it was when it was made.
+    # Changing a rule later never moves a booking already confirmed.
+    buffer_before_minutes = models.PositiveSmallIntegerField(default=0)
+    buffer_after_minutes = models.PositiveSmallIntegerField(default=0)
+    # Who an item was issued to, when it was handed over without a request.
+    holder_name = models.CharField(max_length=150, blank=True)
+    holder_department = models.CharField(max_length=150, blank=True)
+    # Approved with fewer units free than asked for, by someone allowed to.
+    over_capacity = models.BooleanField(default=False)
+    override_reason = models.TextField(blank=True)
+    override_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="allocations_overridden",
+        null=True,
+        blank=True,
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-starts_at", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(quantity__gte=1),
+                name="allocation_has_at_least_one_unit",
+            ),
+        ]
+        indexes = [models.Index(fields=["resource", "status"])]
+
+    @property
+    def issue_code(self):
+        return f"ISS-{self.pk:04d}" if self.pk else ""
+
+    def __str__(self):
+        return f"{self.quantity} x {self.resource_id} for {self.ticket_number}"
+
+
+class SchedulingRule(models.Model):
+    """A department's default setup time around its bookings."""
+
+    department = models.OneToOneField(
+        Department, on_delete=models.CASCADE, related_name="scheduling_rule"
+    )
+    buffer_before_minutes = models.PositiveSmallIntegerField(default=30)
+    buffer_after_minutes = models.PositiveSmallIntegerField(default=30)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="scheduling_rules_changed",
+        null=True,
+        blank=True,
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.department}: {self.buffer_before_minutes}/{self.buffer_after_minutes} min"
+
+
+class WorkOrder(models.Model):
+    """A piece of maintenance or facilities work to assign, do and close.
+
+    It may come from an incident or a service request (``ticket_number``) or
+    stand alone, such as planned maintenance. It belongs to one department on
+    one campus and moves Open, In progress, Completed.
+    """
+
+    STATUS_OPEN = "OPEN"
+    STATUS_IN_PROGRESS = "IN_PROGRESS"
+    STATUS_COMPLETED = "COMPLETED"
+    STATUS_CHOICES = (
+        (STATUS_OPEN, "Open"),
+        (STATUS_IN_PROGRESS, "In progress"),
+        (STATUS_COMPLETED, "Completed"),
+    )
+
+    PRIORITY_LOW = "LOW"
+    PRIORITY_NORMAL = "NORMAL"
+    PRIORITY_HIGH = "HIGH"
+    PRIORITY_URGENT = "URGENT"
+    PRIORITY_CHOICES = (
+        (PRIORITY_LOW, "Low"),
+        (PRIORITY_NORMAL, "Normal"),
+        (PRIORITY_HIGH, "High"),
+        (PRIORITY_URGENT, "Urgent"),
+    )
+
+    title = models.CharField(max_length=200)
+    description = models.TextField(blank=True)
+    department = models.ForeignKey(
+        Department, on_delete=models.PROTECT, related_name="work_orders"
+    )
+    campus = models.ForeignKey(
+        Campus, on_delete=models.PROTECT, related_name="work_orders"
+    )
+    # Where the work is: "Primary Block", "Room P6".
+    location = models.CharField(max_length=150, blank=True)
+    priority = models.CharField(
+        max_length=10, choices=PRIORITY_CHOICES, default=PRIORITY_NORMAL
+    )
+    status = models.CharField(
+        max_length=12, choices=STATUS_CHOICES, default=STATUS_OPEN
+    )
+    assigned_to = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="work_orders_assigned",
+        null=True,
+        blank=True,
+    )
+    # Who does the work when they have no account, or who it was assigned to
+    # at the time. Shown on the card.
+    assignee_name = models.CharField(max_length=150, blank=True)
+    due_date = models.DateField(null=True, blank=True)
+    # The incident or service request this work comes from, if any.
+    ticket_number = models.CharField(max_length=50, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="work_orders_created",
+        null=True,
+        blank=True,
+    )
+    created_at = models.DateTimeField(default=timezone.now)
+    started_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    completed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="work_orders_completed",
+        null=True,
+        blank=True,
+    )
+    completion_note = models.TextField(blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [models.Index(fields=["department", "campus", "status"])]
+
+    @property
+    def code(self):
+        return f"WO-{self.pk:04d}" if self.pk else ""
+
+    def __str__(self):
+        return f"{self.code} {self.title}"
+
+
+class WorkOrderEvent(models.Model):
+    """One step in a work order's life: who did what, and when."""
+
+    KIND_CREATED = "CREATED"
+    KIND_ASSIGNED = "ASSIGNED"
+    KIND_EDITED = "EDITED"
+    KIND_STARTED = "STARTED"
+    KIND_COMPLETED = "COMPLETED"
+    KIND_CHOICES = (
+        (KIND_CREATED, "Created"),
+        (KIND_ASSIGNED, "Assigned"),
+        (KIND_EDITED, "Details edited"),
+        (KIND_STARTED, "Work started"),
+        (KIND_COMPLETED, "Completed"),
+    )
+
+    work_order = models.ForeignKey(
+        WorkOrder, on_delete=models.CASCADE, related_name="events"
+    )
+    kind = models.CharField(max_length=12, choices=KIND_CHOICES)
+    note = models.TextField(blank=True)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="work_order_events",
+        null=True,
+        blank=True,
+    )
+    actor_name = models.CharField(max_length=150, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]

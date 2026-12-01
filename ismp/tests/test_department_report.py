@@ -147,8 +147,11 @@ def test_report_returns_separate_incident_and_service_request_statistics(
         {"status": "IN_PROGRESS", "label": "In Progress", "count": 1},
         {"status": "PENDING", "label": "Pending", "count": 1},
         {"status": "PENDING_PARTS", "label": "Pending Parts", "count": 0},
+        
+        {"status": "REOPENED", "label": "Reopened", "count": 0},
         {"status": "RESOLVED", "label": "Resolved", "count": 0},
         {"status": "CLOSED", "label": "Closed", "count": 0},
+        
     ]
     assert response.data["incidents"]["by_category"] == [
         {"category": "Electrical", "count": 2},

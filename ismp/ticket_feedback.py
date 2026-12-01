@@ -26,20 +26,25 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp.campus_queue import ROLE_DEPARTMENT_HEAD
 from ismp.executive_report import (
     CanViewExecutiveReport,
     parse_period,
     report_role,
 )
-from ismp.models import Incident, ServiceRequest, TicketFeedback
-from ismp.campus_queue import ROLE_DEPARTMENT_HEAD
+from ismp.models import Incident, ServiceRequest, TicketAuditEntry, TicketFeedback
 from ismp.throttles import TrackVerifyThrottle
+from ismp.ticket_closure_info import closed_by, requester_reopen_count
+from ismp.ticket_events import announce_rating
 
 RATABLE_STATUSES = {"RESOLVED", "CLOSED"}
 MAX_COMMENT_LENGTH = 1000
 TOKEN_SALT = "ismp.ticket-feedback"
 TOKEN_MAX_AGE = timedelta(days=30)
 LOW_RATING = 2
+# From this rating up the person was satisfied, so the ticket may only be
+# closed. Enforced here as well as in the app.
+REOPEN_BLOCKED_FROM_RATING = 3
 
 
 # --------------------------------------------------------------------------
@@ -140,6 +145,28 @@ def _feedback_payload(feedback):
     }
 
 
+def saved_rating(ticket_number):
+    """The rating already given for a ticket number, or None."""
+    return (
+        TicketFeedback.objects.filter(ticket_number=ticket_number)
+        .values_list("rating", flat=True)
+        .first()
+    )
+
+
+def _can_change_rating(kind, ticket, feedback):
+    """True once the ticket was reopened and resolved again.
+
+    The first rating stays one-shot. After a reopen, the requester may update
+    it, so the score describes how it ended and not only the first attempt.
+    """
+    return (
+        feedback is not None
+        and ticket.status == "RESOLVED"
+        and requester_reopen_count(kind, ticket) >= 1
+    )
+
+
 def _ticket_payload(kind, ticket, feedback):
     ticket_number = ticket_number_of(kind, ticket)
     return {
@@ -147,20 +174,60 @@ def _ticket_payload(kind, ticket, feedback):
         "title": ticket_title_of(kind, ticket),
         "kind": kind,
         "status": ticket.status,
+        "closed_by": closed_by(kind, ticket),
         "department": ticket.department.name if ticket.department_id else "",
         "can_rate": feedback is None and ticket.status in RATABLE_STATUSES,
+        "can_change_rating": _can_change_rating(kind, ticket, feedback),
         "feedback": _feedback_payload(feedback),
     }
 
 
+def _change_feedback(kind, ticket, feedback, data):
+    """The requester changes their rating after a reopen. Returns ``(feedback, error)``."""
+    from ismp.audit import record_audit
+    if not _can_change_rating(kind, ticket, feedback):
+        return None, Response(
+            {"detail": "This ticket has already been rated."},
+            status=status.HTTP_409_CONFLICT,
+        )
+    old_rating = feedback.rating
+    new_rating = data["rating"]
+    new_comment = data.get("comment", "")
+    if new_rating == old_rating and new_comment == feedback.comment:
+        return feedback, None
+    with transaction.atomic():
+        feedback.rating = new_rating
+        feedback.comment = new_comment
+        # The rating now describes the fix that worked, so it moves to
+        # whoever holds the ticket.
+        feedback.resolver = ticket.assigned_to
+        feedback.save(update_fields=["rating", "comment", "resolver"])
+        if ticket.requester is not None:
+            record_audit(
+                kind,
+                ticket,
+                ticket.requester,
+                TicketAuditEntry.ACTION_FIELD_EDITED,
+                field="rating",
+                old_value=str(old_rating),
+                new_value=str(new_rating),
+                reason="The requester changed their rating after the reopen",
+            )
+    announce_rating(kind, ticket, feedback.rating, feedback.comment)
+    return feedback, None
+
+
 def _save_feedback(kind, ticket, data, channel, requester):
-    """Store the rating once. Returns ``(feedback, error_response)``."""
+    """Store the rating once, or update it after a reopen. Returns ``(feedback, error_response)``."""
     if ticket.status not in RATABLE_STATUSES:
         return None, Response(
             {"detail": "This ticket has not been resolved yet."},
             status=status.HTTP_409_CONFLICT,
         )
     number = ticket_number_of(kind, ticket)
+    existing = TicketFeedback.objects.filter(ticket_number=number).first()
+    if existing is not None:
+        return _change_feedback(kind, ticket, existing, data)
     try:
         with transaction.atomic():
             feedback = TicketFeedback.objects.create(
@@ -178,8 +245,8 @@ def _save_feedback(kind, ticket, data, channel, requester):
             {"detail": "This ticket has already been rated."},
             status=status.HTTP_409_CONFLICT,
         )
+    announce_rating(kind, ticket, feedback.rating, feedback.comment)
     return feedback, None
-
 
 def _may_read(user, ticket):
     return (
@@ -219,6 +286,11 @@ class TicketFeedbackView(APIView):
         # Only the requester may rate; everyone else just reads.
         payload["can_rate"] = (
             payload["can_rate"] and ticket.requester_id == request.user.pk
+        )
+
+        payload["can_change_rating"] = (
+            payload["can_change_rating"]
+            and ticket.requester_id == request.user.pk
         )
         return Response(payload)
 
@@ -388,4 +460,5 @@ __all__ = [
     "TicketFeedbackView",
     "feedback_link",
     "feedback_token",
+    "saved_rating",
 ]

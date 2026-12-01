@@ -29,7 +29,6 @@ from django.core.validators import validate_email
 from django.db import connection, transaction
 from django.template.loader import render_to_string
 
-from ismp.ticket_feedback import feedback_link
 from ismp.models import (
     Incident,
     RequesterEmailLog,
@@ -47,6 +46,7 @@ INCIDENT_STAGES = {
     "PENDING": "On hold",
     "PENDING_PARTS": "On hold",
     "RESOLVED": "Resolved",
+    "REOPENED": "Reopened",
     "CLOSED": "Closed",
 }
 SERVICE_STAGES = {
@@ -55,6 +55,7 @@ SERVICE_STAGES = {
     "PENDING_PARTS": "On hold",
     "PENDING_APPROVAL": "Pending approval",
     "RESOLVED": "Resolved",
+    "REOPENED": "Reopened",
     "CLOSED": "Closed",
 }
 STAGES = {"incident": INCIDENT_STAGES, "service": SERVICE_STAGES}
@@ -66,6 +67,7 @@ HEADINGS = {
     "On hold": "Your {noun} is on hold.",
     "Pending approval": "Your request needs approval.",
     "Resolved": "Your {noun} has been resolved.",
+    "Reopened": "Your {noun} has been reopened.",
     "Closed": "Your {noun} is closed.",
 }
 INTROS = {
@@ -83,6 +85,11 @@ INTROS = {
         "{Team} has marked your {noun} as resolved. If it is not fixed, "
         "open the ticket and reopen it. If we do not hear from you, it "
         "closes automatically 48 hours after it was resolved."
+    ),
+        "Reopened": (
+        "Thank you for telling us the problem is not fixed. Your {noun} "
+        "has been sent to the team lead, who will assign someone to it. "
+        "We will email you again when work starts."
     ),
     "Closed": "Your {noun} is now closed. Thank you for letting us know.",
 }
@@ -312,7 +319,10 @@ def notify_requester_status_change(kind, ticket, entry):
     ``kind`` is "incident" or "service", as in ``record_status_change``.
     """
     try:
-        if ticket.requester_id is None or not _status_emails_enabled():
+        if ticket.requester_id is None:
+            return  # a report made without signing in: the public emails cover it
+        if not _status_emails_enabled():
+            logger.info("Status emails are switched off (ISMP_STATUS_EMAILS).")
             return
         stages = STAGES[kind]
         stage = stages.get(entry.new_value)
@@ -337,10 +347,23 @@ def deliver_status(kind, ticket_id, entry_id):
     stage = STAGES[kind].get(entry.new_value)
     user = ticket.requester
     address = _recipient(user)
-    if stage is None or address is None or not _wants_ticket_updates(user):
+    ticket_number = _ticket_number(kind, ticket)
+    # Say why nobody was emailed, without writing the address down.
+    if stage is None:
+        return
+    if address is None:
+        logger.warning(
+            "No status email for %s: the requester has no usable email address.",
+            ticket_number,
+        )
+        return
+    if not _wants_ticket_updates(user):
+        logger.info(
+            "No status email for %s: the requester turned ticket updates off.",
+            ticket_number,
+        )
         return
 
-    ticket_number = _ticket_number(kind, ticket)
     log, created = RequesterEmailLog.objects.get_or_create(
         audit_entry=entry,
         defaults={
@@ -375,6 +398,9 @@ def deliver_status(kind, ticket_id, entry_id):
         "resolution": resolution,
     }
     if stage == "Resolved":
+        # Imported here because ticket_feedback itself announces ratings.
+        from ismp.ticket_feedback import feedback_link
+
         # The button asks the requester to confirm and rate the resolution.
         context["cta_url"] = feedback_link(ticket_number)
         context["cta_label"] = "Confirm your resolution"
@@ -403,3 +429,5 @@ def deliver_status(kind, ticket_id, entry_id):
         return
     log.sent = True
     log.save(update_fields=["sent"])
+    logger.info("Status email for %s was sent (%s).", ticket_number, stage)
+

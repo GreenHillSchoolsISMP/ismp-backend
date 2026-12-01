@@ -32,6 +32,7 @@ from ismp.campus_queue import (
 )
 from ismp.models import (
     Incident,
+    IncidentSlaEscalation,
     Notification,
     ServiceRequest,
     TicketAuditEntry,
@@ -48,8 +49,8 @@ from ismp.ticket_status import (
     notify_requester,
 )
 
-# Widen this set if supervisors or administrators should claim tickets too.
-ASSIGN_ROLES = {ROLE_OFFICER}
+# Who can claim an unassigned ticket or accept one that was assigned to them.
+ASSIGN_ROLES = {ROLE_OFFICER, ROLE_SUPERVISOR, ROLE_ADMINISTRATOR}
 
 # Statuses that nobody can claim or accept a ticket in.
 UNASSIGNABLE_STATUSES = {
@@ -58,12 +59,24 @@ UNASSIGNABLE_STATUSES = {
     "PENDING_APPROVAL": "This request is still waiting for approval.",
 }
 
+
+# A reopened ticket is assigned by a supervisor, never claimed by an officer.
+REOPENED_STATUS = "REOPENED"
+REOPENED_SELF_ASSIGN_MESSAGE = (
+    "This ticket was reopened. A supervisor will assign it."
+)
+REOPENED_SAME_PERSON_MESSAGE = (
+    "You resolved this ticket last, so it needs someone else. "
+    "Assign it to another officer or escalate it."
+)
+
 # Tickets in these statuses have not been started. Claiming or accepting one
 # moves it to In Progress. Waiting statuses (Pending, Pending Parts) and
 # tickets already In Progress keep the status they have.
 STARTED_STATUS = "IN_PROGRESS"
 INCIDENT_REASSIGNABLE_STATUSES = {
     "OPEN",
+    "REOPENED",
     "IN_PROGRESS",
     "PENDING",
     "PENDING_PARTS",
@@ -71,6 +84,7 @@ INCIDENT_REASSIGNABLE_STATUSES = {
 SERVICE_REASSIGNABLE_STATUSES = {
     "SUBMITTED",
     "OPEN",
+    "REOPENED",
     "IN_PROGRESS",
     "PENDING_PARTS",
 }
@@ -87,7 +101,10 @@ ACTIVE_WORKLOAD_STATUSES = {
 MAX_REASSIGNMENT_REASON_LENGTH = 2000
 
 class CanAssignTickets(BasePermission):
-    message = "Only a Campus Action Officer can assign or accept tickets."
+    message = (
+        "Only a Campus Action Officer, Department Supervisor or "
+        "Administrator can assign or accept tickets."
+    )
 
     def has_permission(self, request, view):
         scope = get_queue_scope(request.user)
@@ -96,6 +113,30 @@ class CanAssignTickets(BasePermission):
 
 REASSIGN_ROLES = {ROLE_SUPERVISOR, ROLE_DEPARTMENT_HEAD, ROLE_ADMINISTRATOR}
 
+def last_resolver(kind, ticket):
+    """The person who last marked this ticket Resolved, or None if unknown."""
+    owner = (
+        {"incident": ticket}
+        if kind == KIND_INCIDENT
+        else {"service_request": ticket}
+    )
+    entry = (
+        TicketAuditEntry.objects.filter(
+            **owner,
+            action=TicketAuditEntry.ACTION_STATUS_CHANGED,
+            new_value="RESOLVED",
+            actor__isnull=False,
+        )
+        .select_related("actor")
+        .order_by("-created_at", "-id")
+        .first()
+    )
+    return entry.actor if entry else None
+
+
+def last_resolver_name(kind, ticket):
+    person = last_resolver(kind, ticket)
+    return _display_name(person) if person is not None else ""
 
 class CanReassignTickets(BasePermission):
     message = (
@@ -207,6 +248,18 @@ class ReassignTicketSerializer(serializers.Serializer):
         return value
 
 
+def is_escalated(kind, ticket):
+    """True while an incident has an open SLA escalation in its current episode.
+
+    Only incidents are escalated, so a service request never is.
+    """
+    if kind != KIND_INCIDENT:
+        return False
+    return IncidentSlaEscalation.objects.filter(
+        incident_id=ticket.pk, episode=ticket.sla_escalation_episode
+    ).exists()
+
+
 class ReassignTicketBaseView(TicketAssignmentBaseView):
     permission_classes = [ISMPBearerRequired, CanReassignTickets]
 
@@ -215,15 +268,31 @@ class ReassignTicketBaseView(TicketAssignmentBaseView):
         return find_ticket(ticket_number.strip(), scope)
 
     @staticmethod
-    def _eligible_profiles(ticket):
-        return UserProfile.objects.filter(
-            role=ROLE_OFFICER,
-            campus_id=ticket.campus_id,
-            department_id=ticket.department_id,
-            user__is_active=True,
-        ).select_related("user")
+    def _eligible_profiles(ticket, actor_role=None, kind=None):
+        """The officers this ticket can be given to.
 
-
+        Normally those of the ticket's own campus and department. An
+        Administrator moving an escalated ticket may pick any officer. A
+        reopened ticket never goes back to the officer who resolved it last.
+        """
+        officers = UserProfile.objects.filter(
+            role=ROLE_OFFICER, user__is_active=True
+        ).select_related("user", "campus", "department")
+        if not (
+            actor_role == ROLE_ADMINISTRATOR
+            and kind is not None
+            and is_escalated(kind, ticket)
+        ):
+            officers = officers.filter(
+                campus_id=ticket.campus_id,
+                department_id=ticket.department_id,
+            )
+        if kind is not None and ticket.status == REOPENED_STATUS:
+            resolver = last_resolver(kind, ticket)
+            if resolver is not None:
+                officers = officers.exclude(user_id=resolver.pk)
+        return officers
+    
 class EligibleTechniciansView(ReassignTicketBaseView):
     @extend_schema(
         tags=["Tickets"],
@@ -244,7 +313,9 @@ class EligibleTechniciansView(ReassignTicketBaseView):
         if found is None:
             return self._not_found()
         kind, ticket = found
-        profiles = self._eligible_profiles(ticket)
+        profiles = self._eligible_profiles(
+            ticket, get_queue_scope(request.user)[0].role, kind
+        )
         technician_ids = list(
             profiles.values_list("user_id", flat=True)
         )
@@ -276,6 +347,12 @@ class EligibleTechniciansView(ReassignTicketBaseView):
         return Response(
             {
                 "ticket_number": _ticket_number(kind, ticket),
+                "reopened": ticket.status == REOPENED_STATUS,
+                "last_handled_by": (
+                    last_resolver_name(kind, ticket)
+                    if ticket.status == REOPENED_STATUS
+                    else ""
+                ),
                 "technicians": [
                     {
                         "technician_id": profile.user_id,
@@ -286,6 +363,10 @@ class EligibleTechniciansView(ReassignTicketBaseView):
                         "active_ticket_count": (
                             incident_counts.get(profile.user_id, 0)
                             + service_counts.get(profile.user_id, 0)
+                        ),
+                        "campus": profile.campus.name if profile.campus else "",
+                        "department": (
+                            profile.department.name if profile.department else ""
                         ),
                     }
                     for profile in profiles
@@ -322,22 +403,42 @@ class ReassignTicketView(ReassignTicketBaseView):
         kind, ticket = found
 
         role = get_queue_scope(request.user)[0].role
-        if role == ROLE_ADMINISTRATOR and ticket.assigned_to_id is not None:
+        if (
+            role == ROLE_ADMINISTRATOR
+            and ticket.assigned_to_id is not None
+            and not is_escalated(kind, ticket)
+        ):
             return Response(
                 {
                     "detail": (
-                        "Administrators can only assign tickets that have "
-                        "no assignee. Ask a supervisor to reassign this one."
+                        "Administrators can reassign a ticket that has an "
+                        "assignee only when it is escalated. Ask a "
+                        "supervisor to reassign this one."
                     )
                 },
                 status=status.HTTP_403_FORBIDDEN,
             )
-        
+
         serializer = ReassignTicketSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         technician_id = serializer.validated_data["technician_id"]
         reason = serializer.validated_data["reason"]
-        new_assignee = self._eligible_profiles(ticket).filter(
+        resolver = last_resolver(kind, ticket)
+        if (
+            ticket.status == REOPENED_STATUS
+            and resolver is not None
+            and resolver.pk == technician_id
+        ):
+            return Response(
+                {
+                    "technician_id": [
+                        ("This officer resolved the ticket last. "
+                        "Choose someone else.")
+                    ]
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        new_assignee = self._eligible_profiles(ticket, role, kind).filter(
             user_id=technician_id
         ).first()
         if new_assignee is None:
@@ -472,6 +573,12 @@ class SelfAssignTicketView(TicketAssignmentBaseView):
         if found is None:
             return self._not_found()
         kind, ticket = found
+        role = get_queue_scope(request.user)[0].role
+        resolver = last_resolver(kind, ticket)
+        may_take_reopened = role == ROLE_SUPERVISOR and (
+            resolver is None or resolver.pk != request.user.pk
+        )
+        reopened_blocked = set() if may_take_reopened else {REOPENED_STATUS}
 
         now = timezone.now()
         previous_assignee = ticket.assigned_to
@@ -489,6 +596,7 @@ class SelfAssignTicketView(TicketAssignmentBaseView):
                     pk=ticket.pk,
                 )
                 .exclude(status__in=UNASSIGNABLE_STATUSES)
+                .exclude(status__in=reopened_blocked)
                 .update(
                     assigned_to=request.user,
                     accepted_at=now,
@@ -552,6 +660,12 @@ class SelfAssignTicketView(TicketAssignmentBaseView):
             ticket.refresh_from_db()
             if ticket.status in UNASSIGNABLE_STATUSES:
                 return _conflict(UNASSIGNABLE_STATUSES[ticket.status])
+            if ticket.status == REOPENED_STATUS and not may_take_reopened:
+                return _conflict(
+                    REOPENED_SAME_PERSON_MESSAGE
+                    if role == ROLE_SUPERVISOR
+                    else REOPENED_SELF_ASSIGN_MESSAGE
+                )
             if ticket.assigned_to_id == request.user.pk:
                 return _conflict("This ticket is already assigned to you.")
             return _conflict("This ticket is already assigned to someone else.")

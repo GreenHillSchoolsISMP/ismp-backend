@@ -48,6 +48,10 @@ MESSAGES = {
         "Your report is on hold while parts are being sourced.",
     ),
     "RESOLVED": ("Resolved", "Your report has been resolved kindly confirm your satisfaction."),
+    "REOPENED": (
+        "Reopened",
+        "Your report has been reopened and sent to the Head of the service team.",
+    ),
     "CLOSED": ("Closed", "Your report has been closed."),
 }
 
@@ -92,6 +96,17 @@ STYLES = {
         "note": (
             "Please check that the problem is fixed. You can open the "
             "tracker at any time to see where your report stands."
+        ),
+    },
+    "REOPENED": {
+        "heading": "Your report has been reopened",
+        "accent": "#b26a00",
+        "pill_bg": "#fff1d6",
+        "pill_color": "#8a5200",
+        "note": (
+            "Thank you for telling us the problem is not fixed. Head of the service team "
+            " has been told and will assign someone. We will email you "
+            "again when it is picked up."
         ),
     },
     "CLOSED": {

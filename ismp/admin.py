@@ -42,6 +42,8 @@ from ismp.models import (
     UserProfile,
     UserSession,
 )
+from ismp.ticket_closure import mark_closed
+from ismp.ticket_closure_info import CLOSED
 from ismp.ticket_status import KIND_INCIDENT, notify_requester
 
 
@@ -263,6 +265,13 @@ class IncidentAdmin(admin.ModelAdmin):
                         obj.sla_escalation_episode,
                         previous.sla_escalation_episode + 1,
                     )
+
+            # Closing goes through the shared writer, so the status and
+            # closed_at are always written together, whatever closed it.
+            if obj.status == CLOSED and (
+                previous is None or previous.status != CLOSED
+            ):
+                mark_closed(obj, now=now)
 
             super().save_model(request, obj, form, change)
             if change:

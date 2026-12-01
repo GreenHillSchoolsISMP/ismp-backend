@@ -106,6 +106,67 @@ class EnforcedIdentityTests(TestCase):
         )
 
     @patch("ismp.oidc_auth.requests.get")
+    def test_the_current_system_name_grants_access(self, mock_get):
+        mock_get.return_value = _fake_userinfo(
+            self._claims(authorized_systems=["EID", "PMS", "ISMP"])
+        )
+
+        user, _token = self.auth.authenticate(self._request())
+
+        self.assertEqual(user.email, "allowed@greenhillacademy.ac.ug")
+
+    @patch("ismp.oidc_auth.requests.get")
+    def test_the_old_system_name_still_grants_access(self, mock_get):
+        mock_get.return_value = _fake_userinfo(
+            self._claims(authorized_systems=["Incident Service Management"])
+        )
+
+        user, _token = self.auth.authenticate(self._request())
+
+        self.assertEqual(user.email, "allowed@greenhillacademy.ac.ug")
+
+    @patch("ismp.oidc_auth.requests.get")
+    def test_the_system_name_is_compared_trimmed_and_case_insensitively(
+        self, mock_get
+    ):
+        mock_get.return_value = _fake_userinfo(
+            self._claims(authorized_systems=["EID", " ismp "])
+        )
+
+        user, _token = self.auth.authenticate(self._request())
+
+        self.assertEqual(user.email, "allowed@greenhillacademy.ac.ug")
+
+    @patch("ismp.oidc_auth.requests.get")
+    def test_another_system_alone_is_refused(self, mock_get):
+        mock_get.return_value = _fake_userinfo(
+            self._claims(authorized_systems=["EID"])
+        )
+
+        with self.assertRaisesMessage(
+            exceptions.PermissionDenied, "You don't have access to ISMP."
+        ):
+            self.auth.authenticate(self._request())
+
+        self.assertFalse(
+            get_user_model()
+            .objects.filter(email="allowed@greenhillacademy.ac.ug")
+            .exists()
+        )
+
+    @override_settings(ISMP_AUTH_SYSTEM_NAMES=["ISMP"])
+    @patch("ismp.oidc_auth.requests.get")
+    def test_a_name_left_out_of_the_setting_is_refused(self, mock_get):
+        mock_get.return_value = _fake_userinfo(
+            self._claims(authorized_systems=["Incident Service Management"])
+        )
+
+        with self.assertRaisesMessage(
+            exceptions.PermissionDenied, "You don't have access to ISMP."
+        ):
+            self.auth.authenticate(self._request())
+
+    @patch("ismp.oidc_auth.requests.get")
     def test_requires_an_auth_subject(self, mock_get):
         mock_get.return_value = _fake_userinfo(self._claims(sub=""))
 

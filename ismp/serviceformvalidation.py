@@ -209,8 +209,26 @@ def _validate_number(field, label, value):
     return errors
 
 
+# Every dropdown and tick-list question also offers "Other", so a person whose
+# answer is not listed can type their own. The form sends it as "Other: <text>".
+OTHER_PREFIX = "Other: "
+OTHER_MAX_LENGTH = 200
+
+
+def is_other_answer(value):
+    """True for a typed "Other: ..." answer with some text after the prefix."""
+    return (
+        isinstance(value, str)
+        and value.startswith(OTHER_PREFIX)
+        and 0 < len(value[len(OTHER_PREFIX):].strip()) <= OTHER_MAX_LENGTH
+    )
+
+
 def _validate_select(field, label, value):
     options = option_values(field)
+
+    if is_other_answer(value):
+        return []
 
     if options and value not in options:
         allowed = ", ".join(str(option) for option in options)
@@ -228,7 +246,9 @@ def _validate_multi_select(field, label, value):
 
     if options:
         invalid = [
-            item for item in value if item not in options
+            item
+            for item in value
+            if item not in options and not is_other_answer(item)
         ]
 
         if invalid:
@@ -330,5 +350,152 @@ def collect_service_detail_errors(service, service_details):
                     key,
                     "This field is not part of the selected service form.",
                 )
+
+    return errors
+
+
+# ---------------------------------------------------------------------------
+# The definition itself: what an administrator may save as a service's form.
+# ---------------------------------------------------------------------------
+
+MAX_FORM_FIELDS = 30
+MAX_LABEL_LENGTH = 200
+MAX_KEY_LENGTH = 80
+
+ALL_FIELD_TYPES = (
+    TEXT_TYPES
+    | NUMBER_TYPES
+    | DATE_TYPES
+    | BOOLEAN_TYPES
+    | SELECT_TYPES
+    | MULTI_SELECT_TYPES
+    | FILE_TYPES
+)
+
+
+def _is_valid_key(key):
+    return (
+        0 < len(key) <= MAX_KEY_LENGTH
+        and all(char.isalnum() or char in "_-" for char in key)
+    )
+
+
+def _option_problem(field):
+    """Say what is wrong with a choice list, or return None."""
+    options = field.get("options")
+
+    if not isinstance(options, list) or not options:
+        return "needs at least one choice."
+
+    seen = set()
+
+    for option in options:
+        if isinstance(option, dict):
+            value = option.get("value", option.get("key"))
+        else:
+            value = option
+
+        if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+            return "has a choice that is not text or a number."
+
+        if isinstance(value, str) and not value.strip():
+            return "has an empty choice."
+
+        if value in seen:
+            return f"lists the choice {value!r} twice."
+
+        seen.add(value)
+
+    return None
+
+
+def collect_form_definition_errors(fields):
+    """Return a list of messages for a service form definition.
+
+    An empty list means the definition can be saved: a list of questions, each
+    with a unique key, a label, a known type and, for choices, a choice list.
+    Extra properties are allowed, so existing catalogue data keeps working.
+    """
+    if fields is None or fields == []:
+        return []
+
+    if not isinstance(fields, list):
+        return ["The form must be a list of questions."]
+
+    if len(fields) > MAX_FORM_FIELDS:
+        return [f"A form can have at most {MAX_FORM_FIELDS} questions."]
+
+    errors = []
+    seen_keys = set()
+
+    for position, field in enumerate(fields, start=1):
+        if not isinstance(field, dict):
+            errors.append(f"Question {position} must be an object.")
+            continue
+
+        key = field_key(field)
+        label = field.get("label")
+        name = label.strip() if isinstance(label, str) and label.strip() else None
+        where = f"Question {position}" + (f" ({name})" if name else "")
+
+        if key is None or not _is_valid_key(key):
+            errors.append(
+                f"{where} needs a key of letters, numbers, - or _ "
+                f"(up to {MAX_KEY_LENGTH} characters)."
+            )
+        elif key in seen_keys:
+            errors.append(f"{where} repeats the key {key!r}.")
+        else:
+            seen_keys.add(key)
+
+        if name is None:
+            errors.append(f"{where} needs a label.")
+        elif len(name) > MAX_LABEL_LENGTH:
+            errors.append(
+                f"{where} has a label over {MAX_LABEL_LENGTH} characters."
+            )
+
+        field_type = field.get("type", "text")
+
+        if not isinstance(field_type, str) or (
+            field_type.strip().lower() not in ALL_FIELD_TYPES
+        ):
+            errors.append(f"{where} has an unknown type {field_type!r}.")
+            continue
+
+        field_type = field_type.strip().lower()
+
+        if "required" in field and not isinstance(field["required"], bool):
+            errors.append(f"{where} needs required to be true or false.")
+
+        placeholder = field.get("placeholder")
+
+        if placeholder is not None and (
+            not isinstance(placeholder, str) or len(placeholder) > 200
+        ):
+            errors.append(f"{where} has a hint that is not text up to 200 characters.")
+
+        if field_type in SELECT_TYPES | MULTI_SELECT_TYPES:
+            problem = _option_problem(field)
+
+            if problem:
+                errors.append(f"{where} {problem}")
+
+        if field_type in NUMBER_TYPES:
+            bounds = []
+
+            for bound in ("min", "max"):
+                value = field.get(bound)
+
+                if value is None:
+                    continue
+
+                try:
+                    bounds.append(_as_number(value))
+                except (InvalidOperation, ValueError):
+                    errors.append(f"{where} has a {bound} that is not a number.")
+
+            if len(bounds) == 2 and bounds[0] > bounds[1]:
+                errors.append(f"{where} has a minimum above its maximum.")
 
     return errors

@@ -62,12 +62,46 @@ class RoleMappingTests(SimpleTestCase):
             self.assertEqual(role_from_claims(claims), DEFAULT_ROLE, claims)
 
     def test_an_unknown_code_is_staff_and_never_administrator(self):
-        for raw in ("ismp.principal", "administrator", "Administrator", "ismp."):
+        for raw in ("ismp.principal", "ismp.", "eid.administrator", "pms.staff"):
             self.assertEqual(role_from_claims({"roles": [raw]}), "Staff", raw)
 
-    def test_the_role_claim_is_read_when_it_carries_a_code(self):
+    def test_the_role_claim_is_read_whichever_way_it_names_a_role(self):
         self.assertEqual(role_from_claims({"role": "ismp.teacher"}), "Teacher")
-        self.assertEqual(role_from_claims({"role": "Teacher"}), "Staff")
+        self.assertEqual(role_from_claims({"role": "Teacher"}), "Teacher")
+
+    def test_a_role_name_is_read_like_a_code(self):
+        self.assertEqual(
+            role_from_claims({"roles": ["Administrator"]}), "Administrator"
+        )
+        self.assertEqual(role_from_claims({"roles": ["Staff"]}), "Staff")
+        self.assertEqual(
+            role_from_claims({"roles": ["campus action officer"]}),
+            "Campus Action Officer",
+        )
+
+    def test_the_old_system_name_prefix_is_still_understood(self):
+        self.assertEqual(
+            role_from_claims(
+                {"roles": ["incident_service_management.administrator"]}
+            ),
+            "Administrator",
+        )
+        self.assertEqual(
+            role_from_claims({"roles": ["INCIDENT_SERVICE_MANAGEMENT.STAFF"]}),
+            "Staff",
+        )
+
+    @override_settings(ISMP_AUTH_SYSTEM_NAMES=["ISMP"])
+    def test_the_accepted_system_names_come_from_the_setting(self):
+        self.assertEqual(
+            role_from_claims({"roles": ["ismp.administrator"]}), "Administrator"
+        )
+        self.assertEqual(
+            role_from_claims(
+                {"roles": ["incident_service_management.administrator"]}
+            ),
+            "Staff",
+        )
 
     def test_case_and_spacing_are_forgiven(self):
         self.assertEqual(role_from_claims({"roles": [" ISMP.Teacher "]}), "Teacher")
@@ -181,6 +215,20 @@ class SignInRoleSyncTests(TestCase):
         self.assertEqual(profile.campus_id, campus.pk)
         self.assertEqual(profile.department_id, department.pk)
         self.assertEqual(profile.bio, "Kept bio")
+
+    def test_an_administrator_role_name_from_auth_becomes_administrator(self):
+        user = self._sign_in(
+            roles=["Administrator"], authorized_systems=["EID", "PMS", "ISMP"]
+        )
+
+        self.assertEqual(user.profile.role, "Administrator")
+
+    def test_a_staff_role_name_from_auth_becomes_staff(self):
+        user = self._sign_in(
+            roles=["Staff"], authorized_systems=["EID", "PMS", "ISMP"]
+        )
+
+        self.assertEqual(user.profile.role, "Staff")
 
     def test_the_administrator_code_unlocks_the_admin_permission(self):
         user = self._sign_in(roles=["ismp.administrator"])

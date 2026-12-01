@@ -20,13 +20,27 @@ from ismp.models import (
     ServiceRequest,
     UserProfile,
 )
+from ismp.reopen_routing import (
+    next_tier_recipients,
+    record_reopen_escalation,
+    reopen_recipients,
+    resolver_tier,
+)
 from ismp.sla_clock import transition_clock
 from ismp.sla_service import transition_service_clock
 from ismp.throttles import TrackVerifyThrottle
-from ismp.ticket_closure import close_ticket
+from ismp.ticket_closure import already_closed_payload, close_ticket
 from ismp.ticket_closure_info import (
     ACTION_REQUESTER_REOPENED,
+    CLOSED,
     RESOLVED,
+    requester_reopen_count,
+)
+from ismp.ticket_events import announce_reopened, reopen_message
+from ismp.ticket_feedback import (
+    REOPEN_BLOCKED_FROM_RATING,
+    saved_rating,
+    ticket_number_from_token,
 )
 from ismp.ticket_status import KIND_INCIDENT, KIND_SERVICE, UPDATED_FIELD
 from ismp.tracking import (
@@ -35,6 +49,13 @@ from ismp.tracking import (
 )
 
 MAX_REOPEN_REASON_LENGTH = 1000
+
+REOPENED = "REOPENED"
+MAX_REQUESTER_REOPENS = 2
+REOPEN_LIMIT_MESSAGE = (
+    "This ticket has been reopened twice. Please report a new issue, "
+    "or contact the service team."
+)
 
 
 class RequesterActionSerializer(serializers.Serializer):
@@ -157,12 +178,21 @@ def _reopening_recipients(ticket, actor):
     ]
 
 
-def _notify_reopening(kind, ticket, actor, reason):
+def _notify_reopening(
+    kind, ticket, actor, reason, recipients=None, previous_holder=None
+):
     number = _ticket_number(kind, ticket)
     title = ticket.title if kind == KIND_INCIDENT else ticket.title or ticket.category
-    for recipient in _reopening_recipients(ticket, actor):
-        create_reopen_notification(recipient, number, title, reason)
-
+    if recipients is None:
+        recipients = _reopening_recipients(ticket, actor)
+    for recipient in recipients:
+        headline, detail = reopen_message(
+            kind, ticket, reason, recipient, previous_holder
+        )
+        create_reopen_notification(
+            recipient, number, title, reason, headline=headline, detail=detail
+        )
+    announce_reopened(kind, ticket, actor, recipients, reason, previous_holder)
 
 class RequesterTicketActionView(APIView):
     permission_classes = [AllowAny]
@@ -178,38 +208,53 @@ class RequesterTicketActionView(APIView):
             403: OpenApiResponse(description="Requester verification failed."),
             404: OpenApiResponse(description="Ticket not found."),
             409: OpenApiResponse(
-                description="The ticket is not awaiting requester confirmation."
+                description=(
+                    "The ticket is not awaiting requester confirmation. "
+                    "Confirming a closed ticket answers with code "
+                    "ticket_already_closed."
+                )
             ),
         },
     )
     def post(self, request, ticket_number):
+        return self.handle(request, ticket_number)
+
+    def authorize(self, request, kind, ticket, proof):
+        return _authorize_requester(request, kind, ticket, proof)
+
+    def ticket_not_found(self, request):
+        if request.user.is_authenticated:
+            return Response(
+                {"detail": "Ticket not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        return Response(
+            TRACK_FAILED,
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    def refuse_not_awaiting(self, kind, ticket):
+        """409 for a ticket this action cannot run on."""
+        return Response(
+            {"detail": "The ticket is not awaiting confirmation."},
+            status=status.HTTP_409_CONFLICT,
+        )
+
+    def handle(self, request, ticket_number):
         serializer = self.serializer_class(data=request.data)
         serializer.is_valid(raise_exception=True)
         proof = serializer.validated_data.get("proof", "")
         with transaction.atomic():
             found = _find_locked_ticket(ticket_number)
             if found is None:
-                if request.user.is_authenticated:
-                    return Response(
-                        {"detail": "Ticket not found."},
-                        status=status.HTTP_404_NOT_FOUND,
-                    )
-                return Response(
-                    TRACK_FAILED,
-                    status=status.HTTP_403_FORBIDDEN,
-                )
+                return self.ticket_not_found(request)
             kind, ticket = found
-            actor, error = _authorize_requester(
-                request, kind, ticket, proof
-            )
+            actor, error = self.authorize(request, kind, ticket, proof)
             if error is not None:
                 return error
 
             if ticket.status != RESOLVED or ticket.resolved_at is None:
-                return Response(
-                    {"detail": "The ticket is not awaiting confirmation."},
-                    status=status.HTTP_409_CONFLICT,
-                )
+                return self.refuse_not_awaiting(kind, ticket)
             return self.perform_action(
                 request,
                 kind,
@@ -223,6 +268,19 @@ class RequesterTicketActionView(APIView):
 
 
 class RequesterTicketConfirmView(RequesterTicketActionView):
+    def refuse_not_awaiting(self, kind, ticket):
+        """Refuse a confirmation of a ticket that is already closed.
+
+        Both confirm paths, signed in and email link, come through here, so
+        the answer is written once.
+        """
+        if ticket.status == CLOSED:
+            return Response(
+                already_closed_payload(kind, ticket),
+                status=status.HTTP_409_CONFLICT,
+            )
+        return super().refuse_not_awaiting(kind, ticket)
+
     @extend_schema(
         operation_id="confirm_resolved_ticket",
         summary="Confirm that a ticket has been resolved",
@@ -240,10 +298,8 @@ class RequesterTicketConfirmView(RequesterTicketActionView):
             requester_confirmed=True,
         )
         if closed is None:
-            return Response(
-                {"detail": "The ticket is no longer awaiting confirmation."},
-                status=status.HTTP_409_CONFLICT,
-            )
+            ticket.refresh_from_db(fields=["status"])
+            return self.refuse_not_awaiting(kind, ticket)
         return Response(
             {
                 "ticket_number": _ticket_number(kind, closed),
@@ -267,27 +323,46 @@ class RequesterTicketReopenView(RequesterTicketActionView):
 
     def perform_action(self, request, kind, ticket, actor, data):
         reason = data["reason"]
+        number = _ticket_number(kind, ticket)
+        rating = saved_rating(number)
+        if rating is not None and rating >= REOPEN_BLOCKED_FROM_RATING:
+            return Response(
+                {
+                    "detail": (
+                        f"This ticket was rated {rating} out of 5, "
+                        "so it can only be closed."
+                    )
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        audit_kind = "incident" if kind == KIND_INCIDENT else "service"
+        if requester_reopen_count(audit_kind, ticket) >= MAX_REQUESTER_REOPENS:
+            return Response(
+                {"detail": REOPEN_LIMIT_MESSAGE},
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        previous_holder = ticket.assigned_to
+        resolved_at_tier = resolver_tier(ticket)
+
         now = timezone.now()
         clock_updates = (
-            transition_clock(ticket, RESOLVED, "IN_PROGRESS", now)
+            transition_clock(ticket, RESOLVED, REOPENED, now)
             if kind == KIND_INCIDENT
-            else transition_service_clock(
-                ticket, RESOLVED, "IN_PROGRESS", now
-            )
+            else transition_service_clock(ticket, RESOLVED, REOPENED, now)
         )
         updates = {
-            "status": "IN_PROGRESS",
+            "status": REOPENED,
             UPDATED_FIELD[kind]: now,
+            "assigned_to": None,
+            "accepted_at": None,
+            "auto_assigned": False,
             **clock_updates,
         }
         if kind == KIND_INCIDENT:
             updates.update(
-                unpicked_since=(
-                    now
-                    if ticket.assigned_to_id is None
-                    or ticket.accepted_at is None
-                    else None
-                ),
+                unpicked_since=now,
                 unpicked_episode=F("unpicked_episode") + 1,
                 sla_breach_at=None,
                 sla_escalation_episode=F("sla_escalation_episode") + 1,
@@ -305,26 +380,24 @@ class RequesterTicketReopenView(RequesterTicketActionView):
             )
         ticket.refresh_from_db()
 
-        record_status_change(
-            "incident" if kind == KIND_INCIDENT else "service",
-            ticket,
-            actor,
-            RESOLVED,
-            "IN_PROGRESS",
-            now,
-        )
+        record_status_change(audit_kind, ticket, actor, RESOLVED, REOPENED, now)
         record_audit(
-            "incident" if kind == KIND_INCIDENT else "service",
+            audit_kind,
             ticket,
             actor,
             ACTION_REQUESTER_REOPENED,
             field="status",
             old_value=RESOLVED,
-            new_value="IN_PROGRESS",
+            new_value=REOPENED,
             reason=reason,
             created_at=now,
         )
-        _notify_reopening(kind, ticket, actor, reason)
+
+        tier, tier_users = next_tier_recipients(ticket, resolved_at_tier)
+        if kind == KIND_INCIDENT:
+            record_reopen_escalation(ticket, tier, actor, reason, previous_holder)
+        recipients = reopen_recipients(ticket, tier_users, previous_holder)
+        _notify_reopening(kind, ticket, actor, reason, recipients, previous_holder)
         return Response(
             {
                 "ticket_number": _ticket_number(kind, ticket),
@@ -333,3 +406,55 @@ class RequesterTicketReopenView(RequesterTicketActionView):
                 "resolved_at": ticket.resolved_at,
             }
         )
+
+
+class FeedbackLinkActionView(RequesterTicketActionView):
+    """Close or reopen from the link in the resolved email.
+
+    The token is signed, names one ticket and expires, so holding the link is
+    the proof: no sign-in and no ticket proof are asked for. This is what lets
+    a public reporter with no account confirm or reopen their ticket.
+    """
+
+    LINK_NOT_FOUND = {"detail": "This feedback link is not valid or has expired."}
+
+    def post(self, request, token):
+        number = ticket_number_from_token(token)
+        if number is None:
+            return Response(
+                self.LINK_NOT_FOUND, status=status.HTTP_404_NOT_FOUND
+            )
+        return self.handle(request, number)
+
+    def authorize(self, request, kind, ticket, proof):
+        # Somebody holding the emailed link may act even without an account.
+        actor = request.user if request.user.is_authenticated else None
+        if actor is not None and ticket.requester_id != actor.pk:
+            # Do not credit the action to a signed-in bystander.
+            actor = None
+        return actor, None
+
+    def ticket_not_found(self, request):
+        return Response(self.LINK_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
+
+
+class FeedbackLinkConfirmView(FeedbackLinkActionView, RequesterTicketConfirmView):
+    @extend_schema(
+        operation_id="confirm_resolved_ticket_by_link",
+        summary="Confirm that a ticket has been resolved, from the email link",
+        tags=["Tickets"],
+        request=RequesterActionSerializer,
+    )
+    def post(self, request, token):
+        return FeedbackLinkActionView.post(self, request, token)
+
+
+class FeedbackLinkReopenView(FeedbackLinkActionView, RequesterTicketReopenView):
+    @extend_schema(
+        operation_id="reopen_resolved_ticket_by_link",
+        summary="Reopen a resolved ticket, from the email link",
+        tags=["Tickets"],
+        request=RequesterTicketReopenSerializer,
+    )
+    def post(self, request, token):
+        return FeedbackLinkActionView.post(self, request, token)

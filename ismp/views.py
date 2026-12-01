@@ -7,6 +7,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import DatabaseError, IntegrityError, transaction
 from django.db.models import Count, ProtectedError, Q
+from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
@@ -66,7 +67,12 @@ from ismp.oidc_auth import (
 from ismp.outbreak import check_outbreak
 from ismp.public_tracking import public_progress, public_title
 from ismp.report_email import send_report_confirmation
-from ismp.serializers import IncidentTitleOptionSerializer, ServiceTitleOptionSerializer
+from ismp.serializers import (
+    IncidentTitleOptionAdminSerializer,
+    IncidentTitleOptionSerializer,
+    ServiceTitleOptionAdminSerializer,
+    ServiceTitleOptionSerializer,
+)
 from ismp.services import (
     determine_priority_and_sla,
     generate_ticket_number,
@@ -96,6 +102,7 @@ from .models import (
     ServiceCategory,
     ServiceRequest,
     ServiceRequestAttachment,
+    ServiceSubcategory,
     SLATarget,
     Subcategory,
     TicketAuditEntry,
@@ -117,6 +124,7 @@ from .serializers import (
     ServiceCategorySerializer,
     ServiceRequestHistorySerializer,
     ServiceSerializer,
+    ServiceSubcategorySerializer,
     SLATargetSerializer,
     SubcategorySerializer,
     TicketSerializer,
@@ -144,6 +152,8 @@ class DepartmentListView(APIView):
         serializer = DepartmentSerializer(departments, many=True)
         return Response(serializer.data)
 
+    parser_classes: ClassVar[list] = [MultiPartParser, FormParser, JSONParser]
+
     @extend_schema(
         tags=["Departments"],
         request=DepartmentSerializer,
@@ -167,6 +177,8 @@ class DepartmentDetailView(APIView):
         if self.request.method == "GET":
             return [AllowAny()]
         return [ISMPAdminRequired()]
+
+    parser_classes: ClassVar[list] = [MultiPartParser, FormParser, JSONParser]
 
     @extend_schema(tags=["Departments"], responses=DepartmentSerializer)
     def get(self, request, pk):
@@ -324,6 +336,135 @@ class ServiceCategoryDetailView(APIView):
             )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
+
+class DepartmentImageView(APIView):
+    """The picture on a department's card, served to anyone.
+
+    It is read through the storage the site uses (disk or a bucket), so the
+    bucket can stay private. The browser may keep it for a day: a new upload
+    gets a new file name, which changes the address in `image_url`.
+    """
+
+    permission_classes = [AllowAny]
+    authentication_classes: ClassVar[list] = []
+
+    @extend_schema(tags=["Departments"], responses={200: OpenApiTypes.BINARY})
+    def get(self, request, pk):
+        department = get_object_or_404(Department, pk=pk)
+        if not department.image:
+            return Response(
+                {"detail": "This department has no picture."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        extension = department.image.name.rsplit(".", 1)[-1].lower()
+        content_type = {
+            "jpg": "image/jpeg",
+            "jpeg": "image/jpeg",
+            "png": "image/png",
+            "gif": "image/gif",
+            "webp": "image/webp",
+        }.get(extension, "application/octet-stream")
+        response = FileResponse(
+            department.image.open("rb"), content_type=content_type
+        )
+        response["Cache-Control"] = "public, max-age=86400"
+        response["X-Content-Type-Options"] = "nosniff"
+        return response
+
+
+class ServiceSubcategoryListView(APIView):
+    """Subcategories of a service category: read by the request form, and
+    added to by an administrator."""
+
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [AllowAny()]
+        return [ISMPAdminRequired()]
+
+    @extend_schema(
+        tags=["Services"],
+        responses=ServiceSubcategorySerializer(many=True),
+    )
+    def get(self, request, category_id):
+        subcategories = ServiceSubcategory.objects.filter(
+            service_category_id=category_id
+        )
+        # The request form lists only subcategories that have a service to
+        # ask for; an administrator can ask for all of them to manage them.
+        show_all = (
+            request.query_params.get("include_empty") == "true"
+            and ISMPAdminRequired().has_permission(request, self)
+        )
+        if not show_all:
+            in_use = Service.objects.filter(
+                is_active=True, service_subcategory__isnull=False
+            ).values("service_subcategory")
+            subcategories = subcategories.filter(pk__in=in_use)
+        return Response(
+            ServiceSubcategorySerializer(
+                subcategories.order_by("pk"), many=True
+            ).data
+        )
+
+    @extend_schema(
+        tags=["Services"],
+        request=ServiceSubcategorySerializer,
+        responses={201: ServiceSubcategorySerializer},
+    )
+    def post(self, request, category_id):
+        get_object_or_404(ServiceCategory, pk=category_id)
+        data = request.data.copy()
+        data["service_category"] = category_id
+        serializer = ServiceSubcategorySerializer(data=data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+
+class ServiceSubcategoryDetailView(APIView):
+    """Rename or remove one service subcategory (administrator only)."""
+
+    permission_classes = [ISMPBearerRequired, ISMPAdminRequired]
+
+    @extend_schema(
+        tags=["Services"],
+        request=ServiceSubcategorySerializer,
+        responses=ServiceSubcategorySerializer,
+    )
+    def patch(self, request, pk):
+        subcategory = get_object_or_404(ServiceSubcategory, pk=pk)
+        # A subcategory stays under the category it was made in.
+        data = {
+            key: value for key, value in request.data.items()
+            if key != "service_category"
+        }
+        serializer = ServiceSubcategorySerializer(
+            subcategory, data=data, partial=True
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Services"],
+        request=None,
+        responses={204: None, 404: OpenApiTypes.OBJECT, 409: OpenApiTypes.OBJECT},
+    )
+    def delete(self, request, pk):
+        subcategory = get_object_or_404(ServiceSubcategory, pk=pk)
+        try:
+            subcategory.delete()
+        except ProtectedError:
+            return Response(
+                {
+                    "detail": (
+                        "This subcategory has services or requests under it, "
+                        "so it cannot be deleted."
+                    )
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+        return Response(status=status.HTTP_204_NO_CONTENT)
 '''
 category views that allow listing, creating, updating, and deleting categories.
 these views are accessible to both admin users and the public, with appropriate permissions enforced for each action.
@@ -861,6 +1002,14 @@ class IncidentSubmissionView(APIView):
 
         return Response(IncidentSerializer(incidents, many=True).data)
 
+def _admin_wants_inactive(view):
+    """An administrator can ask for hidden titles too, to manage them."""
+    return (
+        view.request.query_params.get("include_inactive") == "true"
+        and ISMPAdminRequired().has_permission(view.request, view)
+    )
+
+
 @extend_schema(
     tags=["Incident Subcategories"],
     parameters=[
@@ -873,11 +1022,24 @@ class IncidentSubmissionView(APIView):
     ],
     responses=IncidentTitleOptionSerializer(many=True),
 )
+class IncidentTitleOptionListView(generics.ListCreateAPIView):
+    """Titles offered under an incident subcategory.
 
-class IncidentTitleOptionListView(generics.ListAPIView):
-    serializer_class = IncidentTitleOptionSerializer
-    permission_classes = [AllowAny]  # public report page needs it
+    Anyone may read them (the public report page needs them); only an
+    administrator may add one.
+    """
+
     pagination_class = None
+
+    def get_serializer_class(self):
+        if self.request.method == "GET" and not _admin_wants_inactive(self):
+            return IncidentTitleOptionSerializer
+        return IncidentTitleOptionAdminSerializer
+
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [AllowAny()]
+        return [ISMPAdminRequired()]
 
     def get_queryset(self):
         raw = self.request.query_params.get("subcategory")
@@ -887,9 +1049,20 @@ class IncidentTitleOptionListView(generics.ListAPIView):
             raise ValidationError(
                 {"subcategory": "A numeric subcategory id is required."}
             )
-        return IncidentTitleOption.objects.filter(
-            subcategory_id=subcategory_id, is_active=True
-        )
+        titles = IncidentTitleOption.objects.filter(subcategory_id=subcategory_id)
+        if not _admin_wants_inactive(self):
+            titles = titles.filter(is_active=True)
+        return titles
+
+
+@extend_schema(tags=["Incident Subcategories"])
+class IncidentTitleOptionDetailView(generics.RetrieveUpdateDestroyAPIView):
+    """Rename, hide or remove one incident title (administrator only)."""
+
+    serializer_class = IncidentTitleOptionAdminSerializer
+    queryset = IncidentTitleOption.objects.all()
+    permission_classes = [ISMPBearerRequired, ISMPAdminRequired]
+    http_method_names: ClassVar[list] = ["get", "patch", "delete", "options"]
 
 @extend_schema(
     tags=["Services"],
@@ -903,10 +1076,24 @@ class IncidentTitleOptionListView(generics.ListAPIView):
     ],
     responses=ServiceTitleOptionSerializer(many=True),
 )
-class ServiceTitleOptionListView(generics.ListAPIView):
-    serializer_class = ServiceTitleOptionSerializer
-    permission_classes = [AllowAny]  # public request page needs it
+class ServiceTitleOptionListView(generics.ListCreateAPIView):
+    """Titles offered under a service.
+
+    Anyone may read them (the request page needs them); only an administrator
+    may add one.
+    """
+
     pagination_class = None
+
+    def get_serializer_class(self):
+        if self.request.method == "GET" and not _admin_wants_inactive(self):
+            return ServiceTitleOptionSerializer
+        return ServiceTitleOptionAdminSerializer
+
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [AllowAny()]
+        return [ISMPAdminRequired()]
 
     def get_queryset(self):
         raw = self.request.query_params.get("service")
@@ -916,9 +1103,22 @@ class ServiceTitleOptionListView(generics.ListAPIView):
             raise ValidationError(
                 {"service": "A numeric service id is required."}
             )
-        return ServiceTitleOption.objects.filter(
-            service_id=service_id, is_active=True
-        )
+        titles = ServiceTitleOption.objects.filter(service_id=service_id)
+        if not _admin_wants_inactive(self):
+            titles = titles.filter(is_active=True)
+        return titles
+
+
+@extend_schema(tags=["Services"])
+class ServiceTitleOptionDetailView(generics.RetrieveUpdateDestroyAPIView):
+    """Rename, hide or remove one service title (administrator only)."""
+
+    serializer_class = ServiceTitleOptionAdminSerializer
+    queryset = ServiceTitleOption.objects.all()
+    permission_classes = [ISMPBearerRequired, ISMPAdminRequired]
+    http_method_names: ClassVar[list] = ["get", "patch", "delete", "options"]
+
+
 class PublicIncidentSubmissionView(IncidentSubmissionView):
     """Incident reports from people who are not signed in.
 
@@ -939,6 +1139,7 @@ INCIDENT_PROGRESS = {
     "PENDING": "Your incident is pending further action or information.",
     "PENDING_PARTS": "Your incident is on hold while parts are being sourced.",
     "RESOLVED": "Your incident has been resolved.",
+    "REOPENED": "Your incident was reopened and sent back to the service team.",
     "CLOSED": "Your incident has been closed.",
 }
 
@@ -949,6 +1150,7 @@ SERVICE_PROGRESS = {
     "IN_PROGRESS": "Your request is being worked on by the service team.",
     "PENDING_PARTS": "Your request is on hold while parts are being sourced.",
     "RESOLVED": "Your request has been fulfilled.",
+    "REOPENED":"Your request was reopened and sent back to the service team.",
     "CLOSED": "Your request has been closed.",
 }
 
@@ -1285,13 +1487,25 @@ def create_service(request):
     if request.method == "GET":
         # A withdrawn service stays in the table so existing requests keep
         # resolving, but it must not be offered as a new request.
-        services = Service.objects.select_related(
-            "category", "department"
-        ).filter(is_active=True)
+        services = Service.objects.select_related("category", "department")
+        # An administrator can ask for hidden services too, to manage them.
+        if not (
+            request.query_params.get("include_inactive") == "true"
+            and ISMPAdminRequired().has_permission(request, None)
+        ):
+            services = services.filter(is_active=True)
 
         search_query = request.query_params.get("search", "").strip()
         category_id = request.query_params.get("category")
         department_id = request.query_params.get("department")
+        subcategory_id = request.query_params.get("subcategory")
+        if subcategory_id:
+            if not subcategory_id.isdigit():
+                return Response(
+                    {"detail": "Subcategory must be a valid ID."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            services = services.filter(service_subcategory_id=int(subcategory_id))
 
         if search_query:
             services = services.filter(
@@ -2062,7 +2276,7 @@ def serialize_bin_ticket(ticket):
         "categoryId": str(ticket.service.department_id) if ticket.service_id else "",
         "categoryName": ticket.category,
         "title": ticket.category,
-        "subcategory": ticket.service.name if ticket.service_id else "",
+        "subcategory":ticket.service.name if ticket.service_id else ticket.service_other,
         "location": "",
         "description": ticket.description,
         "campus": "",

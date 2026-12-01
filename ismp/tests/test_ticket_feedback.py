@@ -8,7 +8,9 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from ismp.audit import record_status_change
+from ismp import status_email
+from ismp.ticket_closure_info import ACTION_REQUESTER_REOPENED
+from ismp.audit import record_audit, record_status_change
 from ismp.models import (
     Campus,
     Category,
@@ -16,10 +18,11 @@ from ismp.models import (
     Incident,
     ServiceRequest,
     Subcategory,
+    TicketAuditEntry,
     TicketFeedback,
     UserProfile,
+    
 )
-from ismp import status_email
 from ismp.ticket_feedback import (
     TOKEN_SALT,
     feedback_link,
@@ -395,3 +398,71 @@ def test_the_summary_respects_the_date_range(requester, admin, make_incident):
     assert summary(admin, **{"from": "2999-01-01"}).data["count"] == 0
     assert summary(admin, **{"from": "2000-01-01"}).data["count"] == 1
     assert summary(admin, **{"from": "bad"}).status_code == 400
+
+def reopened_and_resolved_again(ticket, requester):
+    """Records that the requester reopened the ticket. It is Resolved again."""
+    record_audit(
+        "incident",
+        ticket,
+        requester,
+        ACTION_REQUESTER_REOPENED,
+        field="status",
+        old_value="RESOLVED",
+        new_value="REOPENED",
+        reason="Still not fixed",
+    )
+
+
+def test_a_rating_can_be_changed_after_a_reopen(
+    requester, make_incident, django_user_model
+):
+    first = django_user_model.objects.create_user("first.officer")
+    second = django_user_model.objects.create_user("second.officer")
+    ticket = make_incident(requester=requester, assigned_to=first)
+    client = client_for(requester)
+    first_try = client.post(
+        url(ticket), {"rating": 2, "comment": "Not fixed"}, format="json"
+    )
+    assert first_try.status_code == 201
+    assert client.get(url(ticket)).data["can_change_rating"] is False
+
+    reopened_and_resolved_again(ticket, requester)
+    Incident.objects.filter(pk=ticket.pk).update(assigned_to=second)
+    assert client.get(url(ticket)).data["can_change_rating"] is True
+
+    response = client.post(
+        url(ticket), {"rating": 5, "comment": "Fixed now"}, format="json"
+    )
+
+    assert response.status_code == 201
+    saved = TicketFeedback.objects.get()
+    assert (saved.rating, saved.comment) == (5, "Fixed now")
+    assert saved.resolver == second
+    entry = TicketAuditEntry.objects.get(
+        action=TicketAuditEntry.ACTION_FIELD_EDITED, field="rating"
+    )
+    assert (entry.old_value, entry.new_value) == ("2", "5")
+
+
+def test_a_rating_cannot_be_changed_while_the_ticket_is_reopened(
+    requester, make_incident
+):
+    ticket = make_incident(requester=requester)
+    client = client_for(requester)
+    client.post(url(ticket), {"rating": 2}, format="json")
+    reopened_and_resolved_again(ticket, requester)
+    Incident.objects.filter(pk=ticket.pk).update(status="REOPENED")
+
+    response = client.post(url(ticket), {"rating": 5}, format="json")
+
+    assert response.status_code == 409
+    assert TicketFeedback.objects.get().rating == 2
+
+
+def test_only_the_requester_is_offered_the_change(requester, admin, make_incident):
+    ticket = make_incident(requester=requester)
+    client_for(requester).post(url(ticket), {"rating": 2}, format="json")
+    reopened_and_resolved_again(ticket, requester)
+
+    assert client_for(requester).get(url(ticket)).data["can_change_rating"] is True
+    assert client_for(admin).get(url(ticket)).data["can_change_rating"] is False

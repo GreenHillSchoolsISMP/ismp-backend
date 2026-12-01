@@ -1,0 +1,5 @@
+{% extends "ismp/emails/requester_base.html" %}
+
+{% block title %}{{ ticket_number }}: {{ heading }}{% endblock %}
+{% block preview %}{{ heading }} {{ intro }}{% endblock %}
+{% block band %}Ticket update{% endblock %}

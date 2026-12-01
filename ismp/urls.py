@@ -11,6 +11,7 @@ from ismp.availability import ResolverAvailabilityView
 from ismp.bff_views import SsoLogoutView, SsoSessionView
 from ismp.campus_queue import CampusQueueView
 from ismp.capital_approvals import CapitalRequisitionListView
+from ismp.demo_login import DemoLoginView
 from ismp.department_assignment import DepartmentAssignmentMethodView
 from ismp.department_report import DepartmentReportView
 from ismp.executive_report import ExecutiveReportView
@@ -22,12 +23,9 @@ from ismp.rca import (
     RcaSignOffView,
     RcaSubmitView,
 )
-from ismp.ticket_feedback import (
-    FeedbackLinkView,
-    FeedbackSummaryView,
-    TicketFeedbackView,
-)
 from ismp.requester_ticket_actions import (
+    FeedbackLinkConfirmView,
+    FeedbackLinkReopenView,
     RequesterTicketConfirmView,
     RequesterTicketReopenView,
 )
@@ -60,10 +58,45 @@ from ismp.ticket_attachments import (
     TicketAttachmentDownloadView,
     TicketAttachmentListUploadView,
 )
+from ismp.team_workload import (
+    TeamWorkloadMetricTicketsView,
+    TeamWorkloadTicketsView,
+    TeamWorkloadView,
+)
+from ismp.ticket_details import TicketDetailsView
 from ismp.ticket_export import TicketExportView
+from ismp.ticket_feedback import (
+    FeedbackLinkView,
+    FeedbackSummaryView,
+    TicketFeedbackView,
+)
 from ismp.ticket_priority import TicketPriorityChangeView
 from ismp.ticket_progress import TicketProgressDetailsView
 from ismp.ticket_search import TicketSearchView
+from ismp.bookings import (
+    BookingCalendarView,
+    BookingCancelView,
+    BookingCreateView,
+    SchedulingRuleListView,
+    SchedulingRuleView,
+)
+from ismp.issuance import IssueListView, IssueReturnView
+from ismp.operations_report import OperationsReportView
+from ismp.overview import OverviewView
+from ismp.work_orders import (
+    AssigneeListView,
+    WorkOrderCompleteView,
+    WorkOrderDetailView,
+    WorkOrderListView,
+    WorkOrderStartView,
+)
+from ismp.request_lifecycle import RequestLifecycleView, RequestResourceOptionsView
+from ismp.resources import (
+    ResourceAdjustView,
+    ResourceDetailView,
+    ResourceListView,
+    ResourceRetireView,
+)
 from ismp.ticket_status import TicketStatusUpdateView
 from ismp.ticket_transfer import TicketTransferView
 from ismp.ticket_updates import TicketUpdatesView
@@ -75,9 +108,14 @@ from ismp.views import (
     DepartmentListView,
     IncidentHistoryView,
     IncidentSubmissionView,
+    DepartmentImageView,
+    IncidentTitleOptionDetailView,
     IncidentTitleOptionListView,
     ServiceCategoryDetailView,
     ServiceCategoryListView,
+    ServiceSubcategoryDetailView,
+    ServiceSubcategoryListView,
+    ServiceTitleOptionDetailView,
     ServiceTitleOptionListView,
     SubcategoryDetailView,
     SubcategoryListView,
@@ -94,6 +132,11 @@ urlpatterns = [
         "departments/",
         DepartmentListView.as_view(),
         name="department-list",
+    ),
+    path(
+        "departments/<int:pk>/image/",
+        DepartmentImageView.as_view(),
+        name="department-image",
     ),
     path(
         "departments/<int:pk>/",
@@ -114,6 +157,11 @@ urlpatterns = [
         "service-categories/<int:pk>/",
         ServiceCategoryDetailView.as_view(),
         name="service-category-detail",
+    ),
+    path(
+        "service-categories/<int:category_id>/subcategories/",
+        ServiceSubcategoryListView.as_view(),
+        name="service-subcategory-list",
     ),
     path(
         "categories/",
@@ -156,6 +204,11 @@ urlpatterns = [
     name="incident-title-options",
 ),
     path(
+        "incident-title-options/<int:pk>/",
+        IncidentTitleOptionDetailView.as_view(),
+        name="incident-title-option-detail",
+    ),
+    path(
         "incidents/history/",
         IncidentHistoryView.as_view(),
         name="incident-history",
@@ -174,6 +227,16 @@ urlpatterns = [
         "service-title-options/",
         ServiceTitleOptionListView.as_view(),
         name="service-title-options",
+    ),
+    path(
+        "service-title-options/<int:pk>/",
+        ServiceTitleOptionDetailView.as_view(),
+        name="service-title-option-detail",
+    ),
+    path(
+        "service-subcategories/<int:pk>/",
+        ServiceSubcategoryDetailView.as_view(),
+        name="service-subcategory-detail",
     ),
     path(
         "service-request-attachments/<int:attachment_id>/download/",
@@ -219,6 +282,16 @@ urlpatterns = [
         "feedback/link/<str:token>/",
         FeedbackLinkView.as_view(),
         name="feedback-link",
+    ),
+    path(
+        "feedback/link/<str:token>/confirm/",
+        FeedbackLinkConfirmView.as_view(),
+        name="feedback-link-confirm",
+    ),
+    path(
+        "feedback/link/<str:token>/reopen/",
+        FeedbackLinkReopenView.as_view(),
+        name="feedback-link-reopen",
     ),
     path(
         "reports/feedback/",
@@ -427,6 +500,21 @@ urlpatterns = [
         name="sla-config-holiday-detail",
     ),
     path(
+        "team-workload/",
+        TeamWorkloadView.as_view(),
+        name="team-workload",
+    ),
+    path(
+        "team-workload/tickets/",
+        TeamWorkloadMetricTicketsView.as_view(),
+        name="team-workload-tickets",
+    ),
+    path(
+        "team-workload/officers/<int:user_id>/tickets/",
+        TeamWorkloadTicketsView.as_view(),
+        name="team-workload-officer-tickets",
+    ),
+    path(
         "technician/queue/",
         CampusQueueView.as_view(),
         name="campus-queue"),
@@ -453,6 +541,46 @@ urlpatterns = [
         "technician/tickets/<str:ticket_number>/status/",
         TicketStatusUpdateView.as_view(),
         name="ticket-status-update",
+    ),
+    path("overview/", OverviewView.as_view(), name="overview"),
+    path("reports/operations/", OperationsReportView.as_view(), name="operations-report"),
+    path("work-orders/", WorkOrderListView.as_view(), name="work-order-list"),
+    path("work-orders/assignees/", AssigneeListView.as_view(), name="work-order-assignees"),
+    path("work-orders/<int:pk>/", WorkOrderDetailView.as_view(), name="work-order-detail"),
+    path("work-orders/<int:pk>/start/", WorkOrderStartView.as_view(), name="work-order-start"),
+    path("work-orders/<int:pk>/complete/", WorkOrderCompleteView.as_view(), name="work-order-complete"),
+    path("issuance/", IssueListView.as_view(), name="issuance"),
+    path("issuance/<int:pk>/return/", IssueReturnView.as_view(), name="issuance-return"),
+    path("bookings/calendar/", BookingCalendarView.as_view(), name="booking-calendar"),
+    path("bookings/", BookingCreateView.as_view(), name="booking-create"),
+    path("bookings/<int:pk>/cancel/", BookingCancelView.as_view(), name="booking-cancel"),
+    path("scheduling-rules/", SchedulingRuleListView.as_view(), name="scheduling-rules"),
+    path(
+        "scheduling-rules/<int:department_id>/",
+        SchedulingRuleView.as_view(),
+        name="scheduling-rule",
+    ),
+    path("resources/", ResourceListView.as_view(), name="resource-list"),
+    path("resources/<int:pk>/", ResourceDetailView.as_view(), name="resource-detail"),
+    path(
+        "resources/<int:pk>/adjust/",
+        ResourceAdjustView.as_view(),
+        name="resource-adjust",
+    ),
+    path(
+        "resources/<int:pk>/retire/",
+        ResourceRetireView.as_view(),
+        name="resource-retire",
+    ),
+    path(
+        "technician/tickets/<str:ticket_number>/lifecycle/",
+        RequestLifecycleView.as_view(),
+        name="ticket-lifecycle",
+    ),
+    path(
+        "technician/tickets/<str:ticket_number>/resource-options/",
+        RequestResourceOptionsView.as_view(),
+        name="ticket-resource-options",
     ),
     path(
         "technician/tickets/<str:ticket_number>/assign-to-me/",
@@ -483,6 +611,11 @@ urlpatterns = [
         "technician/tickets/<str:ticket_number>/transfer/",
         TicketTransferView.as_view(),
         name="ticket-transfer",
+    ),
+    path(
+        "technician/tickets/<str:ticket_number>/details/",
+        TicketDetailsView.as_view(),
+        name="ticket-details",
     ),
     path(
         "technician/tickets/<str:ticket_number>/notes/",
@@ -550,4 +683,5 @@ urlpatterns = [
     path("auth/token/", SsoTokenExchangeView.as_view(), name="sso-token-exchange"),
     path("auth/session/", SsoSessionView.as_view(), name="sso-session"),
     path("auth/logout/", SsoLogoutView.as_view(), name="sso-logout"),
+    path("auth/demo-login/", DemoLoginView.as_view(), name="demo-login"),
 ]

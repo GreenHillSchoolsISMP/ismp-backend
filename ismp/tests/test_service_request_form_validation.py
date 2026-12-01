@@ -55,7 +55,7 @@ def valid_form():
 
 
 @pytest.mark.django_db
-def test_service_request_requires_title_and_location():
+def test_service_request_requires_a_title_but_not_a_location():
     service, campus, _ = create_service()
 
     response = signed_in_client().post(
@@ -72,8 +72,8 @@ def test_service_request_requires_title_and_location():
 
     assert response.status_code == 400, response.data
 
-    for field in ("title", "service_location"):
-        assert field in response.data, response.data
+    assert "title" in response.data, response.data
+    assert "service_location" not in response.data
 
     assert "urgency" not in response.data
     assert "business_justification" not in response.data
@@ -81,7 +81,7 @@ def test_service_request_requires_title_and_location():
     assert not ServiceRequest.objects.filter(ticket_type="SERVICE").exists()
 
 @pytest.mark.django_db
-def test_service_request_rejects_blank_title_and_location():
+def test_service_request_rejects_a_blank_title():
     service, campus, _ = create_service()
 
     form = valid_form()
@@ -103,7 +103,7 @@ def test_service_request_rejects_blank_title_and_location():
 
     assert response.status_code == 400, response.data
     assert "title" in response.data
-    assert "service_location" in response.data
+    assert "service_location" not in response.data
 
 
 @pytest.mark.django_db
@@ -449,3 +449,68 @@ def test_collect_errors_rejects_unchecked_required_checkbox():
     errors = collect_service_detail_errors(service, {"backed_up": False})
 
     assert "backed_up" in errors
+
+
+# --- "Other": a person's own answer to a dropdown or tick-list question ---
+
+
+def _choice_service():
+    return SimpleNamespace(
+        form_fields=[
+            {
+                "key": "kind",
+                "label": "Kind",
+                "type": "select",
+                "required": True,
+                "options": ["General", "Garden"],
+            },
+            {
+                "key": "items",
+                "label": "Items",
+                "type": "multiselect",
+                "required": True,
+                "options": ["Paper", "Plastic"],
+            },
+        ]
+    )
+
+
+def test_a_typed_other_answer_is_accepted_for_a_dropdown_and_a_tick_list():
+    errors = collect_service_detail_errors(
+        _choice_service(),
+        {"kind": "Other: Old chalkboards", "items": ["Paper", "Other: Cardboard"]},
+    )
+
+    assert errors == {}
+
+
+def test_a_listed_answer_still_works_and_an_unlisted_one_is_still_rejected():
+    service = _choice_service()
+
+    assert collect_service_detail_errors(
+        service, {"kind": "General", "items": ["Paper"]}
+    ) == {}
+    errors = collect_service_detail_errors(
+        service, {"kind": "Metal", "items": ["Glass"]}
+    )
+    assert "kind" in errors
+    assert "items" in errors
+
+
+@pytest.mark.parametrize("value", ["Other: ", "Other:   ", "Other", "other: x"])
+def test_an_empty_or_malformed_other_answer_is_rejected(value):
+    errors = collect_service_detail_errors(
+        _choice_service(), {"kind": value, "items": ["Paper"]}
+    )
+
+    assert "kind" in errors
+
+
+def test_an_other_answer_has_a_length_limit():
+    too_long = "Other: " + "x" * 201
+
+    errors = collect_service_detail_errors(
+        _choice_service(), {"kind": too_long, "items": ["Paper"]}
+    )
+
+    assert "kind" in errors

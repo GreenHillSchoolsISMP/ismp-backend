@@ -214,13 +214,16 @@ def create_closure_notification(user, ticket_number, title, auto=False):
     )
 
 
-def create_reopen_notification(user, ticket_number, title, reason):
-    """Tell a resolver that the requester reopened their ticket."""
+def create_reopen_notification(
+    user, ticket_number, title, reason, headline=None, detail=None
+):
+    """Tell someone that the requester reopened a ticket."""
     return Notification.objects.create(
         user=user,
         kind="ticket",
-        title=f"Ticket {ticket_number} was reopened",
-        message=(
+        title=headline or f"Ticket {ticket_number} was reopened",
+        message=detail
+        or (
             f'"{title}" was reopened by the requester. '
             f"Reason: {reason}"
         ),

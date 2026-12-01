@@ -13,6 +13,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ismp import bff
+from ismp.demo_login import demo_session_user
 from ismp.oidc_auth import SsoSessionAuthentication
 
 
@@ -45,6 +46,11 @@ class SsoSessionView(APIView):
     def get(self, request):
         # Plant the CSRF cookie the frontend echoes on every write.
         get_token(request)
+        # A demo account signed in through the demo login (off unless
+        # ISMP_DEMO_LOGIN is on) has a plain Django session, not an Auth one.
+        demo_user = demo_session_user(request)
+        if demo_user is not None:
+            return Response(session_payload(demo_user))
         if not bff.sessions_active():
             response = Response({"signed_in": False})
             bff.clear_session_cookie(response)

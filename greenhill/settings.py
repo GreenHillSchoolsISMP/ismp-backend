@@ -15,6 +15,19 @@ ISMP_AUTH_ENFORCED = os.environ.get(
     "ISMP_AUTH_ENFORCED", "false"
 ).strip().lower() in {"1", "true", "yes", "on"}
 
+# The names GreenHill Auth may use for ISMP. `authorized_systems` carries one
+# of these names, and a role code starts with the same name slugged
+# ("ISMP" -> "ismp.administrator"). The system was renamed from "Incident
+# Service Management", so both names are accepted until every account has
+# moved across. An empty value falls back to the two defaults.
+ISMP_AUTH_SYSTEM_NAMES = [
+    name.strip()
+    for name in os.environ.get(
+        "ISMP_AUTH_SYSTEM_NAMES", "ISMP,Incident Service Management"
+    ).split(",")
+    if name.strip()
+] or ["ISMP", "Incident Service Management"]
+
 if not SECRET_KEY:
     raise ValueError("DJANGO_SECRET_KEY must be set in production.")
 
@@ -225,6 +238,11 @@ def _env_flag(name, default):
 # cannot change how ISMP behaves.
 ISMP_BFF_SESSIONS = _env_flag("ISMP_BFF_SESSIONS", False)
 
+# A demo-only sign-in for the accounts made by `manage.py seed_demo_users`,
+# for when single sign-on is unavailable. Off by default: with it off, its
+# endpoints do not exist. Never leave it on where real people's data lives.
+ISMP_DEMO_LOGIN = _env_flag("ISMP_DEMO_LOGIN", False)
+
 ISMP_SESSION_COOKIE_NAME = (
     os.environ.get("ISMP_SESSION_COOKIE_NAME", "ismp_session").strip()
     or "ismp_session"
@@ -290,6 +308,7 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_RATES": {
         "public_incident": os.environ.get("PUBLIC_INCIDENT_RATE", "20/hour"),
         "track_verify": os.environ.get("TRACK_VERIFY_RATE", "30/hour"),
+        "demo_login": os.environ.get("DEMO_LOGIN_RATE", "30/hour"),
         "geocode": os.environ.get("GEOCODE_RATE", "120/hour"),
     },
 }
@@ -360,6 +379,8 @@ SPECTACULAR_SETTINGS = {
         {"name": "Executive Reports"},
         {"name": "Department Reports"},
         {"name": "Audit Log"},
+        {"name": "Resources"},
+        {"name": "Overview"},
     ],
 }
 
