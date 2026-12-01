@@ -532,14 +532,16 @@ def test_a_venue_s_own_setup_time_is_changed_on_the_resource_by_a_head_only(worl
 # --------------------------------------------------------- venue requests
 
 
-def venue_request(world, venue="Hall for an event", start=None, end=None, title="Hall for the parents"):
+def venue_request(
+    world, venue="Hall for an event", start=None, end=None, title="Hall for the parents", venue_key="venue_wanted"
+):
     return ServiceRequest.objects.create(
         ticket_type="SERVICE", status="OPEN", ticketNumber=f"REQ-VENUE-{ServiceRequest.objects.count() + 1}",
         requester=world.requester, department=world.facilities, campus=world.kibuli, category="Facilities",
         title=title, description="x", reportedBy="requester", assigned_to=world.officer,
         accepted_at=timezone.now(),
         service_details={
-            "venue_wanted": venue,
+            venue_key: venue,
             # The request form stores the local time, as the people filling it in see it.
             "start": timezone.localtime(start or at(0)).strftime("%Y-%m-%dT%H:%M"),
             "end": timezone.localtime(end or at(2)).strftime("%Y-%m-%dT%H:%M"),
@@ -566,6 +568,26 @@ def test_a_venue_request_has_a_window_from_its_start_and_end(world):
 def test_a_venue_named_loosely_is_still_suggested(world):
     assert suggest_resource(venue_request(world), [world.hall]) == world.hall
     assert suggest_resource(venue_request(world, venue="The swimming pool", title="Pool"), [world.hall]) is None
+
+
+def test_a_computer_lab_request_names_its_lab_in_which_lab(world):
+    """The catalogue's "Book a computer lab" asks "Which lab", not "Venue"."""
+    lab = Resource.objects.create(
+        name="Computer Lab 1", resource_type=Resource.TYPE_VENUE, department=world.facilities,
+        campus=world.kibuli, total_quantity=1, is_bookable=True,
+    )
+    ticket = venue_request(world, venue="Computer lab 1", title="Lab for a class", venue_key="which_lab")
+
+    options = client_for(world.officer).get(reverse("ticket-resource-options", args=[ticket.ticketNumber])).data
+    response = lifecycle(world.officer, ticket, "approve", resource=lab.pk)
+
+    assert suggest_resource(ticket, [lab]) == lab
+    assert options["needs_resource"] is True and options["booking"] is True
+    assert options["suggested_id"] == lab.pk
+    assert response.status_code == 200, response.data
+    assert [(b["resource"], b["ticket_number"]) for b in calendar(world.officer).data["bookings"]] == [
+        ("Computer Lab 1", ticket.ticketNumber)
+    ]
 
 
 def test_approving_a_venue_request_books_the_venue_on_the_calendar(world):

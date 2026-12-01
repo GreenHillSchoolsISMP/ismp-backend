@@ -61,7 +61,7 @@ WINDOW_KEYS = (
     ("from", "until"),
 )
 # The questions that name the venue a booking is for.
-VENUE_KEYS = ("venue_wanted", "space_wanted", "venue", "room")
+VENUE_KEYS = ("venue_wanted", "space_wanted", "venue", "room", "which_lab")
 
 
 # --- What a request asks for ------------------------------------------------
