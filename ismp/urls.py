@@ -81,6 +81,7 @@ from ismp.bookings import (
     SchedulingRuleView,
 )
 from ismp.issuance import IssueListView, IssueReturnView
+from ismp.overview import OverviewView
 from ismp.work_orders import (
     AssigneeListView,
     WorkOrderCompleteView,
@@ -540,6 +541,7 @@ urlpatterns = [
         TicketStatusUpdateView.as_view(),
         name="ticket-status-update",
     ),
+    path("overview/", OverviewView.as_view(), name="overview"),
     path("work-orders/", WorkOrderListView.as_view(), name="work-order-list"),
     path("work-orders/assignees/", AssigneeListView.as_view(), name="work-order-assignees"),
     path("work-orders/<int:pk>/", WorkOrderDetailView.as_view(), name="work-order-detail"),
