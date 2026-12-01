@@ -200,6 +200,17 @@ def test_the_board_can_be_filtered_and_searched(world):
     assert board(world.officer, campus="kibuli").status_code == 400
 
 
+def test_the_work_orders_of_one_ticket_can_be_listed_whatever_their_age(world):
+    make_order(world, "Linked", ticket_number="INC-1")
+    make_order(world, "Linked old", ticket_number="inc-1", status=WorkOrder.STATUS_COMPLETED,
+               completed_at=timezone.now() - timedelta(days=90))
+    make_order(world, "Other ticket", ticket_number="INC-2")
+    make_order(world, "No ticket")
+
+    assert sorted(titles(board(world.officer, ticket="INC-1"))) == ["Linked", "Linked old"]
+    assert titles(board(world.officer, ticket="INC-9")) == []
+
+
 def test_a_row_carries_everything_a_card_shows(world):
     order = make_order(world, due_date=TODAY + timedelta(days=3), assignee_name="Peter K.", priority=WorkOrder.PRIORITY_HIGH)
 

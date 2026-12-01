@@ -532,3 +532,44 @@ def test_a_manager_flag_tells_the_page_what_it_may_show(world):
     assert as_officer["adjust_kinds"] == ["repair_done", "repair_started"]
     assert "add" in as_head["adjust_kinds"]
     assert chairs.pk == as_head["id"]
+
+
+# ---------------------------------------------------------------- custodian
+
+
+def test_a_resource_can_be_registered_with_a_custodian(world):
+    response = client_for(world.head).post(
+        reverse("resource-list"), payload(world, custodian=world.officer.pk), format="json"
+    )
+
+    assert response.status_code == 201, response.data
+    assert response.data["custodian_id"] == world.officer.pk
+    assert response.data["custodian"] == "Olive Officer"
+
+
+def test_a_custodian_must_work_in_the_resources_department_and_campus(world):
+    create = lambda user: client_for(world.head).post(  # noqa: E731
+        reverse("resource-list"), payload(world, custodian=user.pk), format="json"
+    )
+
+    assert create(world.ict_officer).status_code == 400
+    assert create(world.staff).status_code == 400
+    assert create(world.admin).status_code == 400
+    far = make_user("far", "Campus Action Officer", world.buwaate, world.facilities)
+    assert create(far).status_code == 400
+    # A head works on every campus of the department.
+    assert create(world.head).status_code == 201
+
+
+def test_the_custodian_can_be_changed_and_cleared(world):
+    chairs = make_resource(world)
+    url = reverse("resource-detail", args=[chairs.pk])
+
+    set_it = client_for(world.head).patch(url, {"custodian": world.officer.pk}, format="json")
+    clear = client_for(world.head).patch(url, {"custodian": None}, format="json")
+    bad = client_for(world.head).patch(url, {"custodian": world.ict_officer.pk}, format="json")
+
+    assert set_it.data["custodian"] == "Olive Officer"
+    assert clear.data["custodian_id"] is None and clear.data["custodian"] == ""
+    assert bad.status_code == 400
+    assert chairs.adjustments.filter(kind=ResourceAdjustment.KIND_EDITED).count() == 2
