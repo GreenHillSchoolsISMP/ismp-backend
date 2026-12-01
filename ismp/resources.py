@@ -383,7 +383,7 @@ class AdjustSerializer(serializers.Serializer):
             )
         if kind in REASON_REQUIRED and not attrs["reason"]:
             raise serializers.ValidationError(
-                {"reason": ["Say why the count is changing."]}
+                {"reason": ["Please enter a reason for this change. It is kept in the history so everyone can see why the count changed."]}
             )
         return attrs
 
