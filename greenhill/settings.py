@@ -380,6 +380,7 @@ SPECTACULAR_SETTINGS = {
         {"name": "Department Reports"},
         {"name": "Audit Log"},
         {"name": "Resources"},
+        {"name": "Overview"},
     ],
 }
 
