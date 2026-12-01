@@ -19,12 +19,25 @@ Two rules matter more than the mapping itself:
 The labels on the right must match ``UserProfile.ROLE_CHOICES`` exactly;
 ``test_auth_roles.py`` asserts that, because a mismatch would be stored happily by
 the CharField and then show up as an unknown role in the interface.
+
+A claim may name a role three ways, all compared case-insensitively:
+
+* a code with the ISMP prefix -- ``ismp.administrator``;
+* a code prefixed with an older system name -- the system was once called
+  "Incident Service Management", so ``incident_service_management.administrator``
+  has to keep working (see :func:`ismp.auth_systems.ismp_system_names`);
+* the bare role name Auth shows -- ``Administrator``, ``Campus Action Officer``.
 """
+
+from django.utils.text import slugify
+
+from ismp.auth_systems import ismp_system_names
 
 ISMP_ROLE_PREFIX = "ismp."
 
 # The label used whenever the claims do not carry a code we understand.
 DEFAULT_ROLE = "Staff"
+
 
 # Code -> the label ISMP stores. Keep in step with UserProfile.ROLE_CHOICES.
 ROLE_BY_CODE = {
@@ -52,14 +65,42 @@ ROLE_ORDER = (
 )
 
 
+def _name_key(text):
+    """The key a role name and a code suffix share: "Campus Action Officer"."""
+    return slugify(text).replace("-", "_").strip("_")
+
+
+# Role label -> code, so a bare name is understood as well as a code.
+_CODE_BY_ROLE_NAME = {
+    _name_key(label): code for code, label in ROLE_BY_CODE.items()
+}
+
+
+def _system_prefixes():
+    """Every prefix a role code may carry: the current and older system names."""
+    prefixes = {ISMP_ROLE_PREFIX}
+    for name in ismp_system_names():
+        code = _name_key(name)
+        if code:
+            prefixes.add(code + ".")
+    return prefixes
+
+
 def _code(value):
     """The code a claim value names, or ``None`` when it names none of ours."""
     if not isinstance(value, str):
         return None
     key = value.strip().lower()
-    if not key.startswith(ISMP_ROLE_PREFIX):
+    if not key:
         return None
-    return key if key in ROLE_BY_CODE else None
+    if key in ROLE_BY_CODE:
+        return key
+    for prefix in _system_prefixes():
+        if key.startswith(prefix):
+            code = _CODE_BY_ROLE_NAME.get(_name_key(key[len(prefix):]))
+            if code is not None:
+                return code
+    return _CODE_BY_ROLE_NAME.get(_name_key(key))
 
 
 def codes_from_claims(claims):

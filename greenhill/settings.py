@@ -15,6 +15,19 @@ ISMP_AUTH_ENFORCED = os.environ.get(
     "ISMP_AUTH_ENFORCED", "false"
 ).strip().lower() in {"1", "true", "yes", "on"}
 
+# The names GreenHill Auth may use for ISMP. `authorized_systems` carries one
+# of these names, and a role code starts with the same name slugged
+# ("ISMP" -> "ismp.administrator"). The system was renamed from "Incident
+# Service Management", so both names are accepted until every account has
+# moved across. An empty value falls back to the two defaults.
+ISMP_AUTH_SYSTEM_NAMES = [
+    name.strip()
+    for name in os.environ.get(
+        "ISMP_AUTH_SYSTEM_NAMES", "ISMP,Incident Service Management"
+    ).split(",")
+    if name.strip()
+] or ["ISMP", "Incident Service Management"]
+
 if not SECRET_KEY:
     raise ValueError("DJANGO_SECRET_KEY must be set in production.")
 

@@ -20,6 +20,7 @@ from rest_framework.permissions import BasePermission, IsAdminUser
 
 from ismp import bff
 from ismp.auth_roles import role_from_claims
+from ismp.auth_systems import DEFAULT_ISMP_SYSTEM_NAMES, ismp_system_names
 from ismp.bff import AUTH_ISSUER
 from ismp.models import UserProfile
 
@@ -29,7 +30,8 @@ CACHE_SECONDS = int(os.environ.get("AUTH_TOKEN_CACHE_SECONDS", "60"))
 ALLOWED_EMAIL_DOMAIN = os.environ.get(
     "ALLOWED_EMAIL_DOMAIN", "greenhillacademy.ac.ug"
 ).lower()
-ISMP_SYSTEM_NAME = "Incident Service Management"
+# The name Auth uses today. ISMP_AUTH_SYSTEM_NAMES lists every accepted name.
+ISMP_SYSTEM_NAME = DEFAULT_ISMP_SYSTEM_NAMES[0]
 
 
 class ISMPBearerRequired(BasePermission):
@@ -144,12 +146,26 @@ class ConditionalSsoSessionAuthentication(authentication.BaseAuthentication):
         return "Session"
 
 
-def _linked_ismp_user(claims, email):
+def _authorized_for_ismp(claims):
+    """Whether ``authorized_systems`` names ISMP under any accepted name.
+
+    Auth sends the system's display name, and that name changed from
+    "Incident Service Management" to "ISMP". Both spellings — or any others in
+    ``ISMP_AUTH_SYSTEM_NAMES`` — are compared trimmed and case-insensitively.
+    """
     authorized_systems = claims.get("authorized_systems")
-    if (
-        not isinstance(authorized_systems, list)
-        or ISMP_SYSTEM_NAME not in authorized_systems
-    ):
+    if not isinstance(authorized_systems, list):
+        return False
+    granted = {
+        name.strip().lower()
+        for name in authorized_systems
+        if isinstance(name, str)
+    }
+    return any(name.lower() in granted for name in ismp_system_names())
+
+
+def _linked_ismp_user(claims, email):
+    if not _authorized_for_ismp(claims):
         raise exceptions.PermissionDenied("You don't have access to ISMP.")
 
     raw_subject = claims.get("sub")
