@@ -149,9 +149,19 @@ def mark_closed(ticket, *, now=None):
 
 
 def close_ticket(
-    kind, pk, *, actor=None, auto=False, requester_confirmed=False, now=None
+    kind,
+    pk,
+    *,
+    actor=None,
+    auto=False,
+    requester_confirmed=False,
+    at_return=False,
+    now=None,
 ):
     """Close a resolved ticket. Returns the ticket, or None if skipped.
+
+    ``at_return`` is for a borrowed item that has just come back: the officer
+    who took it back closes the request with it, so nobody has to confirm.
 
     Skipped means the ticket is gone, binned, no longer RESOLVED (already
     closed, or reopened), or, for ``auto``, not yet past its deadline.
@@ -187,6 +197,18 @@ def close_ticket(
                 old_value=RESOLVED,
                 new_value=CLOSED,
                 reason=AUTO_CLOSE_REASON,
+                created_at=now,
+            )
+        elif at_return:
+            record_audit(
+                kind,
+                ticket,
+                actor,
+                TicketAuditEntry.ACTION_CLOSED_AT_RETURN,
+                field="status",
+                old_value=RESOLVED,
+                new_value=CLOSED,
+                reason="The item was returned and the request closed with it.",
                 created_at=now,
             )
         elif requester_confirmed:

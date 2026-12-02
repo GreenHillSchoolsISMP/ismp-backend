@@ -69,6 +69,7 @@ from ismp.request_stage import (
     lifecycle_stage,
 )
 from ismp.sla_service import transition_service_clock
+from ismp.ticket_closure import close_ticket
 from ismp.ticket_status import (
     KIND_SERVICE,
     LOCKED_STATUSES,
@@ -383,13 +384,19 @@ def _provide(user, ticket, now):
     )
     ticket.refresh_from_db()
     issue(ticket, user, now)
-    record_audit(
+    entry = record_audit(
         KIND_SERVICE,
         ticket,
         user,
         TicketAuditEntry.ACTION_REQUEST_PROVIDED,
         created_at=now,
     )
+    # Something lent out gets its own email: what was handed over, and when
+    # to bring it back. Nothing else needs one at this step.
+    if current_allocation(ticket) is not None:
+        from ismp.requester_email import notify_requester_status_change
+
+        notify_requester_status_change(KIND_SERVICE, ticket, entry)
     _tell_requester(
         ticket,
         f"Request {ticket.ticketNumber} was provided",
@@ -399,7 +406,8 @@ def _provide(user, ticket, now):
 
 def _complete(user, ticket, summary, condition="", now=None):
     now = now or timezone.now()
-    if current_allocation(ticket) is not None:
+    borrowed = current_allocation(ticket) is not None
+    if borrowed:
         if not condition:
             raise LifecycleRefused(
                 "Say what condition it came back in.",
@@ -412,6 +420,10 @@ def _complete(user, ticket, summary, condition="", now=None):
     )
     if conflict is not None:
         raise LifecycleRefused(conflict.data["detail"])
+    if borrowed:
+        # The officer has the item back in hand, so there is nothing left for
+        # the requester to confirm. Anything else waits for their answer.
+        close_ticket(KIND_SERVICE, ticket.pk, actor=user, at_return=True, now=now)
 
 
 class RequestLifecycleView(APIView):
