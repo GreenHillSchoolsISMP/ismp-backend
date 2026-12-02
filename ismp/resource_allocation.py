@@ -54,14 +54,15 @@ _FAR_FUTURE = datetime(9000, 1, 1, tzinfo=dt_timezone.utc)
 DEFAULT_BUFFER = 30
 
 # The pairs of questions that give a request its time: when it starts, when it
-# ends. The first pair is every borrowed item; the others are venue bookings.
+# ends. The first pair is every borrowed item; the others are venue and bus bookings.
 WINDOW_KEYS = (
     ("needed_from", "return_by"),
     ("start", "end"),
     ("from", "until"),
+    ("departure", "return"),
 )
-# The questions that name the venue a booking is for.
-VENUE_KEYS = ("venue_wanted", "space_wanted", "venue", "room", "which_lab")
+# The questions that name the venue or vehicle a booking is for.
+VENUE_KEYS = ("venue_wanted", "space_wanted", "venue", "room", "which_lab", "which_bus")
 
 
 # --- What a request asks for ------------------------------------------------

@@ -648,3 +648,64 @@ def test_declining_a_venue_request_frees_the_time(world):
     lifecycle(world.officer, ticket, "decline", reason="The hall is being painted.")
 
     assert book(world.other_officer, world.hall, at(0), at(2)).status_code == 201
+
+
+# ------------------------------------------------------------ bus requests
+
+
+def bus_request(world, bus="Mini bus", start=None, end=None):
+    """The school bus booking form: Which bus, Departure and Return."""
+    return ServiceRequest.objects.create(
+        ticket_type="SERVICE", status="OPEN", ticketNumber=f"REQ-BUS-{ServiceRequest.objects.count() + 1}",
+        requester=world.requester, department=world.facilities, campus=world.kibuli, category="Transport",
+        title="School bus booking for field trip or sport fixture", description="x", reportedBy="requester",
+        assigned_to=world.officer, accepted_at=timezone.now(),
+        service_details={
+            "which_bus": bus,
+            "destination": "Jinja",
+            "departure": timezone.localtime(start or at(0)).strftime("%Y-%m-%dT%H:%M"),
+            "return": timezone.localtime(end or at(8)).strftime("%Y-%m-%dT%H:%M"),
+            "number_of_passengers": 30,
+        },
+    )
+
+
+@pytest.fixture
+def buses(world):
+    return {
+        name: Resource.objects.create(
+            name=name, resource_type=Resource.TYPE_VEHICLE, department=world.facilities,
+            campus=world.kibuli, total_quantity=1, is_bookable=True,
+        )
+        for name in ("Large bus", "Mini bus", "Coaster")
+    }
+
+
+def test_a_bus_request_has_a_window_from_its_departure_and_return(world):
+    ticket = bus_request(world)
+
+    start, end = requested_window(ticket)
+
+    assert has_window(ticket)
+    assert end > start
+
+
+def test_a_bus_request_suggests_the_bus_it_names(world, buses):
+    assert suggest_resource(bus_request(world, bus="Coaster"), list(buses.values())) == buses["Coaster"]
+    assert suggest_resource(bus_request(world, bus="Large bus"), list(buses.values())) == buses["Large bus"]
+
+
+def test_approving_a_bus_request_books_the_bus_and_a_second_one_at_that_time_is_refused(world, buses):
+    first, second = bus_request(world), bus_request(world, start=at(2), end=at(6))
+
+    options = client_for(world.officer).get(reverse("ticket-resource-options", args=[first.ticketNumber])).data
+    approved = lifecycle(world.officer, first, "approve", resource=buses["Mini bus"].pk)
+    refused = lifecycle(world.officer, second, "approve", resource=buses["Mini bus"].pk)
+    other = lifecycle(world.officer, bus_request(world, start=at(2), end=at(6)), "approve", resource=buses["Coaster"].pk)
+
+    assert options["needs_resource"] is True and options["booking"] is True
+    assert options["suggested_id"] == buses["Mini bus"].pk
+    assert approved.status_code == 200, approved.data
+    assert refused.status_code in (400, 409), refused.data
+    assert other.status_code == 200, other.data
+    assert sorted(b["resource"] for b in calendar(world.officer).data["bookings"]) == ["Coaster", "Mini bus"]
