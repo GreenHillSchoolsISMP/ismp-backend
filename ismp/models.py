@@ -227,6 +227,14 @@ class Service(models.Model):
     requirements = models.TextField(blank=True)
     eligibility = models.TextField(blank=True)
     requires_purchase = models.BooleanField(default=False)
+    # What the officer has to check before saying yes: their own calendar (a
+    # task), a quantity in stock, or the calendar of an item or venue. See
+    # ismp/service_kinds.py.
+    fulfilment_kind = models.CharField(
+        max_length=10,
+        choices=[("task", "Do something for me"), ("stock", "Borrow or issue from stock (by quantity)"), ("booking", "Book an item, vehicle or venue (for a time)")],
+        default="task",
+    )
 
     # Withdrawn services remain available to historical requests,
     # but cannot be requested as new services.
@@ -745,6 +753,13 @@ class ServiceRequest(models.Model):
     )
     decline_reason = models.TextField(blank=True, default="")
 
+    # What the officer offered when they approved: kept so the requester's
+    # email and the ticket page say the same thing. See request_lifecycle.py.
+    offer = models.JSONField(default=dict, blank=True)
+    # When the officer will do the work, for a task. Goes on their calendar.
+    scheduled_start = models.DateTimeField(null=True, blank=True)
+    scheduled_end = models.DateTimeField(null=True, blank=True)
+
     # SLA clock in working time, same meaning as on Incident.
     sla_due_at = models.DateTimeField(null=True, blank=True)
     sla_target_minutes = models.PositiveIntegerField(null=True, blank=True)
@@ -1112,6 +1127,8 @@ class TicketAuditEntry(models.Model):
     ACTION_AUTO_CLOSED = "AUTO_CLOSED"
     # A borrowed item came back and the officer closed the request with it.
     ACTION_CLOSED_AT_RETURN = "CLOSED_AT_RETURN"
+    # The officer sent the request to the procurement system and closed it.
+    ACTION_FORWARDED_TO_PROCUREMENT = "FORWARDED_TO_PROCUREMENT"
     ACTION_RETURNED_TO_QUEUE = "RETURNED_TO_QUEUE"
     ACTION_TRANSFERRED = "TRANSFERRED"
     ACTION_TICKET_CREATED = "TICKET_CREATED"

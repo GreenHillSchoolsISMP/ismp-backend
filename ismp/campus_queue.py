@@ -569,6 +569,10 @@ def _serialize_incident(incident, now, viewer_id=None):
         "declined_at": None,
         "decline_reason": "",
         "allocation": None,
+        "fulfilment_kind": None,
+        "offer": {},
+        "scheduled_start": None,
+        "scheduled_end": None,
     }
 
 
@@ -653,6 +657,10 @@ def _serialize_service(ticket, now, viewer_id=None):
         "declined_at": ticket.declined_at,
         "decline_reason": ticket.decline_reason,
         "allocation": allocation_summary(ticket),
+        "fulfilment_kind": ticket.service.fulfilment_kind if ticket.service_id else "task",
+        "offer": ticket.offer or {},
+        "scheduled_start": ticket.scheduled_start,
+        "scheduled_end": ticket.scheduled_end,
     }
 
 

@@ -69,7 +69,7 @@ def was_reopened(kind, ticket):
 
 
 def closed_by(kind, ticket):
-    """'auto', 'return', 'requester', or None while the ticket is not closed."""
+    """'auto', 'return', 'procurement', 'requester', or None while not closed."""
     if ticket.status != CLOSED:
         return None
     actions = set(
@@ -78,6 +78,7 @@ def closed_by(kind, ticket):
             action__in=(
                 TicketAuditEntry.ACTION_AUTO_CLOSED,
                 TicketAuditEntry.ACTION_CLOSED_AT_RETURN,
+                TicketAuditEntry.ACTION_FORWARDED_TO_PROCUREMENT,
             ),
         ).values_list("action", flat=True)
     )
@@ -85,6 +86,8 @@ def closed_by(kind, ticket):
         return "auto"
     if TicketAuditEntry.ACTION_CLOSED_AT_RETURN in actions:
         return "return"
+    if TicketAuditEntry.ACTION_FORWARDED_TO_PROCUREMENT in actions:
+        return "procurement"
     return "requester"
 
 def requester_reopen_count(kind, ticket):

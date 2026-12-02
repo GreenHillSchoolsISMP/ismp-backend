@@ -1,8 +1,12 @@
 """The delivery steps of a service request (officer actions).
 
-POST technician/tickets/<ticket_number>/lifecycle/ takes one of four actions:
+POST technician/tickets/<ticket_number>/lifecycle/ takes one of these actions:
 
-* ``approve``  - the request will be provided. Starts the work.
+* ``approve``  - the request will be provided. Starts the work. The officer
+  says what they will offer (the item and quantity, the times, a message) and
+  the requester is emailed the details and who to contact.
+* ``forward_procurement`` - the request needs something bought. The requester
+  is emailed the link to the procurement system and the request closes.
 * ``decline``  - it will not be provided. A reason is required and the
   requester is told. The request closes.
 * ``provide``  - the item or service has been handed over or delivered.
@@ -16,6 +20,7 @@ roles in ``STATUS_UPDATE_ROLES``, on requests in their own campus and
 department queue. Only service requests have these steps.
 """
 
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
@@ -68,6 +73,13 @@ from ismp.request_stage import (
     PROVIDED,
     lifecycle_stage,
 )
+from ismp.service_review import (
+    asked_summary,
+    build_offer,
+    effective_kind,
+    officer_schedule,
+    provider_details,
+)
 from ismp.sla_service import transition_service_clock
 from ismp.ticket_closure import close_ticket
 from ismp.ticket_status import (
@@ -101,7 +113,8 @@ ACTION_APPROVE = "approve"
 ACTION_DECLINE = "decline"
 ACTION_PROVIDE = "provide"
 ACTION_COMPLETE = "complete"
-ACTIONS = (ACTION_APPROVE, ACTION_DECLINE, ACTION_PROVIDE, ACTION_COMPLETE)
+ACTION_FORWARD = "forward_procurement"
+ACTIONS = (ACTION_APPROVE, ACTION_DECLINE, ACTION_PROVIDE, ACTION_COMPLETE, ACTION_FORWARD)
 
 MAX_REASON_LENGTH = 1000
 
@@ -111,6 +124,7 @@ ALLOWED_STAGES = {
     ACTION_DECLINE: {PENDING, APPROVED},
     ACTION_PROVIDE: {APPROVED},
     ACTION_COMPLETE: {APPROVED, PROVIDED},
+    ACTION_FORWARD: {PENDING, APPROVED},
 }
 
 STAGE_REFUSALS = {
@@ -137,7 +151,7 @@ class RequestLifecycleSerializer(serializers.Serializer):
     action = serializers.ChoiceField(
         choices=ACTIONS,
         error_messages={
-            "invalid_choice": "Action must be one of: approve, decline, provide, complete."
+            "invalid_choice": "Action must be one of: approve, decline, provide, complete, forward_procurement."
         },
     )
     reason = serializers.CharField(
@@ -153,6 +167,13 @@ class RequestLifecycleSerializer(serializers.Serializer):
     override_reason = serializers.CharField(
         required=False, allow_blank=True, max_length=MAX_REASON_LENGTH
     )
+    # What the officer offers: a different time for a booking, the times they
+    # will do the work, and a message the requester will read.
+    starts_at = serializers.DateTimeField(required=False, allow_null=True)
+    ends_at = serializers.DateTimeField(required=False, allow_null=True)
+    scheduled_start = serializers.DateTimeField(required=False, allow_null=True)
+    scheduled_end = serializers.DateTimeField(required=False, allow_null=True)
+    message = serializers.CharField(required=False, allow_blank=True, max_length=MAX_REASON_LENGTH)
     # Completing a loan: what condition it came back in.
     condition = serializers.ChoiceField(
         choices=sorted(CONDITIONS), required=False, allow_blank=True
@@ -173,6 +194,10 @@ class RequestLifecycleSerializer(serializers.Serializer):
         attrs["reason"] = reason
         attrs["summary"] = summary
         attrs["override_reason"] = (attrs.get("override_reason") or "").strip()
+        attrs["message"] = (attrs.get("message") or "").strip()
+        for first, last in (("starts_at", "ends_at"), ("scheduled_start", "scheduled_end")):
+            if attrs.get(first) and attrs.get(last) and attrs[last] <= attrs[first]:
+                raise serializers.ValidationError({last: ["The end must be after the start."]})
         return attrs
 
 
@@ -229,8 +254,9 @@ def _stock_for(ticket):
 def _plan_reservation(user, ticket, data):
     """Check a borrowed item against the register and reserve it.
 
-    Returns a sentence for the request's history, or None when nothing is
-    tracked. Raises ``LifecycleRefused`` when the stock cannot cover it.
+    Returns ``(sentence, reserved)``: a sentence for the request's history
+    (or None when nothing is tracked) and what was set aside (or None).
+    Raises ``LifecycleRefused`` when the stock cannot cover it.
     """
     resource_id = data.get("resource")
     untracked = data.get("untracked", False)
@@ -239,7 +265,7 @@ def _plan_reservation(user, ticket, data):
     if not resource_id:
         wants = needs_stock(ticket, list(stock))
         if untracked or not wants or not stock.exists():
-            return "Not tracked in the register." if (untracked and wants) else None
+            return ("Not tracked in the register." if (untracked and wants) else None), None
         raise LifecycleRefused(
             "Choose which resource this comes from, or say it is not tracked in the register.",
             code=status.HTTP_400_BAD_REQUEST,
@@ -268,10 +294,20 @@ def _plan_reservation(user, ticket, data):
             code=status.HTTP_400_BAD_REQUEST,
             field="quantity",
         )
-    start, end = requested_window(ticket)
+    asked_start, asked_end = requested_window(ticket)
+    # The officer may offer different times from the ones asked for.
+    start = data.get("starts_at") or asked_start
+    end = data.get("ends_at") or asked_end
     reserve_from = start or timezone.now()
     free = free_units(resource, reserve_from, end)
     override_reason = data.get("override_reason", "")
+    held = lambda: {  # noqa: E731
+        "name": resource.name,
+        "code": resource.code,
+        "quantity": quantity,
+        "starts_at": reserve_from,
+        "ends_at": end,
+    }
 
     if quantity > free:
         role = _role_of(user)
@@ -306,16 +342,23 @@ def _plan_reservation(user, ticket, data):
         return (
             f"Reserved {quantity} x {resource.name} ({resource.code}) over capacity "
             f"({free} free): {override_reason}"
-        )
+        ), held()
 
     reserve(resource, ticket, user, quantity, reserve_from, end)
-    return f"Reserved {quantity} x {resource.name} ({resource.code})."
+    return f"Reserved {quantity} x {resource.name} ({resource.code}).", held()
 
 
 def _approve(user, ticket, now, data=None):
-    note = _plan_reservation(user, ticket, data or {})
+    data = data or {}
+    note, reserved = _plan_reservation(user, ticket, data)
+    kind = effective_kind(ticket, _stock_for(ticket))
     ServiceRequest.objects.filter(pk=ticket.pk).update(
-        approved_at=now, approved_by=user, updatedAt=now
+        approved_at=now,
+        approved_by=user,
+        updatedAt=now,
+        offer=build_offer(ticket, kind, reserved, data),
+        scheduled_start=data.get("scheduled_start"),
+        scheduled_end=data.get("scheduled_end"),
     )
     ticket.refresh_from_db()
     if ticket.status in NOT_STARTED_STATUSES:
@@ -324,7 +367,7 @@ def _approve(user, ticket, now, data=None):
         )
         if conflict is not None:
             raise LifecycleRefused(conflict.data["detail"])
-    record_audit(
+    entry = record_audit(
         KIND_SERVICE,
         ticket,
         user,
@@ -337,6 +380,10 @@ def _approve(user, ticket, now, data=None):
         f"Request {ticket.ticketNumber} was approved",
         f'"{ticket.title or ticket.category}" was approved and will be provided.',
     )
+    # The requester is emailed what was offered and who to contact.
+    from ismp.requester_email import notify_requester_status_change
+
+    notify_requester_status_change(KIND_SERVICE, ticket, entry)
 
 
 def _decline(user, ticket, now, reason):
@@ -375,6 +422,32 @@ def _decline(user, ticket, now, reason):
         ticket,
         f"Request {ticket.ticketNumber} was declined",
         f'"{ticket.title or ticket.category}" was declined. Reason: {reason}',
+    )
+
+
+FORWARDED_SUMMARY = "Sent to the procurement system. The requester was emailed the link."
+
+
+def _forward_to_procurement(user, ticket, now, note):
+    """The request needs something bought: hand it to the procurement system.
+
+    The requester is emailed the procurement link, and the request is resolved
+    and closed at once. Nothing is left to confirm here, because the next step
+    is in the other system.
+    """
+    release(ticket)
+    summary = f"{FORWARDED_SUMMARY} {note}".strip()
+    conflict = apply_status_transition(
+        user, KIND_SERVICE, ticket, ticket.status, "RESOLVED", summary
+    )
+    if conflict is not None:
+        raise LifecycleRefused(conflict.data["detail"])
+    close_ticket(KIND_SERVICE, ticket.pk, actor=user, forwarded=True, now=now)
+    _tell_requester(
+        ticket,
+        f"Request {ticket.ticketNumber} was sent to procurement",
+        f'"{ticket.title or ticket.category}" needs a purchase. Please submit it in the '
+        "procurement system. The link is in your email.",
     )
 
 
@@ -479,6 +552,8 @@ class RequestLifecycleView(APIView):
                     _decline(request.user, ticket, now, reason)
                 elif action == ACTION_PROVIDE:
                     _provide(request.user, ticket, now)
+                elif action == ACTION_FORWARD:
+                    _forward_to_procurement(request.user, ticket, now, reason)
                 else:
                     _complete(
                         request.user,
@@ -500,12 +575,92 @@ class RequestLifecycleView(APIView):
         return Response(_serialize_service(ticket, timezone.now(), request.user.pk))
 
 
+def _resource_options(user, ticket, stock=None):
+    """What can be reserved for a request, and how much of it is free."""
+    stock = list(_stock_for(ticket).select_related("campus")) if stock is None else stock
+    start, end = requested_window(ticket)
+    reserve_from = start or timezone.now()
+    wants = needs_stock(ticket, stock)
+    # A venue booking offers the venues; a borrowed item offers the stock.
+    if not is_borrowed(ticket) and wants:
+        stock = [item for item in stock if item.is_bookable]
+    suggested = suggest_resource(ticket, stock)
+    return {
+        "borrowed": is_borrowed(ticket),
+        "booking": wants and not is_borrowed(ticket),
+        "needs_resource": wants and bool(stock),
+        "quantity": requested_quantity(ticket),
+        "starts_at": start,
+        "ends_at": end,
+        "suggested_id": suggested.pk if suggested else None,
+        "can_override": _role_of(user) in OVERRIDE_ROLES,
+        "resources": [
+            {
+                "id": resource.pk,
+                "code": resource.code,
+                "name": resource.name,
+                "total": resource.total_quantity,
+                "under_repair": resource.under_repair_quantity,
+                "free": free_units(resource, reserve_from, end),
+                "is_bookable": resource.is_bookable,
+                "clashes": clash_summary(clashing_allocations(resource, reserve_from, end))
+                if resource.is_bookable
+                else [],
+                # Other requests still waiting for this item at these times, so the
+                # officer can see the demand before choosing who gets it. Only a
+                # booking has them: stock lent by the piece does not.
+                **(
+                    {
+                        "waiting": [
+                            {
+                                "ticket_number": other.ticketNumber,
+                                "title": other.title,
+                                "starts_at": requested_window(other)[0],
+                                "ends_at": requested_window(other)[1],
+                            }
+                            for other in (
+                                waiting_requests(
+                                    resource,
+                                    ticket.department,
+                                    ticket.campus,
+                                    start,
+                                    end,
+                                    exclude_pk=ticket.pk,
+                                )
+                                if start and end
+                                else []
+                            )
+                        ]
+                    }
+                    if resource.is_bookable
+                    else {}
+                ),
+            }
+            for resource in stock
+        ],
+    }
+
+
+def _service_ticket_or_response(request, ticket_number):
+    """The service request in the officer's queue, or the error to send back."""
+    _, scope = get_queue_scope(request.user)
+    found = find_ticket(ticket_number.strip(), scope)
+    if found is None:
+        return None, Response({"detail": "Ticket not found."}, status=status.HTTP_404_NOT_FOUND)
+    kind, ticket = found
+    if kind != KIND_SERVICE:
+        return None, Response(
+            {"detail": "Only service requests have delivery steps."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    return ticket, None
+
+
 class RequestResourceOptionsView(APIView):
     """What an approver can reserve a borrowed item from, and what is free.
 
-    Used by the approval dialog: the stock on the request's campus and
-    department, how many of each are free for the dates asked for, and which
-    one the request probably means.
+    The stock on the request's campus and department, how many of each are
+    free for the dates asked for, and which one the request probably means.
     """
 
     permission_classes = [ISMPBearerRequired, CanActOnRequests]
@@ -516,82 +671,42 @@ class RequestResourceOptionsView(APIView):
         responses=OpenApiTypes.OBJECT,
     )
     def get(self, request, ticket_number):
-        _, scope = get_queue_scope(request.user)
-        found = find_ticket(ticket_number.strip(), scope)
-        if found is None:
-            return Response(
-                {"detail": "Ticket not found."}, status=status.HTTP_404_NOT_FOUND
-            )
-        kind, ticket = found
-        if kind != KIND_SERVICE:
-            return Response(
-                {"detail": "Only service requests have delivery steps."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        ticket, refusal = _service_ticket_or_response(request, ticket_number)
+        if refusal is not None:
+            return refusal
+        return Response(_resource_options(request.user, ticket))
+
+
+class RequestReviewView(APIView):
+    """Everything the officer's Review, Confirm and Approve screens show.
+
+    ``kind`` says what there is to compare: ``stock`` (quantity asked against
+    quantity free), ``booking`` (the calendar of the item or venue) or
+    ``task`` (the officer's own calendar and workload). ``provider`` is who the
+    requester will be told to contact. Nothing is changed by reading this.
+    """
+
+    permission_classes = [ISMPBearerRequired, CanActOnRequests]
+
+    @extend_schema(
+        tags=["Tickets"],
+        summary="What to review before approving a service request",
+        responses=OpenApiTypes.OBJECT,
+    )
+    def get(self, request, ticket_number):
+        ticket, refusal = _service_ticket_or_response(request, ticket_number)
+        if refusal is not None:
+            return refusal
 
         stock = list(_stock_for(ticket).select_related("campus"))
-        start, end = requested_window(ticket)
-        reserve_from = start or timezone.now()
-        wants = needs_stock(ticket, stock)
-        # A venue booking offers the venues; a borrowed item offers the stock.
-        if not is_borrowed(ticket) and wants:
-            stock = [item for item in stock if item.is_bookable]
-        suggested = suggest_resource(ticket, stock)
+        kind = effective_kind(ticket, stock)
         return Response(
             {
-                "borrowed": is_borrowed(ticket),
-                "booking": wants and not is_borrowed(ticket),
-                "needs_resource": wants and bool(stock),
-                "quantity": requested_quantity(ticket),
-                "starts_at": start,
-                "ends_at": end,
-                "suggested_id": suggested.pk if suggested else None,
-                "can_override": _role_of(request.user) in OVERRIDE_ROLES,
-                "resources": [
-                    {
-                        "id": resource.pk,
-                        "code": resource.code,
-                        "name": resource.name,
-                        "total": resource.total_quantity,
-                        "under_repair": resource.under_repair_quantity,
-                        "free": free_units(resource, reserve_from, end),
-                        "is_bookable": resource.is_bookable,
-                        "clashes": clash_summary(
-                            clashing_allocations(resource, reserve_from, end)
-                        )
-                        if resource.is_bookable
-                        else [],
-                        # Other requests still waiting for this item at these times, so the
-                        # officer can see the demand before choosing who gets it. Only a
-                        # booking has them: stock lent by the piece does not.
-                        **(
-                            {
-                                "waiting": [
-                                    {
-                                        "ticket_number": other.ticketNumber,
-                                        "title": other.title,
-                                        "starts_at": requested_window(other)[0],
-                                        "ends_at": requested_window(other)[1],
-                                    }
-                                    for other in (
-                                        waiting_requests(
-                                            resource,
-                                            ticket.department,
-                                            ticket.campus,
-                                            start,
-                                            end,
-                                            exclude_pk=ticket.pk,
-                                        )
-                                        if start and end
-                                        else []
-                                    )
-                                ]
-                            }
-                            if resource.is_bookable
-                            else {}
-                        ),
-                    }
-                    for resource in stock
-                ],
+                "kind": kind,
+                "asked": asked_summary(ticket),
+                "options": _resource_options(request.user, ticket, stock) if kind != "task" else None,
+                "provider": provider_details(ticket, request.user),
+                "schedule": officer_schedule(ticket),
+                "procurement_url": getattr(settings, "ISMP_PROCUREMENT_URL", ""),
             }
         )

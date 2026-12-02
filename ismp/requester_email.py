@@ -74,6 +74,8 @@ HEADINGS = {
     "Completed": "Your {noun} has been completed.",
     "Returned": "Your return has been recorded.",
     "Provided": "Your {item} is ready.",
+    "Approved": "Your {noun} has been approved.",
+    "Forwarded": "Please use the procurement system.",
 }
 INTROS = {
     "Submitted": (
@@ -112,6 +114,15 @@ INTROS = {
         "more is needed. If you would like to, you can rate this service."
     ),
     "Provided": "{Team} has handed over your {item}. {bring_back}",
+    "Approved": (
+        "{Team} has approved your {noun}. What you asked for and what is "
+        "being provided are below, with the person to contact if you need to."
+    ),
+    "Forwarded": (
+        "{Team} cannot buy this through ISMP. Please submit your request in "
+        "the procurement system, using the button below. We have closed it "
+        "here."
+    ),
 }
 
 # Wording that differs for a service request. Anything not listed here reads
@@ -343,6 +354,70 @@ def deliver_confirmation(user_id, ticket_number, title, category_name):
 # --------------------------------------------------------------------------
 
 
+def _approved(entry):
+    """True for the entry that says an officer approved the request."""
+    return entry.action == TicketAuditEntry.ACTION_REQUEST_APPROVED
+
+
+def _closed_by_action(ticket, action):
+    return (
+        ticket.status == "CLOSED"
+        and TicketAuditEntry.objects.filter(service_request=ticket, action=action).exists()
+    )
+
+
+def _forwarded(kind, ticket):
+    """True when the officer sent this request to the procurement system."""
+    return kind == "service" and _closed_by_action(
+        ticket, TicketAuditEntry.ACTION_FORWARDED_TO_PROCUREMENT
+    )
+
+
+def _moment_text(value):
+    """An ISO time saved on an offer, as people read it."""
+    from django.utils.dateparse import parse_datetime
+
+    from ismp.booking_availability import _pretty
+
+    parsed = parse_datetime(value) if isinstance(value, str) else None
+    return _pretty(parsed) if parsed is not None else ""
+
+
+def _offer_rows(ticket):
+    """Rows of ``(label, asked, offered, changed)`` comparing the request to the offer."""
+    offer = ticket.offer if isinstance(ticket.offer, dict) else {}
+    if not offer:
+        return []
+    asked, offered, kind = offer.get("asked") or {}, offer.get("offered") or {}, offer.get("kind")
+    rows = []
+
+    def add(label, was, now, compare=True):
+        was, now = was or "Not given", now or "Not given"
+        rows.append((label, was, now, compare and was != now and was != "Not given"))
+
+    if kind in ("stock", "booking") and offered.get("item"):
+        # The request names the item loosely and the register names it exactly,
+        # so the two are shown side by side and never flagged as a change.
+        add("Item", ticket.title or ticket.category, offered["item"], compare=False)
+    if kind == "stock":
+        add(
+            "Quantity",
+            str(asked["quantity"]) if asked.get("quantity") else "",
+            str(offered["quantity"]) if offered.get("quantity") else "",
+        )
+    if kind in ("stock", "booking"):
+        add("From", _moment_text(asked.get("starts_at")), _moment_text(offered.get("starts_at")))
+        add("Until", _moment_text(asked.get("ends_at")), _moment_text(offered.get("ends_at")))
+    else:
+        add(
+            "When",
+            _moment_text(asked.get("needed_by")) or _moment_text(asked.get("starts_at")),
+            _moment_text(offered.get("scheduled_start")),
+        )
+    # A row that says nothing on either side is not worth showing.
+    return [row for row in rows if not (row[1] == "Not given" and row[2] == "Not given")]
+
+
 def _handed_over(entry):
     """True for the entry that says a lent item was handed to the requester."""
     return entry.action == TicketAuditEntry.ACTION_REQUEST_PROVIDED
@@ -384,12 +459,14 @@ def notify_requester_status_change(kind, ticket, entry):
         stages = STAGES[kind]
         if _handed_over(entry):
             stage = "Provided"
+        elif _approved(entry):
+            stage = "Approved"
         else:
             stage = stages.get(entry.new_value)
         if stage is None:
             return
         # Moving between two holds is not a second email.
-        if not _handed_over(entry) and stages.get(entry.old_value) == stage:
+        if not (_handed_over(entry) or _approved(entry)) and stages.get(entry.old_value) == stage:
             return
         transaction.on_commit(
             partial(_dispatch, deliver_status, kind, ticket.pk, entry.pk)
@@ -406,17 +483,23 @@ def deliver_status(kind, ticket_id, entry_id):
 
     if _handed_over(entry):
         stage = "Provided"
+    elif _approved(entry):
+        stage = "Approved"
     else:
         stage = STAGES[kind].get(entry.new_value)
-    if kind == "service" and not _handed_over(entry):
-        # A returned item closes its request, so one email covers both steps.
+    if kind == "service" and not (_handed_over(entry) or _approved(entry)):
+        # A returned item, or a request sent to procurement, closes the request
+        # in one go, so a single email covers both steps.
         returned = _closed_at_return(kind, ticket)
+        forwarded = _forwarded(kind, ticket)
         if entry.new_value == "RESOLVED":
-            if returned:
+            if returned or forwarded:
                 return
             stage = "Completed"
         elif entry.new_value == "CLOSED" and returned:
             stage = "Returned"
+        elif entry.new_value == "CLOSED" and forwarded:
+            stage = "Forwarded"
     user = ticket.requester
     address = _recipient(user)
     ticket_number = _ticket_number(kind, ticket)
@@ -441,7 +524,7 @@ def deliver_status(kind, ticket_id, entry_id):
         defaults={
             "kind": RequesterEmailLog.KIND_STATUS,
             "ticket_number": ticket_number,
-            "status": entry.new_value or "PROVIDED",
+            "status": entry.new_value or ("APPROVED" if _approved(entry) else "PROVIDED"),
         },
     )
     if not created:
@@ -488,6 +571,14 @@ def deliver_status(kind, ticket_id, entry_id):
             "person can use it."
         )
 
+    provider, offer_rows, offer_message = None, [], ""
+    if stage == "Approved":
+        from ismp.service_review import provider_details
+
+        provider = provider_details(ticket, ticket.approved_by)
+        offer_rows = _offer_rows(ticket)
+        offer_message = ((ticket.offer or {}).get("message") or "").strip()
+
     intros = {**INTROS, **(SERVICE_INTROS if kind == "service" else {})}
     context = {
         "ticket_number": ticket_number,
@@ -504,7 +595,13 @@ def deliver_status(kind, ticket_id, entry_id):
         "reason_title": reason_title,
         "resolution": resolution,
         "resolution_title": resolution_title,
+        "provider": provider,
+        "offer_rows": offer_rows,
+        "offer_message": offer_message,
     }
+    if stage == "Forwarded":
+        context["cta_url"] = getattr(settings, "ISMP_PROCUREMENT_URL", "") or context["app_url"]
+        context["cta_label"] = "Open the procurement system"
     if finished:
         # Imported here because ticket_feedback itself announces ratings.
         from ismp.ticket_feedback import feedback_link
@@ -522,6 +619,14 @@ def deliver_status(kind, ticket_id, entry_id):
         lines += [f"{reason_title} {reason}", ""]
     if resolution:
         lines += [resolution_line, ""]
+    if provider is not None:
+        lines += ["Your contact: " + ", ".join(filter(None, [provider["name"], provider["email"], provider["phone"]])), ""]
+        for label, was, now, _changed in offer_rows:
+            lines.append(f"{label}: you asked for {was}; we are providing {now}")
+        if offer_rows:
+            lines.append("")
+        if offer_message:
+            lines += [f"Message from {provider['name'] or 'the team'}: {offer_message}", ""]
     lines += [
         f"Ticket number: {ticket_number}",
         f"Status: {stage}",
