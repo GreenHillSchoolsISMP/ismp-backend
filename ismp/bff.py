@@ -11,8 +11,11 @@ Losing the ability to renew ends the session: the next request is anonymous
 again and the frontend sends the user to Auth (``prompt=none`` first).
 """
 
+import base64
+import binascii
 import hashlib
 import hmac
+import json
 import logging
 import os
 import secrets
@@ -108,6 +111,46 @@ def hash_session_id(raw_id):
 
     key = settings.TOKEN_ENCRYPTION_KEY.encode()
     return hmac.new(key, raw_id.encode(), hashlib.sha256).hexdigest()
+
+
+def systems_in_token(token):
+    """The system names Auth put in an access token, or ``[]``.
+
+    Auth lists every system a person may open in the token's
+    ``authorized_systems`` claim, and the app switcher needs that list on every
+    page, long after the token was swapped for a session. The token is our own
+    -- fetched from Auth over TLS and encrypted at rest since -- so the payload
+    is read without re-checking the signature. Nothing is authorized here: the
+    list only decides which tiles the switcher draws.
+    """
+
+    if not token or token.count(".") < 2:
+        return []
+    payload = token.split(".")[1]
+    try:
+        padded = payload + "=" * (-len(payload) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(padded.encode()))
+    except (ValueError, TypeError, binascii.Error):
+        return []
+    if not isinstance(claims, dict):
+        return []
+    names = claims.get("authorized_systems")
+    if not isinstance(names, list):
+        return []
+    return [name for name in names if isinstance(name, str) and name.strip()]
+
+
+def session_systems(session):
+    """The systems the signed-in session may open, or ``[]`` when unknown."""
+
+    if session is None:
+        return []
+    try:
+        return systems_in_token(decrypt_token(session.access_token))
+    except TokenStoreUnavailable:
+        # A key rotation that cannot open this row ends the session elsewhere;
+        # here it only costs the switcher its tiles.
+        return []
 
 
 def cookie_name():

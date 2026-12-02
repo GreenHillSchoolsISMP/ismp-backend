@@ -17,8 +17,8 @@ from ismp.demo_login import demo_session_user
 from ismp.oidc_auth import SsoSessionAuthentication
 
 
-def session_payload(user):
-    """Who is signed in. Never carries a token."""
+def session_payload(user, systems=()):
+    """Who is signed in, and which systems they may open. Never a token."""
 
     profile = getattr(user, "profile", None)
     full_name = (getattr(profile, "full_name", "") or "").strip()
@@ -32,6 +32,10 @@ def session_payload(user):
             or user.get_username(),
             "role": getattr(profile, "role", "") or "",
             "is_staff": bool(user.is_staff or user.is_superuser),
+            # The switcher's tiles. An empty list means Auth reported none (or
+            # this sign-in has no Auth token behind it), and the header then
+            # offers the workspace alone.
+            "authorized_systems": list(systems),
         },
     }
 
@@ -60,7 +64,7 @@ class SsoSessionView(APIView):
             response = Response({"signed_in": False})
             bff.clear_session_cookie(response)
             return response
-        payload = session_payload(session.user)
+        payload = session_payload(session.user, bff.session_systems(session))
         payload["expires_at"] = session.expires_at
         return Response(payload)
 

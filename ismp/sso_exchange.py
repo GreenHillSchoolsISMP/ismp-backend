@@ -154,7 +154,7 @@ class SsoTokenExchangeView(APIView):
         user = user_from_claims(claims)
 
         raw_id, _session = bff.start_session(user, tokens)
-        response = Response(session_payload(user))
+        response = Response(session_payload(user, bff.systems_in_token(access_token)))
         bff.set_session_cookie(response, raw_id)
         get_token(request)
         return response

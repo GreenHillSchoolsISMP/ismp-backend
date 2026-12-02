@@ -102,6 +102,8 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    # Last in the list, so it sees every answer the API produced.
+    "ismp.middleware.NoStoreApiResponses",
 ]
 
 ROOT_URLCONF = "greenhill.urls"
