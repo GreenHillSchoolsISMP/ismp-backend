@@ -91,7 +91,11 @@ from ismp.work_orders import (
     WorkOrderListView,
     WorkOrderStartView,
 )
-from ismp.request_lifecycle import RequestLifecycleView, RequestResourceOptionsView
+from ismp.request_lifecycle import (
+    RequestLifecycleView,
+    RequestResourceOptionsView,
+    RequestReviewView,
+)
 from ismp.resources import (
     ResourceAdjustView,
     ResourceDetailView,
@@ -583,6 +587,11 @@ urlpatterns = [
         "technician/tickets/<str:ticket_number>/resource-options/",
         RequestResourceOptionsView.as_view(),
         name="ticket-resource-options",
+    ),
+    path(
+        "technician/tickets/<str:ticket_number>/review/",
+        RequestReviewView.as_view(),
+        name="ticket-review",
     ),
     path(
         "technician/tickets/<str:ticket_number>/assign-to-me/",

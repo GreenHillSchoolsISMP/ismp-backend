@@ -231,6 +231,7 @@ class ServiceSerializer(serializers.ModelSerializer):
             "requirements",
             "eligibility",
             "requires_purchase",
+            "fulfilment_kind",
             "is_active",
             "form_fields",
         ]
