@@ -270,6 +270,34 @@ def test_each_service_stage_sends_one_email(
     assert f"{APP}/requests/{ticket.ticketNumber}" in html_of(mail.outbox[0])
 
 
+def test_a_declined_request_says_it_was_declined_and_why(commit, requester, make_service):
+    ticket = make_service(
+        requester=requester,
+        status="SUBMITTED",
+        declined_at=timezone.now(),
+        decline_reason="The bus is booked for an exam trip that day.",
+    )
+
+    commit(move, "service", ticket, "SUBMITTED", "CLOSED", "")
+
+    assert len(mail.outbox) == 1
+    assert mail.outbox[0].subject == f"{ticket.ticketNumber}: Declined"
+    page = html_of(mail.outbox[0])
+    assert "was declined" in page
+    assert "Why it was declined." in page
+    assert "The bus is booked for an exam trip that day." in page
+    assert "The bus is booked for an exam trip that day." in mail.outbox[0].body
+
+
+def test_a_request_closed_without_being_declined_is_still_just_closed(commit, requester, make_service):
+    ticket = make_service(requester=requester, status="RESOLVED")
+
+    commit(move, "service", ticket, "RESOLVED", "CLOSED")
+
+    assert mail.outbox[0].subject == f"{ticket.ticketNumber}: Closed"
+    assert "Why it was declined." not in html_of(mail.outbox[0])
+
+
 def test_a_service_request_moving_to_open_sends_nothing(
     commit, requester, make_service
 ):

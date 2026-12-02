@@ -45,6 +45,7 @@ from ismp.models import (
     UserProfile,
     UserSession,
 )
+from ismp.booking_availability import STATUS_TAKEN, check_availability
 from ismp.serviceformvalidation import (
     collect_form_definition_errors,
     collect_service_detail_errors,
@@ -731,6 +732,8 @@ class TicketSerializer(serializers.ModelSerializer):
             "service_details",
             "attachments",
             "attachment_count",
+            "declined_at",
+            "decline_reason",
             "deleted_at",
             "createdAt",
             "updatedAt",
@@ -750,6 +753,8 @@ class TicketSerializer(serializers.ModelSerializer):
             "attachment_count",
             "resolution_summary",
             "resolved_at",
+            "declined_at",
+            "decline_reason",
         ]
         extra_kwargs = {
             "service_location": {"required": False, "allow_blank": True},
@@ -959,6 +964,18 @@ class TicketSerializer(serializers.ModelSerializer):
         )
         if detail_errors:
             raise serializers.ValidationError({"service_details": detail_errors})
+
+        # Something that is already booked for those times cannot be asked for.
+        taken = check_availability(
+            attrs["department"],
+            attrs["campus"],
+            attrs.get("service_details") or {},
+            attrs.get("title", ""),
+        )
+        if taken["status"] == STATUS_TAKEN:
+            raise serializers.ValidationError(
+                {"service_details": {taken.get("field") or "detail": [taken["message"]]}}
+            )
         return attrs
 
     @staticmethod
