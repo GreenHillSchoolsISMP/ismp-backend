@@ -69,6 +69,7 @@ HEADINGS = {
     "Resolved": "Your {noun} has been resolved.",
     "Reopened": "Your {noun} has been reopened.",
     "Closed": "Your {noun} is closed.",
+    "Declined": "Your {noun} was declined.",
 }
 INTROS = {
     "Submitted": (
@@ -92,6 +93,10 @@ INTROS = {
         "We will email you again when work starts."
     ),
     "Closed": "Your {noun} is now closed. Thank you for letting us know.",
+    "Declined": (
+        "{Team} could not go ahead with your {noun}. The reason is below. "
+        "You are welcome to send a new request if it still applies."
+    ),
 }
 
 
@@ -379,8 +384,20 @@ def deliver_status(kind, ticket_id, entry_id):
     team_name = _team(ticket)
     team, team_cap = _team_phrases(team_name)
     reason = ""
+    reason_title = "Why it is on hold."
     if stage == "On hold":
         reason = (entry.reason or "").strip()
+    # A declined request closes too, but "closed" would not say that it was
+    # refused or why, so it gets its own words and the officer's reason.
+    declined = (
+        kind == "service"
+        and stage == "Closed"
+        and getattr(ticket, "declined_at", None) is not None
+    )
+    if declined:
+        stage = "Declined"
+        reason = (getattr(ticket, "decline_reason", "") or "").strip()
+        reason_title = "Why it was declined."
     resolution = ""
     if stage == "Resolved":
         resolution = (getattr(ticket, "resolution_summary", "") or "").strip()
@@ -395,6 +412,7 @@ def deliver_status(kind, ticket_id, entry_id):
         "heading": HEADINGS[stage].format(noun=noun),
         "intro": INTROS[stage].format(noun=noun, team=team, Team=team_cap),
         "reason": reason,
+        "reason_title": reason_title,
         "resolution": resolution,
     }
     if stage == "Resolved":
@@ -407,7 +425,7 @@ def deliver_status(kind, ticket_id, entry_id):
     html = render_to_string("ismp/emails/requester_status.html", context)
     lines = [context["heading"], "", context["intro"], ""]
     if reason:
-        lines += [f"Reason: {reason}", ""]
+        lines += [f"{reason_title} {reason}", ""]
     if resolution:
         lines += [f"Resolution: {resolution}", ""]
     lines += [

@@ -40,6 +40,7 @@ from ismp.models import (
     TicketAuditEntry,
     UserProfile,
 )
+from ismp.booking_availability import waiting_requests
 from ismp.resource_allocation import (
     CONDITIONS,
     current_allocation,
@@ -548,6 +549,35 @@ class RequestResourceOptionsView(APIView):
                         )
                         if resource.is_bookable
                         else [],
+                        # Other requests still waiting for this item at these times, so the
+                        # officer can see the demand before choosing who gets it. Only a
+                        # booking has them: stock lent by the piece does not.
+                        **(
+                            {
+                                "waiting": [
+                                    {
+                                        "ticket_number": other.ticketNumber,
+                                        "title": other.title,
+                                        "starts_at": requested_window(other)[0],
+                                        "ends_at": requested_window(other)[1],
+                                    }
+                                    for other in (
+                                        waiting_requests(
+                                            resource,
+                                            ticket.department,
+                                            ticket.campus,
+                                            start,
+                                            end,
+                                            exclude_pk=ticket.pk,
+                                        )
+                                        if start and end
+                                        else []
+                                    )
+                                ]
+                            }
+                            if resource.is_bookable
+                            else {}
+                        ),
                     }
                     for resource in stock
                 ],
