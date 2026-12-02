@@ -18,6 +18,9 @@ because the validator treats an unticked checkbox as missing.
 
 import re
 
+# The vehicles a school bus booking can ask for. The names match the Resource register.
+BUSES = ["Large bus", "Mini bus", "Coaster"]
+
 DATE = "date"
 DATETIME = "datetime-local"
 
@@ -1545,6 +1548,7 @@ CATALOGUE_STRUCTURE = [
                         "Athletics meet",
                     ],
                     [
+                        choice("Which bus", BUSES),
                         text("Destination"),
                         moment("Departure"),
                         number("Number of days"),
@@ -1564,6 +1568,7 @@ CATALOGUE_STRUCTURE = [
                         "Study tour abroad (local leg)",
                     ],
                     [
+                        choice("Which bus", BUSES),
                         text("Destination"),
                         moment("Departure"),
                         moment("Return"),
@@ -1585,6 +1590,7 @@ CATALOGUE_STRUCTURE = [
                         "Rugby match",
                     ],
                     [
+                        choice("Which bus", BUSES),
                         text("Sport"),
                         text("Venue"),
                         moment("Departure"),
@@ -1605,6 +1611,7 @@ CATALOGUE_STRUCTURE = [
                         "Choir performance",
                     ],
                     [
+                        choice("Which bus", BUSES),
                         text("Event"),
                         text("Venue"),
                         moment("Departure"),
