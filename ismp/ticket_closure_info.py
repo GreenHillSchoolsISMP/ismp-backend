@@ -69,14 +69,23 @@ def was_reopened(kind, ticket):
 
 
 def closed_by(kind, ticket):
-    """'auto', 'requester', or None while the ticket is not closed."""
+    """'auto', 'return', 'requester', or None while the ticket is not closed."""
     if ticket.status != CLOSED:
         return None
-    automatic = TicketAuditEntry.objects.filter(
-        **_owner(kind, ticket),
-        action=TicketAuditEntry.ACTION_AUTO_CLOSED,
-    ).exists()
-    return "auto" if automatic else "requester"
+    actions = set(
+        TicketAuditEntry.objects.filter(
+            **_owner(kind, ticket),
+            action__in=(
+                TicketAuditEntry.ACTION_AUTO_CLOSED,
+                TicketAuditEntry.ACTION_CLOSED_AT_RETURN,
+            ),
+        ).values_list("action", flat=True)
+    )
+    if TicketAuditEntry.ACTION_AUTO_CLOSED in actions:
+        return "auto"
+    if TicketAuditEntry.ACTION_CLOSED_AT_RETURN in actions:
+        return "return"
+    return "requester"
 
 def requester_reopen_count(kind, ticket):
     """How many times the requester has reopened this ticket."""
