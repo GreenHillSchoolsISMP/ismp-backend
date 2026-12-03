@@ -1,5 +1,7 @@
 """Sessions kept on the server: no token ever reaches the browser."""
 
+import base64
+import json
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlparse
@@ -68,6 +70,21 @@ def _user(email=EMAIL):
     return user
 
 
+def _access_token(systems=("ISMP", "PMS"), **extra_claims):
+    """An access token shaped like Auth's: a JWT whose payload holds the list.
+
+    The signature is never checked here -- ISMP reads its own stored token --
+    so the two other segments only have to be present.
+    """
+
+    claims = {"email": EMAIL, "authorized_systems": list(systems)}
+    claims.update(extra_claims)
+    payload = base64.urlsafe_b64encode(
+        json.dumps(claims).encode()
+    ).decode().rstrip("=")
+    return f"header.{payload}.signature"
+
+
 @override_settings(
     ISMP_AUTH_ENFORCED=True,
     ISMP_BFF_SESSIONS=True,
@@ -107,6 +124,23 @@ class SessionExchangeTests(APITestCase):
         self.assertEqual(bff.decrypt_token(session.id_token), "id-1")
         self.assertNotIn("access-1", session.access_token)
         self.assertNotEqual(session.session_hash, response.cookies[COOKIE].value)
+
+    @patch("ismp.sso_exchange.requests.get")
+    @patch("ismp.sso_exchange.requests.post")
+    def test_the_exchange_reports_the_systems_the_account_may_open(
+        self, mock_post, mock_get
+    ):
+        """The switcher draws its tiles from the freshly issued token."""
+        mock_post.return_value = _response(
+            200, _tokens(access_token=_access_token(["ISMP", "EID"]))
+        )
+        mock_get.return_value = _response(200, _claims())
+
+        response = self.client.post(self.url, self.body, format="json")
+
+        self.assertEqual(
+            response.json()["user"]["authorized_systems"], ["ISMP", "EID"]
+        )
 
     @patch("ismp.sso_exchange.requests.get")
     @patch("ismp.sso_exchange.requests.post")
@@ -258,6 +292,27 @@ class SessionEndpointTests(APITestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.json()["signed_in"])
+
+    def test_it_reports_the_systems_the_account_may_open(self):
+        raw_id, _session = bff.start_session(
+            self.user,
+            _tokens(access_token=_access_token(["EID", "ISMP", "Procurement"])),
+        )
+        self.client.cookies[COOKIE] = raw_id
+
+        payload = self.client.get(self.url).json()
+
+        self.assertEqual(
+            payload["user"]["authorized_systems"], ["EID", "ISMP", "Procurement"]
+        )
+
+    def test_a_token_that_is_not_a_jwt_reports_no_systems(self):
+        """An older or opaque token only costs the switcher its tiles."""
+        self._sign_in()
+
+        payload = self.client.get(self.url).json()
+
+        self.assertEqual(payload["user"]["authorized_systems"], [])
 
     def test_a_session_cookie_authenticates_staff_requests(self):
         self._sign_in()

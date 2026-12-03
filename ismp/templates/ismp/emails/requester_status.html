@@ -17,7 +17,7 @@
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#fff8de;border-radius:12px;">
           <tr>
             <td style="padding:16px 20px;font-size:13px;line-height:1.6;color:#5b4a00;">
-              <strong>Why it is on hold.</strong> {{ reason }}
+              <strong>{{ reason_title|default:"Why it is on hold." }}</strong> {{ reason }}
             </td>
           </tr>
         </table>
@@ -30,7 +30,56 @@
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#f4f6fb;border:1px solid #dfe5f1;border-radius:12px;">
           <tr>
             <td style="padding:16px 20px;font-size:13px;line-height:1.6;color:#16203a;">
-              <strong>What was done.</strong> {{ resolution }}
+              <strong>{{ resolution_title|default:"What was done." }}</strong> {{ resolution }}
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+    {% endif %}
+    {% if provider %}
+    <tr>
+      <td style="padding:26px 36px 0;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#f4f6fb;border:1px solid #dfe5f1;border-radius:12px;">
+          <tr>
+            <td style="padding:16px 20px;font-size:13px;line-height:1.7;color:#16203a;">
+              <strong>Who will provide it.</strong><br>
+              {{ provider.name }}{% if provider.role %}, {{ provider.role }}{% endif %}{% if provider.department %} ({{ provider.department }}){% endif %}<br>
+              {% if provider.email %}Email: {{ provider.email }}<br>{% endif %}
+              {% if provider.phone %}Phone: {{ provider.phone }}{% endif %}
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+    {% endif %}
+    {% if offer_rows %}
+    <tr>
+      <td style="padding:20px 36px 0;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="8" border="0" style="border:1px solid #dfe5f1;border-radius:12px;font-size:13px;color:#16203a;">
+          <tr style="background:#f4f6fb;">
+            <td style="font-weight:800;">&nbsp;</td>
+            <td style="font-weight:800;">You asked for</td>
+            <td style="font-weight:800;">Being provided</td>
+          </tr>
+          {% for label, was, now, changed in offer_rows %}
+          <tr>
+            <td style="font-weight:700;border-top:1px solid #dfe5f1;">{{ label }}</td>
+            <td style="border-top:1px solid #dfe5f1;">{{ was }}</td>
+            <td style="border-top:1px solid #dfe5f1;{% if changed %}font-weight:800;color:#8a5a00;{% endif %}">{{ now }}{% if changed %} (changed){% endif %}</td>
+          </tr>
+          {% endfor %}
+        </table>
+      </td>
+    </tr>
+    {% endif %}
+    {% if offer_message %}
+    <tr>
+      <td style="padding:20px 36px 0;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#fff8de;border-radius:12px;">
+          <tr>
+            <td style="padding:16px 20px;font-size:13px;line-height:1.6;color:#5b4a00;">
+              <strong>A note from the team.</strong> {{ offer_message }}
             </td>
           </tr>
         </table>

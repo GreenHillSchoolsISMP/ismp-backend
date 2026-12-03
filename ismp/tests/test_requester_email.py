@@ -254,7 +254,7 @@ def test_moving_between_two_holds_is_not_a_second_email(
         ("SUBMITTED", "IN_PROGRESS", "In progress"),
         ("IN_PROGRESS", "PENDING_PARTS", "On hold"),
         ("SUBMITTED", "PENDING_APPROVAL", "Pending approval"),
-        ("IN_PROGRESS", "RESOLVED", "Resolved"),
+        ("IN_PROGRESS", "RESOLVED", "Completed"),
         ("RESOLVED", "CLOSED", "Closed"),
     ],
 )
@@ -268,6 +268,85 @@ def test_each_service_stage_sends_one_email(
     assert len(mail.outbox) == 1
     assert mail.outbox[0].subject == f"{ticket.ticketNumber}: {label}"
     assert f"{APP}/requests/{ticket.ticketNumber}" in html_of(mail.outbox[0])
+
+
+def test_a_completed_service_asks_the_requester_to_confirm_in_service_words(
+    commit, requester, make_service
+):
+    ticket = make_service(
+        requester=requester, status="IN_PROGRESS", resolution_summary="Wi-Fi set up and tested."
+    )
+
+    commit(move, "service", ticket, "IN_PROGRESS", "RESOLVED", "")
+
+    assert len(mail.outbox) == 1
+    page = html_of(mail.outbox[0])
+    assert "Your request has been completed." in page
+    assert "confirm you received what you asked for" in page
+    assert "Confirm your request" in page
+    assert "Wi-Fi set up and tested." in page
+    assert "not fixed" not in page
+    assert "Confirm your resolution" not in page
+
+
+def test_a_resolved_incident_keeps_its_original_words(commit, requester, make_incident):
+    incident = make_incident(requester=requester, status="IN_PROGRESS")
+
+    commit(move, "incident", incident, "IN_PROGRESS", "RESOLVED", "")
+
+    assert mail.outbox[0].subject == f"{incident.ticket_number}: Resolved"
+    page = html_of(mail.outbox[0])
+    assert "Your report has been resolved." in page
+    assert "If it is not fixed" in page
+    assert "Confirm your resolution" in page
+
+
+def test_a_reopened_service_does_not_say_a_problem_was_not_fixed(
+    commit, requester, make_service
+):
+    ticket = make_service(requester=requester, status="RESOLVED")
+
+    commit(move, "service", ticket, "RESOLVED", "REOPENED", "")
+
+    page = html_of(mail.outbox[0])
+    assert "something was missing or wrong" in page
+    assert "problem is not fixed" not in page
+
+
+def test_a_reopened_incident_keeps_its_original_words(commit, requester, make_incident):
+    incident = make_incident(requester=requester, status="RESOLVED")
+
+    commit(move, "incident", incident, "RESOLVED", "REOPENED", "")
+
+    assert "the problem is not fixed" in html_of(mail.outbox[0])
+
+
+def test_a_declined_request_says_it_was_declined_and_why(commit, requester, make_service):
+    ticket = make_service(
+        requester=requester,
+        status="SUBMITTED",
+        declined_at=timezone.now(),
+        decline_reason="The bus is booked for an exam trip that day.",
+    )
+
+    commit(move, "service", ticket, "SUBMITTED", "CLOSED", "")
+
+    assert len(mail.outbox) == 1
+    assert mail.outbox[0].subject == f"{ticket.ticketNumber}: Declined"
+    page = html_of(mail.outbox[0])
+    assert "was declined" in page
+    assert "Why it was declined." in page
+    assert "The bus is booked for an exam trip that day." in page
+    assert "The bus is booked for an exam trip that day." in mail.outbox[0].body
+
+
+def test_a_request_closed_without_being_declined_is_still_just_closed(commit, requester, make_service):
+    ticket = make_service(requester=requester, status="RESOLVED")
+
+    commit(move, "service", ticket, "RESOLVED", "CLOSED")
+
+    assert mail.outbox[0].subject == f"{ticket.ticketNumber}: Closed"
+    assert "Why it was declined." not in html_of(mail.outbox[0])
 
 
 def test_a_service_request_moving_to_open_sends_nothing(

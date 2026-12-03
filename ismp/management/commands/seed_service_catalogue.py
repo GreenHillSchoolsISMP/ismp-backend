@@ -17,6 +17,7 @@ from ismp.service_catalogue_structure import (
     CATALOGUE_STRUCTURE,
     RETIRED_SERVICES,
 )
+from ismp.service_kinds import kind_of
 
 # department -> (approval, target, requirements)
 # The approval and target here are the department defaults. A service can
@@ -516,6 +517,7 @@ class Command(BaseCommand):
                             "requirements",
                             SERVICE_REQUIREMENTS.get(name, ""),
                         ),
+                        fulfilment_kind=kind_of(name),
                         is_active=True,
                     )
                     counts["new_services"] += 1

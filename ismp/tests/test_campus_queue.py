@@ -391,6 +391,10 @@ def test_incident_and_service_results_share_one_shape(world, officer_client):
         "declined_at",
         "decline_reason",
         "allocation",
+        "fulfilment_kind",
+        "offer",
+        "scheduled_start",
+        "scheduled_end",
     }
     incident_item = by_number[number_of(incident)]
     service_item = by_number[number_of(service)]

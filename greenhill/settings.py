@@ -102,6 +102,8 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    # Last in the list, so it sees every answer the API produced.
+    "ismp.middleware.NoStoreApiResponses",
 ]
 
 ROOT_URLCONF = "greenhill.urls"
@@ -321,6 +323,10 @@ ISMP_GEOCODE_USER_AGENT = os.environ.get(
 
 # Confirmation emails for public reports.
 ISMP_PUBLIC_URL = os.environ.get("ISMP_PUBLIC_URL", "http://localhost:5173")
+# Where a requester goes to buy something. An officer who forwards a request
+# to procurement sends the requester this link. A placeholder until the
+# real address is set in the environment.
+ISMP_PROCUREMENT_URL = os.environ.get("ISMP_PROCUREMENT_URL", "https://procurement.example.com")
 # Set to false to stop status-update emails without redeploying.
 ISMP_STATUS_EMAILS = _env_flag("ISMP_STATUS_EMAILS", True)
 ISMP_ESCALATION_EMAILS = _env_flag("ISMP_ESCALATION_EMAILS", True)

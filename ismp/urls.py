@@ -82,6 +82,7 @@ from ismp.bookings import (
 )
 from ismp.issuance import IssueListView, IssueReturnView
 from ismp.operations_report import OperationsReportView
+from ismp.booking_availability import AvailabilityView
 from ismp.overview import OverviewView
 from ismp.work_orders import (
     AssigneeListView,
@@ -90,7 +91,11 @@ from ismp.work_orders import (
     WorkOrderListView,
     WorkOrderStartView,
 )
-from ismp.request_lifecycle import RequestLifecycleView, RequestResourceOptionsView
+from ismp.request_lifecycle import (
+    RequestLifecycleView,
+    RequestResourceOptionsView,
+    RequestReviewView,
+)
 from ismp.resources import (
     ResourceAdjustView,
     ResourceDetailView,
@@ -560,6 +565,7 @@ urlpatterns = [
         SchedulingRuleView.as_view(),
         name="scheduling-rule",
     ),
+    path("resources/availability/", AvailabilityView.as_view(), name="resource-availability"),
     path("resources/", ResourceListView.as_view(), name="resource-list"),
     path("resources/<int:pk>/", ResourceDetailView.as_view(), name="resource-detail"),
     path(
@@ -581,6 +587,11 @@ urlpatterns = [
         "technician/tickets/<str:ticket_number>/resource-options/",
         RequestResourceOptionsView.as_view(),
         name="ticket-resource-options",
+    ),
+    path(
+        "technician/tickets/<str:ticket_number>/review/",
+        RequestReviewView.as_view(),
+        name="ticket-review",
     ),
     path(
         "technician/tickets/<str:ticket_number>/assign-to-me/",

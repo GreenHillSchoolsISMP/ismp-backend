@@ -69,6 +69,13 @@ HEADINGS = {
     "Resolved": "Your {noun} has been resolved.",
     "Reopened": "Your {noun} has been reopened.",
     "Closed": "Your {noun} is closed.",
+    "Declined": "Your {noun} was declined.",
+    # Service requests only. A service is not "fixed", it is provided.
+    "Completed": "Your {noun} has been completed.",
+    "Returned": "Your return has been recorded.",
+    "Provided": "Your {item} is ready.",
+    "Approved": "Your {noun} has been approved.",
+    "Forwarded": "Please use the procurement system.",
 }
 INTROS = {
     "Submitted": (
@@ -92,6 +99,40 @@ INTROS = {
         "We will email you again when work starts."
     ),
     "Closed": "Your {noun} is now closed. Thank you for letting us know.",
+    "Declined": (
+        "{Team} could not go ahead with your {noun}. The reason is below. "
+        "You are welcome to send a new request if it still applies."
+    ),
+    "Completed": (
+        "{Team} has finished your {noun}. Please confirm you received what "
+        "you asked for. If something is missing or not right, open the "
+        "request and reopen it. If we do not hear from you, it closes "
+        "automatically 48 hours after it was completed."
+    ),
+    "Returned": (
+        "{Team} has recorded the return of your {item}. Thank you. Nothing "
+        "more is needed. If you would like to, you can rate this service."
+    ),
+    "Provided": "{Team} has handed over your {item}. {bring_back}",
+    "Approved": (
+        "{Team} has approved your {noun}. What you asked for and what is "
+        "being provided are below, with the person to contact if you need to."
+    ),
+    "Forwarded": (
+        "{Team} cannot buy this through ISMP. Please submit your request in "
+        "the procurement system, using the button below. We have closed it "
+        "here."
+    ),
+}
+
+# Wording that differs for a service request. Anything not listed here reads
+# the same for a service as for an incident.
+SERVICE_INTROS = {
+    "Reopened": (
+        "Thank you for telling us something was missing or wrong. Your "
+        "{noun} has been sent to the team lead, who will assign someone to "
+        "it. We will email you again when work starts."
+    ),
 }
 
 
@@ -313,6 +354,97 @@ def deliver_confirmation(user_id, ticket_number, title, category_name):
 # --------------------------------------------------------------------------
 
 
+def _approved(entry):
+    """True for the entry that says an officer approved the request."""
+    return entry.action == TicketAuditEntry.ACTION_REQUEST_APPROVED
+
+
+def _closed_by_action(ticket, action):
+    return (
+        ticket.status == "CLOSED"
+        and TicketAuditEntry.objects.filter(service_request=ticket, action=action).exists()
+    )
+
+
+def _forwarded(kind, ticket):
+    """True when the officer sent this request to the procurement system."""
+    return kind == "service" and _closed_by_action(
+        ticket, TicketAuditEntry.ACTION_FORWARDED_TO_PROCUREMENT
+    )
+
+
+def _moment_text(value):
+    """An ISO time saved on an offer, as people read it."""
+    from django.utils.dateparse import parse_datetime
+
+    from ismp.booking_availability import _pretty
+
+    parsed = parse_datetime(value) if isinstance(value, str) else None
+    return _pretty(parsed) if parsed is not None else ""
+
+
+def _offer_rows(ticket):
+    """Rows of ``(label, asked, offered, changed)`` comparing the request to the offer."""
+    offer = ticket.offer if isinstance(ticket.offer, dict) else {}
+    if not offer:
+        return []
+    asked, offered, kind = offer.get("asked") or {}, offer.get("offered") or {}, offer.get("kind")
+    rows = []
+
+    def add(label, was, now, compare=True):
+        was, now = was or "Not given", now or "Not given"
+        rows.append((label, was, now, compare and was != now and was != "Not given"))
+
+    if kind in ("stock", "booking") and offered.get("item"):
+        # The request names the item loosely and the register names it exactly,
+        # so the two are shown side by side and never flagged as a change.
+        add("Item", ticket.title or ticket.category, offered["item"], compare=False)
+    if kind == "stock":
+        add(
+            "Quantity",
+            str(asked["quantity"]) if asked.get("quantity") else "",
+            str(offered["quantity"]) if offered.get("quantity") else "",
+        )
+    if kind in ("stock", "booking"):
+        add("From", _moment_text(asked.get("starts_at")), _moment_text(offered.get("starts_at")))
+        add("Until", _moment_text(asked.get("ends_at")), _moment_text(offered.get("ends_at")))
+    else:
+        add(
+            "When",
+            _moment_text(asked.get("needed_by")) or _moment_text(asked.get("starts_at")),
+            _moment_text(offered.get("scheduled_start")),
+        )
+    # A row that says nothing on either side is not worth showing.
+    return [row for row in rows if not (row[1] == "Not given" and row[2] == "Not given")]
+
+
+def _handed_over(entry):
+    """True for the entry that says a lent item was handed to the requester."""
+    return entry.action == TicketAuditEntry.ACTION_REQUEST_PROVIDED
+
+
+def _closed_at_return(kind, ticket):
+    """True when a returned item closed this service request with it."""
+    return (
+        kind == "service"
+        and ticket.status == "CLOSED"
+        and TicketAuditEntry.objects.filter(
+            service_request=ticket,
+            action=TicketAuditEntry.ACTION_CLOSED_AT_RETURN,
+        ).exists()
+    )
+
+
+def _lent_item(ticket):
+    """The name of the item lent for this request and when it is due back."""
+    allocation = (
+        ticket.allocations.select_related("resource").order_by("-id").first()
+    )
+    if allocation is None:
+        return "item", None
+    return allocation.resource.name, allocation.ends_at
+
+
 def notify_requester_status_change(kind, ticket, entry):
     """Queue a status email for the signed-in requester. Never raises.
 
@@ -325,11 +457,16 @@ def notify_requester_status_change(kind, ticket, entry):
             logger.info("Status emails are switched off (ISMP_STATUS_EMAILS).")
             return
         stages = STAGES[kind]
-        stage = stages.get(entry.new_value)
+        if _handed_over(entry):
+            stage = "Provided"
+        elif _approved(entry):
+            stage = "Approved"
+        else:
+            stage = stages.get(entry.new_value)
         if stage is None:
             return
         # Moving between two holds is not a second email.
-        if stages.get(entry.old_value) == stage:
+        if not (_handed_over(entry) or _approved(entry)) and stages.get(entry.old_value) == stage:
             return
         transaction.on_commit(
             partial(_dispatch, deliver_status, kind, ticket.pk, entry.pk)
@@ -344,7 +481,25 @@ def deliver_status(kind, ticket_id, entry_id):
     if entry is None or ticket is None or ticket.requester_id is None:
         return
 
-    stage = STAGES[kind].get(entry.new_value)
+    if _handed_over(entry):
+        stage = "Provided"
+    elif _approved(entry):
+        stage = "Approved"
+    else:
+        stage = STAGES[kind].get(entry.new_value)
+    if kind == "service" and not (_handed_over(entry) or _approved(entry)):
+        # A returned item, or a request sent to procurement, closes the request
+        # in one go, so a single email covers both steps.
+        returned = _closed_at_return(kind, ticket)
+        forwarded = _forwarded(kind, ticket)
+        if entry.new_value == "RESOLVED":
+            if returned or forwarded:
+                return
+            stage = "Completed"
+        elif entry.new_value == "CLOSED" and returned:
+            stage = "Returned"
+        elif entry.new_value == "CLOSED" and forwarded:
+            stage = "Forwarded"
     user = ticket.requester
     address = _recipient(user)
     ticket_number = _ticket_number(kind, ticket)
@@ -369,7 +524,7 @@ def deliver_status(kind, ticket_id, entry_id):
         defaults={
             "kind": RequesterEmailLog.KIND_STATUS,
             "ticket_number": ticket_number,
-            "status": entry.new_value,
+            "status": entry.new_value or ("APPROVED" if _approved(entry) else "PROVIDED"),
         },
     )
     if not created:
@@ -379,12 +534,52 @@ def deliver_status(kind, ticket_id, entry_id):
     team_name = _team(ticket)
     team, team_cap = _team_phrases(team_name)
     reason = ""
+    reason_title = "Why it is on hold."
     if stage == "On hold":
         reason = (entry.reason or "").strip()
+    # A declined request closes too, but "closed" would not say that it was
+    # refused or why, so it gets its own words and the officer's reason.
+    declined = (
+        kind == "service"
+        and stage == "Closed"
+        and getattr(ticket, "declined_at", None) is not None
+    )
+    if declined:
+        stage = "Declined"
+        reason = (getattr(ticket, "decline_reason", "") or "").strip()
+        reason_title = "Why it was declined."
+    finished = stage in ("Resolved", "Completed", "Returned")
     resolution = ""
-    if stage == "Resolved":
+    if finished:
         resolution = (getattr(ticket, "resolution_summary", "") or "").strip()
+    resolution_title = "What was done."
+    resolution_line = f"Resolution: {resolution}"
+    if stage == "Returned":
+        resolution_title = "What came back."
+    if stage in ("Completed", "Returned"):
+        resolution_line = f"{resolution_title} {resolution}"
 
+    item, due_back = "", None
+    if stage in ("Provided", "Returned"):
+        item, due_back = _lent_item(ticket)
+    bring_back = "Please bring it back when you are done so the next person can use it."
+    if due_back is not None:
+        from ismp.booking_availability import _pretty
+
+        bring_back = (
+            f"Please bring it back by {_pretty(due_back)} so the next "
+            "person can use it."
+        )
+
+    provider, offer_rows, offer_message = None, [], ""
+    if stage == "Approved":
+        from ismp.service_review import provider_details
+
+        provider = provider_details(ticket, ticket.approved_by)
+        offer_rows = _offer_rows(ticket)
+        offer_message = ((ticket.offer or {}).get("message") or "").strip()
+
+    intros = {**INTROS, **(SERVICE_INTROS if kind == "service" else {})}
     context = {
         "ticket_number": ticket_number,
         "ticket_title": _ticket_title(kind, ticket),
@@ -392,24 +587,46 @@ def deliver_status(kind, ticket_id, entry_id):
         "noun": noun,
         "app_url": _app_url(ticket_number),
         "stage_label": stage,
-        "heading": HEADINGS[stage].format(noun=noun),
-        "intro": INTROS[stage].format(noun=noun, team=team, Team=team_cap),
+        "heading": HEADINGS[stage].format(noun=noun, item=item),
+        "intro": intros[stage].format(
+            noun=noun, team=team, Team=team_cap, item=item, bring_back=bring_back
+        ),
         "reason": reason,
+        "reason_title": reason_title,
         "resolution": resolution,
+        "resolution_title": resolution_title,
+        "provider": provider,
+        "offer_rows": offer_rows,
+        "offer_message": offer_message,
     }
-    if stage == "Resolved":
+    if stage == "Forwarded":
+        context["cta_url"] = getattr(settings, "ISMP_PROCUREMENT_URL", "") or context["app_url"]
+        context["cta_label"] = "Open the procurement system"
+    if finished:
         # Imported here because ticket_feedback itself announces ratings.
         from ismp.ticket_feedback import feedback_link
 
-        # The button asks the requester to confirm and rate the resolution.
         context["cta_url"] = feedback_link(ticket_number)
-        context["cta_label"] = "Confirm your resolution"
+        # Asked to confirm, or just invited to rate when nothing needs confirming.
+        context["cta_label"] = {
+            "Resolved": "Confirm your resolution",
+            "Completed": "Confirm your request",
+            "Returned": "Rate this service",
+        }[stage]
     html = render_to_string("ismp/emails/requester_status.html", context)
     lines = [context["heading"], "", context["intro"], ""]
     if reason:
-        lines += [f"Reason: {reason}", ""]
+        lines += [f"{reason_title} {reason}", ""]
     if resolution:
-        lines += [f"Resolution: {resolution}", ""]
+        lines += [resolution_line, ""]
+    if provider is not None:
+        lines += ["Your contact: " + ", ".join(filter(None, [provider["name"], provider["email"], provider["phone"]])), ""]
+        for label, was, now, _changed in offer_rows:
+            lines.append(f"{label}: you asked for {was}; we are providing {now}")
+        if offer_rows:
+            lines.append("")
+        if offer_message:
+            lines += [f"Message from {provider['name'] or 'the team'}: {offer_message}", ""]
     lines += [
         f"Ticket number: {ticket_number}",
         f"Status: {stage}",
