@@ -317,7 +317,7 @@ def test_forwarding_to_procurement_closes_the_request_and_sends_the_link(
     ticket = make_ticket(world, world.task)
 
     with django_capture_on_commit_callbacks(execute=True):
-        response = act(world, ticket, "forward_procurement")
+        response = act(world, ticket, "forward_procurement", reason="Needs purchasing.")
 
     assert response.status_code == 200, response.data
     ticket.refresh_from_db()
@@ -341,7 +341,7 @@ def test_forwarding_an_approved_request_lets_go_of_what_was_set_aside(world):
     act(world, ticket, "approve", resource=laptop.pk, quantity=10)
     assert ResourceAllocation.objects.get(service_request=ticket).status == ResourceAllocation.STATUS_RESERVED
 
-    response = act(world, ticket, "forward_procurement")
+    response = act(world, ticket, "forward_procurement", reason="Needs purchasing.")
 
     assert response.status_code == 200, response.data
     assert ResourceAllocation.objects.get(service_request=ticket).status == ResourceAllocation.STATUS_RELEASED
@@ -352,13 +352,13 @@ def test_a_request_that_is_already_done_cannot_be_forwarded(world):
     act(world, ticket, "approve")
     act(world, ticket, "complete", summary="Backed up and checked.")
 
-    assert act(world, ticket, "forward_procurement").status_code == 409
+    assert act(world, ticket, "forward_procurement", reason="Needs purchasing.").status_code == 409
 
 
 def test_forwarding_needs_the_ticket_to_be_accepted_first(world):
     ticket = make_ticket(world, world.task, accepted_at=None, assigned_to=None)
 
-    assert act(world, ticket, "forward_procurement").status_code == 409
+    assert act(world, ticket, "forward_procurement", reason="Needs purchasing.").status_code == 409
 
 
 def test_forwarding_does_not_ask_the_requester_to_confirm_anything(world, django_capture_on_commit_callbacks):
@@ -370,3 +370,15 @@ def test_forwarding_does_not_ask_the_requester_to_confirm_anything(world, django
     assert all("Confirm your" not in m.alternatives[0][0] for m in mail.outbox)
     ticket.refresh_from_db()
     assert "Needs a quotation first." in ticket.resolution_summary
+
+
+def test_forwarding_needs_a_note(world):
+    ticket = make_ticket(world, world.task)
+
+    for payload in ({}, {"reason": ""}, {"reason": "   "}):
+        response = act(world, ticket, "forward_procurement", **payload)
+        assert response.status_code == 400
+        assert "reason" in response.data
+
+    ticket.refresh_from_db()
+    assert ticket.status != "CLOSED"
