@@ -111,7 +111,7 @@ INTROS = {
     ),
     "Returned": (
         "{Team} has recorded the return of your {item}. Thank you. Nothing "
-        "more is needed. If you would like to, you can rate this service."
+        "more is needed."
     ),
     "Provided": "{Team} has handed over your {item}. {bring_back}",
     "Approved": (
@@ -620,16 +620,15 @@ def deliver_status(kind, ticket_id, entry_id):
         context["cta_url"] = getattr(settings, "ISMP_PROCUREMENT_URL", "") or context["app_url"]
         context["cta_label"] = "Open the procurement system"
         context["offer_message"] = _forward_note(ticket)
-    if finished:
+    if finished and stage != "Returned":
         # Imported here because ticket_feedback itself announces ratings.
         from ismp.ticket_feedback import feedback_link
 
         context["cta_url"] = feedback_link(ticket_number)
-        # Asked to confirm, or just invited to rate when nothing needs confirming.
+        # Asked to confirm.
         context["cta_label"] = {
             "Resolved": "Confirm your resolution",
             "Completed": "Confirm your request",
-            "Returned": "Rate this service",
         }[stage]
     html = render_to_string("ismp/emails/requester_status.html", context)
     lines = [context["heading"], "", context["intro"], ""]

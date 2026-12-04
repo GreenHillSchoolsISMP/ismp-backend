@@ -145,7 +145,8 @@ def test_the_return_sends_one_thank_you_and_no_confirm_email(world, django_captu
     assert "Your return has been recorded." in page
     assert "Nothing more is needed." in page
     assert "What came back." in page and "Large bus back after the trip." in page
-    assert "Rate this service" in page
+    assert "Rate this service" not in page
+    assert "/rate/" not in page
     assert "Confirm your" not in page
 
 
