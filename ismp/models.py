@@ -819,6 +819,190 @@ class ServiceRequestAttachment(models.Model):
     def __str__(self):
         return self.original_name
 
+
+def certificate_signature_upload_to(instance, filename):
+    """Store a signature image privately, under a generated filename.
+
+    Same private storage as the ticket attachments: never a path the public
+    can guess or fetch. The extension is normalised, because the file has
+    already been re-encoded to PNG by the time it gets here.
+    """
+    extension = (
+        filename.rsplit(".", 1)[-1].lower() if "." in (filename or "") else "png"
+    )
+    if extension not in {"png", "jpg", "jpeg"}:
+        extension = "png"
+    return f"certificate-signatures/{uuid.uuid4().hex}.{extension}"
+
+
+class ServiceCertificate(models.Model):
+    """The Service Completion Certificate for one service request (B1).
+
+    Made by the system the moment an officer says the work is done; there is
+    only ever one per ticket, so resolving the request twice changes nothing.
+    The content is copied from the ticket rather than read live, so an
+    approved certificate still reads the same years later. ``content_hash``
+    is what proves it has not been altered since it was signed: see
+    ismp/certificates.py.
+    """
+
+    STATUS_AWAITING_OFFICER = "awaiting_officer"
+    STATUS_AWAITING_SUPERVISOR = "awaiting_supervisor"
+    STATUS_RETURNED_FOR_CHANGES = "returned_for_changes"
+    STATUS_APPROVED = "approved"
+    STATUS_CHOICES = (
+        (STATUS_AWAITING_OFFICER, "Awaiting officer signature"),
+        (STATUS_AWAITING_SUPERVISOR, "Awaiting supervisor signature"),
+        (STATUS_RETURNED_FOR_CHANGES, "Returned for changes"),
+        (STATUS_APPROVED, "Approved"),
+    )
+
+    REVIEW_SATISFACTORY = "satisfactory"
+    REVIEW_NEEDS_FOLLOW_UP = "needs_follow_up"
+    REVIEW_CHOICES = (
+        (REVIEW_SATISFACTORY, "Work completed satisfactorily"),
+        (REVIEW_NEEDS_FOLLOW_UP, "Needs follow-up"),
+    )
+
+    service_request = models.OneToOneField(
+        ServiceRequest,
+        on_delete=models.CASCADE,
+        related_name="certificate",
+    )
+    certificate_no = models.CharField(max_length=20, unique=True)
+    status = models.CharField(
+        max_length=24,
+        choices=STATUS_CHOICES,
+        default=STATUS_AWAITING_OFFICER,
+    )
+    public_token = models.CharField(max_length=64, unique=True)
+    public_enabled = models.BooleanField(default=True)
+
+    # The officer who has to review and sign it. Kept here because the ticket
+    # loses its assignee when a requester reopens it.
+    officer = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="service_certificates",
+        null=True,
+        blank=True,
+    )
+
+    # The certificate's content, as it stood when it was signed.
+    request_number = models.CharField(max_length=50, blank=True)
+    department_name = models.CharField(max_length=150, blank=True)
+    campus_name = models.CharField(max_length=150, blank=True)
+    location = models.CharField(max_length=255, blank=True)
+    nature_of_work = models.CharField(max_length=255, blank=True)
+    requested_by = models.CharField(max_length=255, blank=True)
+    requested_on = models.DateTimeField(null=True, blank=True)
+    work_started_at = models.DateTimeField(null=True, blank=True)
+    work_completed_at = models.DateTimeField(null=True, blank=True)
+    # [{"description": "...", "quantity": "..."}]. The officer may edit these
+    # rows only while the certificate is still with them.
+    work_done = models.JSONField(default=list, blank=True)
+
+    review_comment = models.TextField(blank=True, default="")
+    review_result = models.CharField(
+        max_length=20,
+        choices=REVIEW_CHOICES,
+        blank=True,
+        default="",
+    )
+    content_hash = models.CharField(max_length=64, blank=True, default="")
+    approved_at = models.DateTimeField(null=True, blank=True)
+    # The requester reopened the ticket after it was approved. The approved
+    # certificate is kept as it is; this is the flag both staff sides see.
+    reopened_after_approval = models.BooleanField(default=False)
+    reopened_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Service completion certificate"
+        verbose_name_plural = "Service completion certificates"
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(
+                fields=["status", "created_at"],
+                name="cert_status_created_idx",
+            ),
+        ]
+
+    def __str__(self):
+        return self.certificate_no
+
+    @property
+    def is_approved(self):
+        return self.status == self.STATUS_APPROVED
+
+
+class CertificateSignature(models.Model):
+    """One person's signature on a Service Completion Certificate.
+
+    An approved certificate has exactly two: the Action Officer who completed
+    the work and the Supervisor/Head who checked it. The image is stored in
+    private storage and is re-encoded before it is saved.
+    """
+
+    ROLE_OFFICER = "officer"
+    ROLE_SUPERVISOR = "supervisor"
+    ROLE_CHOICES = (
+        (ROLE_OFFICER, "Completed by: Action Officer"),
+        (ROLE_SUPERVISOR, "Verified by: Supervisor/Head"),
+    )
+
+    METHOD_DRAWN = "drawn"
+    METHOD_TYPED = "typed"
+    METHOD_UPLOADED = "uploaded"
+    METHOD_CHOICES = (
+        (METHOD_DRAWN, "Drawn"),
+        (METHOD_TYPED, "Typed"),
+        (METHOD_UPLOADED, "Uploaded"),
+    )
+
+    certificate = models.ForeignKey(
+        ServiceCertificate,
+        on_delete=models.CASCADE,
+        related_name="signatures",
+    )
+    role = models.CharField(max_length=20, choices=ROLE_CHOICES)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="certificate_signatures",
+        null=True,
+        blank=True,
+    )
+    # Snapshot of who signed, so the certificate stays readable afterwards.
+    signed_name = models.CharField(max_length=150, blank=True)
+    signed_at = models.DateTimeField(default=timezone.now)
+    method = models.CharField(max_length=20, choices=METHOD_CHOICES)
+    image = models.FileField(
+        upload_to=certificate_signature_upload_to,
+        blank=True,
+    )
+    typed_name = models.CharField(max_length=150, blank=True)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    user_agent = models.CharField(max_length=255, blank=True)
+    # The certificate's hash at the moment this person signed it.
+    content_hash = models.CharField(max_length=64, blank=True, default="")
+
+    class Meta:
+        verbose_name = "Certificate signature"
+        verbose_name_plural = "Certificate signatures"
+        ordering = ["role", "signed_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["certificate", "role"],
+                name="one_signature_per_cert_role",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.get_role_display()} - {self.signed_name}"
+
+
 class WorkNote(models.Model):
     """An internal work note on a ticket (CA-04).
 
@@ -1142,6 +1326,14 @@ class TicketAuditEntry(models.Model):
     ACTION_REQUEST_DECLINED = "REQUEST_DECLINED"
     ACTION_REQUEST_PROVIDED = "REQUEST_PROVIDED"
     ACTION_TICKET_RESTORED = "TICKET_RESTORED"
+    # Service completion certificate (B1).
+    ACTION_CERTIFICATE_CREATED = "CERTIFICATE_CREATED"
+    ACTION_CERTIFICATE_SIGNED = "CERTIFICATE_SIGNED"
+    ACTION_CERTIFICATE_APPROVED = "CERTIFICATE_APPROVED"
+    ACTION_CERTIFICATE_RETURNED = "CERTIFICATE_RETURNED"
+    ACTION_CERTIFICATE_REOPENED = "CERTIFICATE_REOPENED"
+    ACTION_CERTIFICATE_ALTERED = "CERTIFICATE_ALTERED"
+    ACTION_CERTIFICATE_PUBLICITY = "CERTIFICATE_PUBLICITY_CHANGED"
 
     incident = models.ForeignKey(
         Incident,

@@ -354,6 +354,12 @@ def apply_status_transition(
             give_back(
                 ticket, user, transitioned_at, "", "Resolved without a return check."
             )
+            # Resolved is when the completion certificate is made. Doing it
+            # again (a second Resolved) finds the existing one and changes
+            # nothing.
+            from ismp.certificates import ensure_certificate
+
+            ensure_certificate(ticket, user, created_at=transitioned_at)
     return None
 
 

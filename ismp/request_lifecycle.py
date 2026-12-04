@@ -479,6 +479,11 @@ def _provide(user, ticket, now):
         f"Request {ticket.ticketNumber} was provided",
         f'"{ticket.title or ticket.category}" has been provided.',
     )
+    # Handing the work over is one of the two moments the completion
+    # certificate is made. Completing later finds it and changes nothing.
+    from ismp.certificates import ensure_certificate
+
+    ensure_certificate(ticket, user, created_at=now)
 
 
 def _complete(user, ticket, summary, condition="", now=None):
