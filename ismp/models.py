@@ -976,6 +976,11 @@ class CertificateSignature(models.Model):
     )
     # Snapshot of who signed, so the certificate stays readable afterwards.
     signed_name = models.CharField(max_length=150, blank=True)
+    # The ISMP role the signer actually holds ("Campus Action Officer",
+    # "Department Supervisor", "Department Head", "Administrator"). Kept
+    # separately from ``role`` so an Administrator who signs in place of the
+    # supervisor is still named as an Administrator on the certificate.
+    signer_role = models.CharField(max_length=100, blank=True)
     signed_at = models.DateTimeField(default=timezone.now)
     method = models.CharField(max_length=20, choices=METHOD_CHOICES)
     image = models.FileField(

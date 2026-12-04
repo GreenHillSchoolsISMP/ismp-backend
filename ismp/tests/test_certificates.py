@@ -307,7 +307,10 @@ def test_the_officer_signs_then_the_supervisor_approves(world):
     assert response.status_code == 200, response.data
     assert response.data["status"] == ServiceCertificate.STATUS_AWAITING_SUPERVISOR
     officer_signature = certificate.signatures.get(role="officer")
-    assert officer_signature.signed_name == "A. Officer"
+    # The typed text is only what is drawn; the name is the real account name.
+    assert officer_signature.signed_name == "Ada Officer"
+    assert officer_signature.typed_name == "A. Officer"
+    assert officer_signature.signer_role == "Campus Action Officer"
     assert officer_signature.method == CertificateSignature.METHOD_TYPED
     assert Notification.objects.filter(
         user=world.supervisor, ticket_number="REQ-CC-0001"
@@ -330,6 +333,50 @@ def test_the_officer_signs_then_the_supervisor_approves(world):
     assert certificate.review_result == ServiceCertificate.REVIEW_SATISFACTORY
     assert certificate.signatures.count() == 2
     assert certificate.content_hash
+
+
+def test_the_payload_names_the_signer_and_the_role_they_really_hold(world):
+    certificate = resolve(world, make_ticket(world))
+    assert sign_as(certificate, world.officer).status_code == 200
+
+    # An Administrator signs in place of the supervisor.
+    response = sign_as(
+        certificate,
+        world.admin,
+        typed_name="Ann A.",
+        comment="Stepped in for the supervisor.",
+    )
+    assert response.status_code == 200, response.data
+
+    supervisor_signature = certificate.signatures.get(role="supervisor")
+    assert supervisor_signature.signer_role == "Administrator"
+    assert supervisor_signature.signed_name == "Ann Admin"
+    assert supervisor_signature.typed_name == "Ann A."
+
+    # Staff payload: the typed text is drawn, the name and role are real.
+    staff = client_for(world.admin).get(detail_url(certificate))
+    assert staff.status_code == 200, staff.data
+    officer = next(item for item in staff.data["signatures"] if item["role"] == "officer")
+    supervisor = next(
+        item for item in staff.data["signatures"] if item["role"] == "supervisor"
+    )
+    assert officer["signer_name"] == "Ada Officer"
+    assert officer["typed_text"] == "A. Officer"
+    assert officer["signed_as"] == "Campus Action Officer"
+    assert supervisor["signer_name"] == "Ann Admin"
+    assert supervisor["signed_as"] == "Administrator"
+    assert "typed_name" not in supervisor
+
+    # The public link says the same thing to a stranger.
+    certificate.refresh_from_db()
+    public = public_client().get(public_url(certificate))
+    assert public.status_code == 200, public.data
+    shown = next(
+        item for item in public.data["signatures"] if item["role"] == "supervisor"
+    )
+    assert shown["signer_name"] == "Ann Admin"
+    assert shown["signed_as"] == "Administrator"
+    assert shown["typed_text"] == "Ann A."
 
 
 def test_only_the_supervisor_or_head_of_the_department_can_approve(world):

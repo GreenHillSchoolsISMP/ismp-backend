@@ -68,10 +68,11 @@ def _signature_payload(signature, certificate):
     return {
         "role": signature.role,
         "label": signature.get_role_display(),
-        "name": signature.signed_name,
+        "signer_name": signature.signed_name,
+        "signed_as": signature.signer_role,
         "method": signature.method,
         "signed_at": _stamp(signature.signed_at),
-        "typed_name": signature.typed_name,
+        "typed_text": signature.typed_name,
         "has_image": bool(signature.image),
         "image_url": (
             f"/api/v1/certificates/{certificate.certificate_no}"
@@ -181,9 +182,11 @@ def _public_payload(certificate):
             {
                 "role": signature.role,
                 "label": signature.get_role_display(),
-                "name": signature.signed_name,
+                "signer_name": signature.signed_name,
+                "signed_as": signature.signer_role,
                 "method": signature.method,
                 "signed_at": _stamp(signature.signed_at),
+                "typed_text": signature.typed_name,
                 "has_image": bool(signature.image),
                 "image_url": (
                     f"/api/v1/public/certificates/{certificate.public_token}"

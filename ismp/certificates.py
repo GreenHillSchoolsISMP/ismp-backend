@@ -775,7 +775,10 @@ def _save_signature(certificate, role, user, method, typed_name, image, request=
         _delete_signature_image(signature)
 
     signature.user = user
-    signature.signed_name = (typed_name or person_name(user))[:150]
+    # The real account name, whatever method was used: a typed signature draws
+    # the typed text, it never replaces who the person is.
+    signature.signed_name = person_name(user)[:150]
+    signature.signer_role = (role_for(user) or "")[:100]
     signature.signed_at = timezone.now()
     signature.method = method
     signature.typed_name = (typed_name or "")[:150]

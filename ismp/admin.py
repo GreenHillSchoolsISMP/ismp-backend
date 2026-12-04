@@ -605,6 +605,7 @@ class CertificateSignatureInline(admin.TabularInline):
     fields = (
         "role",
         "signed_name",
+        "signer_role",
         "method",
         "signed_at",
         "signed_from",
