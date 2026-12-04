@@ -398,6 +398,7 @@ SPECTACULAR_SETTINGS = {
         {"name": "Audit Log"},
         {"name": "Resources"},
         {"name": "Overview"},
+        {"name": "Certificates"},
     ],
 }
 

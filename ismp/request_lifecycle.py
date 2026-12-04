@@ -481,9 +481,9 @@ def _provide(user, ticket, now):
     )
     # Handing the work over is one of the two moments the completion
     # certificate is made. Completing later finds it and changes nothing.
-    from ismp.certificates import ensure_certificate
+    from ismp.certificates import TRIGGER_PROVIDED, ensure_certificate
 
-    ensure_certificate(ticket, user, created_at=now)
+    ensure_certificate(ticket, user, created_at=now, trigger=TRIGGER_PROVIDED)
 
 
 def _complete(user, ticket, summary, condition="", now=None):
@@ -497,8 +497,17 @@ def _complete(user, ticket, summary, condition="", now=None):
                 field="condition",
             )
         give_back(ticket, user, now, condition, summary)
+    # The normal Resolve action is the other moment the certificate is made.
+    from ismp.certificates import TRIGGER_RESOLVED
+
     conflict = apply_status_transition(
-        user, KIND_SERVICE, ticket, ticket.status, "RESOLVED", summary
+        user,
+        KIND_SERVICE,
+        ticket,
+        ticket.status,
+        "RESOLVED",
+        summary,
+        certificate_trigger=TRIGGER_RESOLVED,
     )
     if conflict is not None:
         raise LifecycleRefused(conflict.data["detail"])

@@ -55,6 +55,14 @@ APPROVED = ServiceCertificate.STATUS_APPROVED
 # recorded as ``provided_at`` and leaves the ticket at ``RESOLVED`` as well.
 RESOLVED_STATUS = "RESOLVED"
 
+# The allow-list of moments that create a certificate. A ticket's status alone
+# is not enough: forwarding to Procurement also resolves it, and a request can
+# be rejected, cancelled, closed as a duplicate, by the system or by the
+# requester. Only these two explicit triggers count as ISMP doing the work.
+TRIGGER_RESOLVED = "resolved"  # the officer used the normal Resolve action
+TRIGGER_PROVIDED = "provided"  # the officer recorded the item as provided
+CERTIFICATE_TRIGGERS = frozenset({TRIGGER_RESOLVED, TRIGGER_PROVIDED})
+
 # Evidence photos: the ticket attachments that are pictures.
 EVIDENCE_CONTENT_TYPES = ("image/jpeg", "image/png", "image/gif", "image/webp")
 
@@ -88,17 +96,23 @@ def is_service_request(ticket):
     return getattr(ticket, "ticket_type", "") == "SERVICE"
 
 
-def certificate_applies_to(ticket):
-    """True once the work on this service request counts as done.
+def certificate_applies_to(ticket, trigger):
+    """True only for an explicit completion step on a service request.
 
-    Two things mean that: the officer set the status to Resolved, or they
-    handed the work over at the delivery step (``provided_at``). Nothing else
-    does, so a half-finished request never gets a certificate.
+    ``trigger`` is the action the officer actually took: ``resolved`` (the
+    normal Resolve action) or ``provided`` (the item was handed over). Every
+    other way a request can end -- forwarded to Procurement, rejected,
+    cancelled, closed as a duplicate, by the system or by the requester --
+    passes no trigger, so it never gets a certificate.
     """
 
+    if trigger not in CERTIFICATE_TRIGGERS:
+        return False
     if ticket is None or not is_service_request(ticket):
         return False
-    return ticket.status == RESOLVED_STATUS or ticket.provided_at is not None
+    if trigger == TRIGGER_PROVIDED:
+        return ticket.provided_at is not None
+    return ticket.status == RESOLVED_STATUS
 
 
 def certificate_for_ticket(ticket):
@@ -389,14 +403,16 @@ def check_not_altered(certificate, request=None):
 # ---------------------------------------------------------------------------
 
 
-def ensure_certificate(ticket, actor=None, created_at=None):
+def ensure_certificate(ticket, actor=None, created_at=None, trigger=None):
     """Make the certificate for a finished service request, exactly once.
 
-    Called from every step that means the work is done, so the second call
-    finds the existing certificate and changes nothing.
+    ``trigger`` must be one of ``CERTIFICATE_TRIGGERS``; a caller that does
+    not pass an allowed trigger (a forward, a rejection, a cancel, a duplicate
+    closure, the system or the requester) gets no certificate. The second
+    allowed call finds the existing certificate and changes nothing.
     """
 
-    if not certificate_applies_to(ticket):
+    if not certificate_applies_to(ticket, trigger):
         return None
 
     existing = ServiceCertificate.objects.filter(

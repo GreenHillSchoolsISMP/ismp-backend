@@ -25,6 +25,7 @@ from ismp.models import (
     TicketAuditEntry,
     UserProfile,
 )
+from ismp.ticket_closure import close_ticket
 from ismp.ticket_status import KIND_SERVICE, apply_status_transition
 
 User = get_user_model()
@@ -114,8 +115,16 @@ def make_ticket(world, number="REQ-CC-0001", status="IN_PROGRESS", **overrides):
 
 
 def resolve(world, ticket, summary="Replaced the washer and tested the tap."):
+    from ismp.certificates import TRIGGER_RESOLVED
+
     conflict = apply_status_transition(
-        world.officer, KIND_SERVICE, ticket, ticket.status, "RESOLVED", summary
+        world.officer,
+        KIND_SERVICE,
+        ticket,
+        ticket.status,
+        "RESOLVED",
+        summary,
+        certificate_trigger=TRIGGER_RESOLVED,
     )
     assert conflict is None
     return ServiceCertificate.objects.get(service_request=ticket)
@@ -199,10 +208,25 @@ def test_a_second_resolved_changes_nothing(world):
     ticket = make_ticket(world)
     first = resolve(world, ticket)
 
-    again = rules.ensure_certificate(ticket, world.officer)
+    again = rules.ensure_certificate(
+        ticket, world.officer, trigger=rules.TRIGGER_RESOLVED
+    )
 
     assert again.pk == first.pk
     assert ServiceCertificate.objects.count() == 1
+
+
+def test_the_status_endpoint_resolve_makes_the_certificate(world):
+    ticket = make_ticket(world)
+
+    response = client_for(world.officer).patch(
+        reverse("ticket-status-update", args=[ticket.ticketNumber]),
+        {"status": "RESOLVED", "resolution_summary": "Fixed the tap."},
+        format="json",
+    )
+
+    assert response.status_code == 200, response.data
+    assert ServiceCertificate.objects.filter(service_request=ticket).count() == 1
 
 
 def test_providing_the_work_makes_the_certificate(world):
@@ -224,6 +248,78 @@ def test_an_incident_never_gets_a_certificate(world):
     rules.ensure_certificate(ticket, world.officer)
 
     assert ServiceCertificate.objects.count() == 0
+
+
+def test_only_the_two_completion_triggers_make_a_certificate(world):
+    resolved = make_ticket(world, number="REQ-CC-0101", status="RESOLVED")
+    provided = make_ticket(
+        world, number="REQ-CC-0102", status="RESOLVED", provided_at=timezone.now()
+    )
+
+    assert rules.certificate_applies_to(resolved, rules.TRIGGER_RESOLVED)
+    assert rules.certificate_applies_to(provided, rules.TRIGGER_PROVIDED)
+    assert not rules.certificate_applies_to(resolved, rules.TRIGGER_PROVIDED)
+
+
+def test_cancelled_duplicate_rejected_or_untouched_closures_make_no_certificate(world):
+    for status in ("CLOSED", "RESOLVED"):
+        ticket = make_ticket(
+            world, number=f"REQ-NOCC-{status}", status=status
+        )
+        for trigger in (None, "", "forwarded", "declined", "cancelled", "duplicate"):
+            assert (
+                rules.ensure_certificate(ticket, world.officer, trigger=trigger)
+                is None
+            )
+
+    assert ServiceCertificate.objects.count() == 0
+
+
+def test_a_closure_on_a_request_that_never_completed_makes_no_certificate(world):
+    # Closing a request -- a cancel, or a duplicate ticket folded into one --
+    # is not ISMP doing the work, so it never makes a certificate.
+    ticket = make_ticket(world, status="RESOLVED")
+
+    close_ticket(KIND_SERVICE, ticket.pk, actor=world.officer)
+
+    ticket.refresh_from_db()
+    assert ticket.status == "CLOSED"
+    assert ServiceCertificate.objects.count() == 0
+
+
+def test_closing_after_the_work_keeps_the_one_certificate(world):
+    ticket = make_ticket(world)
+    certificate = resolve(world, ticket)
+
+    close_ticket(
+        KIND_SERVICE, ticket.pk, actor=world.requester, requester_confirmed=True
+    )
+
+    assert ServiceCertificate.objects.count() == 1
+    assert ServiceCertificate.objects.get().pk == certificate.pk
+
+
+def test_completing_after_providing_keeps_one_certificate(world):
+    ticket = make_ticket(world)
+    assert (
+        client_for(world.officer)
+        .post(
+            reverse("ticket-lifecycle", args=[ticket.ticketNumber]),
+            {"action": "provide"},
+            format="json",
+        )
+        .status_code
+        == 200
+    )
+
+    completed = client_for(world.officer).post(
+        reverse("ticket-lifecycle", args=[ticket.ticketNumber]),
+        {"action": "complete", "summary": "Fixed the tap."},
+        format="json",
+    )
+
+    assert completed.status_code == 200, completed.data
+    assert ServiceCertificate.objects.filter(service_request=ticket).count() == 1
 
 
 def test_certificate_numbers_count_up_within_the_year(world):

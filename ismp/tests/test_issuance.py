@@ -114,6 +114,11 @@ def due_on(days):
     return timezone.make_aware(timezone.datetime(day.year, day.month, day.day, 12, 0))
 
 
+def stamp(moment):
+    """A date and time the way the request form stores one."""
+    return timezone.localtime(moment).strftime("%Y-%m-%dT%H:%M")
+
+
 # ------------------------------------------------------------------ the state
 
 
@@ -397,7 +402,7 @@ def test_a_return_outside_your_scope_is_not_found(world):
 
 
 def test_a_loan_from_a_request_still_goes_through_the_request_steps(world):
-    ticket = request_ticket(world, status="OPEN", service_details={"quantity": 2, "return_by": "2026-12-04T10:00"})
+    ticket = request_ticket(world, status="OPEN", service_details={"quantity": 2, "return_by": stamp(due_on(7))})
     approved = client_for(world.officer).post(
         reverse("ticket-lifecycle", args=[ticket.ticketNumber]),
         {"action": "approve", "resource": world.projectors.pk, "quantity": 2},
