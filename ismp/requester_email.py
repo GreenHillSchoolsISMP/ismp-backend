@@ -73,7 +73,7 @@ HEADINGS = {
     # Service requests only. A service is not "fixed", it is provided.
     "Completed": "Your {noun} has been completed.",
     "Returned": "Your return has been recorded.",
-    "Provided": "Your {item} is ready.",
+    "Provided": "Your request is ready.",
     "Approved": "Your {noun} has been approved.",
     "Forwarded": "Please use the procurement system.",
 }
@@ -113,7 +113,7 @@ INTROS = {
         "{Team} has recorded the return of your {item}. Thank you. Nothing "
         "more is needed."
     ),
-    "Provided": "{Team} has handed over your {item}. {bring_back}",
+    "Provided": "{Team} has handed over: {item}. {bring_back}",
     "Approved": (
         "{Team} has approved your {noun}. What you asked for and what is "
         "being provided are below, with the person to contact if you need to."
@@ -579,14 +579,18 @@ def deliver_status(kind, ticket_id, entry_id):
     item, due_back = "", None
     if stage in ("Provided", "Returned"):
         item, due_back = _lent_item(ticket)
-    bring_back = "Please bring it back when you are done so the next person can use it."
+    bring_back = "Please bring back what you borrowed when you are done so the next person can use it."
     if due_back is not None:
         from ismp.booking_availability import _pretty
 
         bring_back = (
-            f"Please bring it back by {_pretty(due_back)} so the next "
+            f"Please bring back what you borrowed by {_pretty(due_back)} so the next "
             "person can use it."
         )
+    if stage == "Provided":
+        allocation = ticket.allocations.order_by("-id").first()
+        if allocation is not None:
+            item = f"{allocation.quantity} × {item}"
 
     provider, offer_rows, offer_message = None, [], ""
     if stage == "Approved":

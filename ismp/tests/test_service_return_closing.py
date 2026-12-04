@@ -117,8 +117,10 @@ def test_handing_over_a_lent_item_emails_what_it_is_and_when_to_bring_it_back(
     assert len(mail.outbox) == 1
     assert mail.outbox[0].subject == f"{ticket.ticketNumber}: Provided"
     page = mail.outbox[0].alternatives[0][0]
-    assert "Your Large bus is ready." in page
-    assert "Please bring it back by" in page
+    quantity = ticket.allocations.get().quantity
+    assert "Your request is ready." in page
+    assert f"{quantity} × Large bus" in page
+    assert "Please bring back what you borrowed by" in page
 
 
 def test_nothing_lent_means_no_handover_email(world, django_capture_on_commit_callbacks):
