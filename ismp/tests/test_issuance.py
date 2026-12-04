@@ -397,7 +397,10 @@ def test_a_return_outside_your_scope_is_not_found(world):
 
 
 def test_a_loan_from_a_request_still_goes_through_the_request_steps(world):
-    ticket = request_ticket(world, status="OPEN", service_details={"quantity": 2, "return_by": "2026-12-04T10:00"})
+    # Due in a few days, whatever today is: a fixed date turns into "due today"
+    # on that one day and fails the check below.
+    return_by = (timezone.localtime() + timedelta(days=3)).strftime("%Y-%m-%dT%H:%M")
+    ticket = request_ticket(world, status="OPEN", service_details={"quantity": 2, "return_by": return_by})
     approved = client_for(world.officer).post(
         reverse("ticket-lifecycle", args=[ticket.ticketNumber]),
         {"action": "approve", "resource": world.projectors.pk, "quantity": 2},

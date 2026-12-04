@@ -1699,6 +1699,7 @@ def service_request_history_details(request, ticket_number):
     tickets = ServiceRequest.objects.select_related(
         "service",
         "campus",
+        "assigned_to__profile",
     ).filter(
         ticketNumber=ticket_number,
         ticket_type="SERVICE",
@@ -1715,7 +1716,9 @@ def service_request_history_details(request, ticket_number):
             status=status.HTTP_404_NOT_FOUND,
         )
 
-    return Response(TicketSerializer(ticket).data)
+    # Who is handling it, so the requester's ticket page can say so. The same
+    # rule as the tracking page: the name goes to the requester and queue staff.
+    return Response({**TicketSerializer(ticket).data, **_assignment_fields(ticket, request.user)})
 
 
 @extend_schema(
