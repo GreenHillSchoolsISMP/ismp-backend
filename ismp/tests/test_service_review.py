@@ -23,7 +23,14 @@ from ismp.models import (
 )
 from ismp.resource_allocation import reserve
 from ismp.service_catalogue_structure import CATALOGUE_STRUCTURE
-from ismp.service_kinds import BOOKING, BOOKING_SERVICES, STOCK, STOCK_SERVICES, TASK, kind_of
+from ismp.service_kinds import (
+    BOOKING,
+    BOOKING_SERVICES,
+    STOCK,
+    STOCK_SERVICES,
+    TASK,
+    kind_of,
+)
 from ismp.ticket_closure_info import closed_by
 
 pytestmark = pytest.mark.django_db
@@ -398,3 +405,31 @@ def test_forwarding_needs_a_note(world):
 
     ticket.refresh_from_db()
     assert ticket.status != "CLOSED"
+
+
+def test_the_forwarding_note_reaches_the_requester(world, django_capture_on_commit_callbacks):
+    ticket = make_ticket(world, world.task)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = act(world, ticket, "forward_procurement", reason="Needs a quotation first.")
+
+    assert response.status_code == 200, response.data
+    page = mail.outbox[0].alternatives[0][0]
+    assert "A note from the team." in page
+    assert "Needs a quotation first." in page
+
+
+def test_the_approval_email_shows_when_the_work_starts_and_ends(world, django_capture_on_commit_callbacks):
+    from ismp.requester_email import _moment_text
+
+    ticket = make_ticket(world, world.task)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = act(
+            world, ticket, "approve", scheduled_start=START.isoformat(), scheduled_end=END.isoformat()
+        )
+
+    assert response.status_code == 200, response.data
+    expected = f"{_moment_text(START.isoformat())} to {_moment_text(END.isoformat())}"
+    pages = [m.alternatives[0][0] for m in mail.outbox if m.alternatives]
+    assert any(expected in page for page in pages)

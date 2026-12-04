@@ -1679,6 +1679,11 @@ class SsoSession(models.Model):
     expires_at = models.DateTimeField()
     revoked_at = models.DateTimeField(null=True, blank=True)
     revocation_reason = models.CharField(max_length=64, blank=True)
+    # The ``authorized_systems`` claim Auth sent at sign-in, recorded with the
+    # session so the app switcher never has to ask twice. ``None`` means an
+    # older session kept none and has not been asked yet; ``[]`` means Auth
+    # reported no systems, which is an answer and is not asked again.
+    authorized_systems = models.JSONField(null=True, blank=True, default=None)
 
     class Meta:
         verbose_name = "SSO session"
