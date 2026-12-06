@@ -31,6 +31,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ismp.audit import record_audit, record_status_change
+from ismp.booking_availability import waiting_requests
 from ismp.campus_queue import (
     ROLE_ADMINISTRATOR,
     ROLE_DEPARTMENT_HEAD,
@@ -45,12 +46,20 @@ from ismp.models import (
     TicketAuditEntry,
     UserProfile,
 )
-from ismp.booking_availability import waiting_requests
+from ismp.oidc_auth import ISMPBearerRequired
+from ismp.request_stage import (
+    APPROVED,
+    COMPLETED,
+    DECLINED,
+    PENDING,
+    PROVIDED,
+    lifecycle_stage,
+)
 from ismp.resource_allocation import (
     CONDITIONS,
-    current_allocation,
     clash_summary,
     clashing_allocations,
+    current_allocation,
     free_units,
     give_back,
     is_borrowed,
@@ -63,15 +72,6 @@ from ismp.resource_allocation import (
     reserve,
     suggest_resource,
     usable_units,
-)
-from ismp.oidc_auth import ISMPBearerRequired
-from ismp.request_stage import (
-    APPROVED,
-    COMPLETED,
-    DECLINED,
-    PENDING,
-    PROVIDED,
-    lifecycle_stage,
 )
 from ismp.service_review import (
     asked_summary,
@@ -186,6 +186,10 @@ class RequestLifecycleSerializer(serializers.Serializer):
         if action == ACTION_DECLINE and not reason:
             raise serializers.ValidationError(
                 {"reason": ["Say why this request is declined."]}
+            )
+        if action == ACTION_FORWARD and not reason:
+            raise serializers.ValidationError(
+                {"reason": ["Say why this is being sent to procurement."]}
             )
         if action == ACTION_COMPLETE and not summary:
             raise serializers.ValidationError(
@@ -475,6 +479,11 @@ def _provide(user, ticket, now):
         f"Request {ticket.ticketNumber} was provided",
         f'"{ticket.title or ticket.category}" has been provided.',
     )
+    # Handing the work over is one of the two moments the completion
+    # certificate is made. Completing later finds it and changes nothing.
+    from ismp.certificates import TRIGGER_PROVIDED, ensure_certificate
+
+    ensure_certificate(ticket, user, created_at=now, trigger=TRIGGER_PROVIDED)
 
 
 def _complete(user, ticket, summary, condition="", now=None):
@@ -488,8 +497,17 @@ def _complete(user, ticket, summary, condition="", now=None):
                 field="condition",
             )
         give_back(ticket, user, now, condition, summary)
+    # The normal Resolve action is the other moment the certificate is made.
+    from ismp.certificates import TRIGGER_RESOLVED
+
     conflict = apply_status_transition(
-        user, KIND_SERVICE, ticket, ticket.status, "RESOLVED", summary
+        user,
+        KIND_SERVICE,
+        ticket,
+        ticket.status,
+        "RESOLVED",
+        summary,
+        certificate_trigger=TRIGGER_RESOLVED,
     )
     if conflict is not None:
         raise LifecycleRefused(conflict.data["detail"])

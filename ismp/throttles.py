@@ -20,3 +20,13 @@ class GeocodeThrottle(AnonRateThrottle):
     """Limit place-name lookups per address, since each one costs a Maps call."""
 
     scope = "geocode"
+
+
+class PublicCertificateThrottle(AnonRateThrottle):
+    """Slow down anyone trying certificate links from one address.
+
+    The token is long and random, so guessing it is hopeless anyway; this
+    stops a link being shared so widely that it costs us the bandwidth.
+    """
+
+    scope = "public_certificate"

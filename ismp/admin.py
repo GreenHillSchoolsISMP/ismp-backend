@@ -36,6 +36,8 @@ from ismp.models import (
     ServiceCategory,
     ServiceRequest,
     ServiceRequestAttachment,
+    ServiceCertificate,
+    CertificateSignature,
     ServiceSubcategory,
     SLATarget,
     Subcategory,
@@ -594,3 +596,101 @@ class IncidentTitleOptionAdmin(admin.ModelAdmin):
     list_filter = ("subcategory__category__department", "is_active")
     search_fields = ("title", "subcategory__name")
     list_editable = ("sort_order", "is_active")
+
+
+class CertificateSignatureInline(admin.TabularInline):
+    model = CertificateSignature
+    extra = 0
+    can_delete = False
+    fields = (
+        "role",
+        "signed_name",
+        "signer_role",
+        "method",
+        "signed_at",
+        "signed_from",
+        "content_hash",
+    )
+    readonly_fields = fields
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    @admin.display(description="Signed from")
+    def signed_from(self, signature):
+        return signature.ip_address or "-"
+
+
+@admin.register(ServiceCertificate)
+class ServiceCertificateAdmin(admin.ModelAdmin):
+    """Read-only: the workflow writes certificates, not the admin."""
+
+    inlines = [CertificateSignatureInline]
+
+    list_display = (
+        "certificate_no",
+        "request_number",
+        "status",
+        "officer",
+        "approved_at",
+        "public_enabled",
+        "reopened_after_approval",
+        "created_at",
+    )
+
+    list_filter = (
+        "status",
+        "public_enabled",
+        "reopened_after_approval",
+        "created_at",
+    )
+
+    search_fields = (
+        "certificate_no",
+        "request_number",
+        "nature_of_work",
+        "requested_by",
+    )
+
+    readonly_fields = (
+        "certificate_no",
+        "service_request",
+        "status",
+        "officer",
+        "public_token",
+        "public_enabled",
+        "request_number",
+        "department_name",
+        "campus_name",
+        "location",
+        "nature_of_work",
+        "requested_by",
+        "requested_on",
+        "work_started_at",
+        "work_completed_at",
+        "work_done",
+        "review_comment",
+        "review_result",
+        "content_hash",
+        "approved_at",
+        "reopened_after_approval",
+        "reopened_at",
+        "created_at",
+        "updated_at",
+        "altered_since_signing",
+    )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    @admin.display(description="Altered since signing")
+    def altered_since_signing(self, certificate):
+        from ismp.certificates import is_altered
+
+        return is_altered(certificate)

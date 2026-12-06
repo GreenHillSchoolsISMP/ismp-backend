@@ -398,6 +398,12 @@ class RequesterTicketReopenView(RequesterTicketActionView):
             record_reopen_escalation(ticket, tier, actor, reason, previous_holder)
         recipients = reopen_recipients(ticket, tier_users, previous_holder)
         _notify_reopening(kind, ticket, actor, reason, recipients, previous_holder)
+        if kind == KIND_SERVICE:
+            # Reopening happens outside the status funnel, so the ticket's
+            # completion certificate is told here.
+            from ismp.certificates import handle_reopen
+
+            handle_reopen(ticket, actor)
         return Response(
             {
                 "ticket_number": _ticket_number(kind, ticket),

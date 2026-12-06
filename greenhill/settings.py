@@ -312,6 +312,9 @@ REST_FRAMEWORK = {
         "track_verify": os.environ.get("TRACK_VERIFY_RATE", "30/hour"),
         "demo_login": os.environ.get("DEMO_LOGIN_RATE", "30/hour"),
         "geocode": os.environ.get("GEOCODE_RATE", "120/hour"),
+        "public_certificate": os.environ.get(
+            "PUBLIC_CERTIFICATE_RATE", "60/hour"
+        ),
     },
 }
 
@@ -330,9 +333,17 @@ ISMP_PROCUREMENT_URL = os.environ.get("ISMP_PROCUREMENT_URL", "https://procureme
 # Set to false to stop status-update emails without redeploying.
 ISMP_STATUS_EMAILS = _env_flag("ISMP_STATUS_EMAILS", True)
 ISMP_ESCALATION_EMAILS = _env_flag("ISMP_ESCALATION_EMAILS", True)
+ISMP_CERTIFICATE_EMAILS = _env_flag("ISMP_CERTIFICATE_EMAILS", True)
 # Where staff manage escalations in the frontend, appended to ISMP_PUBLIC_URL.
 ISMP_STAFF_ESCALATIONS_PATH = os.environ.get(
     "ISMP_STAFF_ESCALATIONS_PATH", "/sla-escalations"
+)
+# Where staff open completion certificates, and where the public reads one.
+ISMP_STAFF_CERTIFICATES_PATH = os.environ.get(
+    "ISMP_STAFF_CERTIFICATES_PATH", "/certificates"
+)
+ISMP_PUBLIC_CERTIFICATE_PATH = os.environ.get(
+    "ISMP_PUBLIC_CERTIFICATE_PATH", "/verify"
 )
 
 EMAIL_HOST = os.environ.get("EMAIL_HOST", "")
@@ -387,6 +398,7 @@ SPECTACULAR_SETTINGS = {
         {"name": "Audit Log"},
         {"name": "Resources"},
         {"name": "Overview"},
+        {"name": "Certificates"},
     ],
 }
 

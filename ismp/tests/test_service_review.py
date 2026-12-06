@@ -16,13 +16,21 @@ from ismp.models import (
     ResourceAllocation,
     Service,
     ServiceCategory,
+    ServiceCertificate,
     ServiceRequest,
     TicketAuditEntry,
     UserProfile,
 )
 from ismp.resource_allocation import reserve
 from ismp.service_catalogue_structure import CATALOGUE_STRUCTURE
-from ismp.service_kinds import BOOKING, BOOKING_SERVICES, STOCK, STOCK_SERVICES, TASK, kind_of
+from ismp.service_kinds import (
+    BOOKING,
+    BOOKING_SERVICES,
+    STOCK,
+    STOCK_SERVICES,
+    TASK,
+    kind_of,
+)
 from ismp.ticket_closure_info import closed_by
 
 pytestmark = pytest.mark.django_db
@@ -317,7 +325,7 @@ def test_forwarding_to_procurement_closes_the_request_and_sends_the_link(
     ticket = make_ticket(world, world.task)
 
     with django_capture_on_commit_callbacks(execute=True):
-        response = act(world, ticket, "forward_procurement")
+        response = act(world, ticket, "forward_procurement", reason="Needs purchasing.")
 
     assert response.status_code == 200, response.data
     ticket.refresh_from_db()
@@ -333,6 +341,21 @@ def test_forwarding_to_procurement_closes_the_request_and_sends_the_link(
     assert "Please use the procurement system." in page
     assert "https://buy.example.test/start" in page
     assert "Open the procurement system" in page
+    # Procurement is not ISMP doing the work: no certificate, no certificate email.
+    assert ServiceCertificate.objects.filter(service_request=ticket).count() == 0
+
+
+def test_declining_a_request_makes_no_certificate(world, django_capture_on_commit_callbacks):
+    ticket = make_ticket(world, world.task)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = act(world, ticket, "decline", reason="Not something we do.")
+
+    assert response.status_code == 200, response.data
+    ticket.refresh_from_db()
+    assert ticket.status == "CLOSED"
+    assert ServiceCertificate.objects.filter(service_request=ticket).count() == 0
+    assert not any("certificate" in m.subject.lower() for m in mail.outbox)
 
 
 def test_forwarding_an_approved_request_lets_go_of_what_was_set_aside(world):
@@ -341,7 +364,7 @@ def test_forwarding_an_approved_request_lets_go_of_what_was_set_aside(world):
     act(world, ticket, "approve", resource=laptop.pk, quantity=10)
     assert ResourceAllocation.objects.get(service_request=ticket).status == ResourceAllocation.STATUS_RESERVED
 
-    response = act(world, ticket, "forward_procurement")
+    response = act(world, ticket, "forward_procurement", reason="Needs purchasing.")
 
     assert response.status_code == 200, response.data
     assert ResourceAllocation.objects.get(service_request=ticket).status == ResourceAllocation.STATUS_RELEASED
@@ -352,13 +375,13 @@ def test_a_request_that_is_already_done_cannot_be_forwarded(world):
     act(world, ticket, "approve")
     act(world, ticket, "complete", summary="Backed up and checked.")
 
-    assert act(world, ticket, "forward_procurement").status_code == 409
+    assert act(world, ticket, "forward_procurement", reason="Needs purchasing.").status_code == 409
 
 
 def test_forwarding_needs_the_ticket_to_be_accepted_first(world):
     ticket = make_ticket(world, world.task, accepted_at=None, assigned_to=None)
 
-    assert act(world, ticket, "forward_procurement").status_code == 409
+    assert act(world, ticket, "forward_procurement", reason="Needs purchasing.").status_code == 409
 
 
 def test_forwarding_does_not_ask_the_requester_to_confirm_anything(world, django_capture_on_commit_callbacks):
@@ -370,3 +393,43 @@ def test_forwarding_does_not_ask_the_requester_to_confirm_anything(world, django
     assert all("Confirm your" not in m.alternatives[0][0] for m in mail.outbox)
     ticket.refresh_from_db()
     assert "Needs a quotation first." in ticket.resolution_summary
+
+
+def test_forwarding_needs_a_note(world):
+    ticket = make_ticket(world, world.task)
+
+    for payload in ({}, {"reason": ""}, {"reason": "   "}):
+        response = act(world, ticket, "forward_procurement", **payload)
+        assert response.status_code == 400
+        assert "reason" in response.data
+
+    ticket.refresh_from_db()
+    assert ticket.status != "CLOSED"
+
+
+def test_the_forwarding_note_reaches_the_requester(world, django_capture_on_commit_callbacks):
+    ticket = make_ticket(world, world.task)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = act(world, ticket, "forward_procurement", reason="Needs a quotation first.")
+
+    assert response.status_code == 200, response.data
+    page = mail.outbox[0].alternatives[0][0]
+    assert "A note from the team." in page
+    assert "Needs a quotation first." in page
+
+
+def test_the_approval_email_shows_when_the_work_starts_and_ends(world, django_capture_on_commit_callbacks):
+    from ismp.requester_email import _moment_text
+
+    ticket = make_ticket(world, world.task)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = act(
+            world, ticket, "approve", scheduled_start=START.isoformat(), scheduled_end=END.isoformat()
+        )
+
+    assert response.status_code == 200, response.data
+    expected = f"{_moment_text(START.isoformat())} to {_moment_text(END.isoformat())}"
+    pages = [m.alternatives[0][0] for m in mail.outbox if m.alternatives]
+    assert any(expected in page for page in pages)

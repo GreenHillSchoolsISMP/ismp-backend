@@ -73,7 +73,7 @@ HEADINGS = {
     # Service requests only. A service is not "fixed", it is provided.
     "Completed": "Your {noun} has been completed.",
     "Returned": "Your return has been recorded.",
-    "Provided": "Your {item} is ready.",
+    "Provided": "Your request is ready.",
     "Approved": "Your {noun} has been approved.",
     "Forwarded": "Please use the procurement system.",
 }
@@ -111,9 +111,9 @@ INTROS = {
     ),
     "Returned": (
         "{Team} has recorded the return of your {item}. Thank you. Nothing "
-        "more is needed. If you would like to, you can rate this service."
+        "more is needed."
     ),
-    "Provided": "{Team} has handed over your {item}. {bring_back}",
+    "Provided": "{Team} has handed over: {item}. {bring_back}",
     "Approved": (
         "{Team} has approved your {noun}. What you asked for and what is "
         "being provided are below, with the person to contact if you need to."
@@ -372,6 +372,15 @@ def _forwarded(kind, ticket):
         ticket, TicketAuditEntry.ACTION_FORWARDED_TO_PROCUREMENT
     )
 
+def _forward_note(ticket):
+    """What the officer wrote when forwarding the request, without the standard sentence."""
+    from ismp.request_lifecycle import FORWARDED_SUMMARY
+
+    summary = (ticket.resolution_summary or "").strip()
+    if not summary.startswith(FORWARDED_SUMMARY):
+        return ""
+    return summary[len(FORWARDED_SUMMARY):].strip()
+
 
 def _moment_text(value):
     """An ISO time saved on an offer, as people read it."""
@@ -409,10 +418,18 @@ def _offer_rows(ticket):
         add("From", _moment_text(asked.get("starts_at")), _moment_text(offered.get("starts_at")))
         add("Until", _moment_text(asked.get("ends_at")), _moment_text(offered.get("ends_at")))
     else:
-        add(
-            "When",
-            _moment_text(asked.get("needed_by")) or _moment_text(asked.get("starts_at")),
-            _moment_text(offered.get("scheduled_start")),
+        asked_when = _moment_text(asked.get("needed_by")) or _moment_text(asked.get("starts_at"))
+        start_text = _moment_text(offered.get("scheduled_start"))
+        end_text = _moment_text(offered.get("scheduled_end"))
+        offered_when = f"{start_text} to {end_text}" if start_text and end_text else start_text
+        # "Changed" compares the start only, like the Review window does.
+        rows.append(
+            (
+                "When",
+                asked_when or "Not given",
+                offered_when or "Not given",
+                bool(asked_when) and asked_when != start_text,
+            )
         )
     # A row that says nothing on either side is not worth showing.
     return [row for row in rows if not (row[1] == "Not given" and row[2] == "Not given")]
@@ -562,14 +579,18 @@ def deliver_status(kind, ticket_id, entry_id):
     item, due_back = "", None
     if stage in ("Provided", "Returned"):
         item, due_back = _lent_item(ticket)
-    bring_back = "Please bring it back when you are done so the next person can use it."
+    bring_back = "Please bring back what you borrowed when you are done so the next person can use it."
     if due_back is not None:
         from ismp.booking_availability import _pretty
 
         bring_back = (
-            f"Please bring it back by {_pretty(due_back)} so the next "
+            f"Please bring back what you borrowed by {_pretty(due_back)} so the next "
             "person can use it."
         )
+    if stage == "Provided":
+        allocation = ticket.allocations.order_by("-id").first()
+        if allocation is not None:
+            item = f"{allocation.quantity} × {item}"
 
     provider, offer_rows, offer_message = None, [], ""
     if stage == "Approved":
@@ -602,16 +623,16 @@ def deliver_status(kind, ticket_id, entry_id):
     if stage == "Forwarded":
         context["cta_url"] = getattr(settings, "ISMP_PROCUREMENT_URL", "") or context["app_url"]
         context["cta_label"] = "Open the procurement system"
-    if finished:
+        context["offer_message"] = _forward_note(ticket)
+    if finished and stage != "Returned":
         # Imported here because ticket_feedback itself announces ratings.
         from ismp.ticket_feedback import feedback_link
 
         context["cta_url"] = feedback_link(ticket_number)
-        # Asked to confirm, or just invited to rate when nothing needs confirming.
+        # Asked to confirm.
         context["cta_label"] = {
             "Resolved": "Confirm your resolution",
             "Completed": "Confirm your request",
-            "Returned": "Rate this service",
         }[stage]
     html = render_to_string("ismp/emails/requester_status.html", context)
     lines = [context["heading"], "", context["intro"], ""]
@@ -627,6 +648,9 @@ def deliver_status(kind, ticket_id, entry_id):
             lines.append("")
         if offer_message:
             lines += [f"Message from {provider['name'] or 'the team'}: {offer_message}", ""]
+
+        if stage == "Forwarded" and context["offer_message"]:
+            lines += [f"Note from the team: {context['offer_message']}", ""]
     lines += [
         f"Ticket number: {ticket_number}",
         f"Status: {stage}",
