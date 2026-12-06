@@ -84,6 +84,7 @@ def test_openapi_schema_groups_endpoints_by_resource():
         "Audit Log",
         "Resources",
         "Overview",
+        "Certificates",
     ]
 
     assert [tag["name"] for tag in schema["tags"]] == expected_tags
@@ -406,3 +407,30 @@ def test_openapi_schema_documents_sla_escalation_endpoints():
         "/SlaEscalationAcknowledgeResponse"
     )
     assert "404" in acknowledge["responses"]
+
+
+@pytest.mark.django_db
+def test_openapi_schema_documents_certificates_endpoints():
+    response = APIClient().get("/schema/", HTTP_ACCEPT="application/json")
+
+    assert response.status_code == 200
+
+    paths = response.json()["paths"]
+    certificate_paths = {
+        path: operations
+        for path, operations in paths.items()
+        if "certificates/" in path
+    }
+
+    assert "/api/v1/certificates/" in certificate_paths
+    assert "/api/v1/public/certificates/{token}/" in certificate_paths
+
+    for path, operations in certificate_paths.items():
+        for method, operation in operations.items():
+            if "operationId" not in operation:
+                continue
+            assert operation["tags"] == ["Certificates"], (path, method)
+
+    # The public link needs no login: anyone holding the token can read it.
+    public_link = certificate_paths["/api/v1/public/certificates/{token}/"]
+    assert public_link["get"].get("security", []) == []

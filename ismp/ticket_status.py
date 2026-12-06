@@ -239,13 +239,25 @@ def notify_requester(kind, ticket, new_status, summary, transition_at=None):
     )
 
 def apply_status_transition(
-    user, kind, ticket, old_status, new_status, summary="", hold_reason=""
+    user,
+    kind,
+    ticket,
+    old_status,
+    new_status,
+    summary="",
+    hold_reason="",
+    certificate_trigger=None,
 ):
     """Move a ticket to ``new_status``: the change, its clock, history and notices.
 
     Returns ``None`` when it worked, or a 409 ``Response`` when the ticket
     changed underneath. The caller has already checked who may do this and
     that the move is allowed. On success ``ticket`` is refreshed.
+
+    ``certificate_trigger`` is passed by the two actions that mean ISMP
+    finished the work (the normal Resolve action and the provide step). It is
+    left empty by every other move, so forwarding to Procurement -- which also
+    resolves the request -- never makes a completion certificate.
     """
 
     transitioned_at = timezone.now()
@@ -354,6 +366,17 @@ def apply_status_transition(
             give_back(
                 ticket, user, transitioned_at, "", "Resolved without a return check."
             )
+            # Resolved is when the completion certificate is made. Doing it
+            # again (a second Resolved) finds the existing one and changes
+            # nothing.
+            from ismp.certificates import ensure_certificate
+
+            ensure_certificate(
+                ticket,
+                user,
+                created_at=transitioned_at,
+                trigger=certificate_trigger,
+            )
     return None
 
 
@@ -431,6 +454,12 @@ class TicketStatusUpdateView(APIView):
                 status=status.HTTP_409_CONFLICT,
             )
 
+        if kind == KIND_SERVICE and new_status == RESOLVED:
+            from ismp.certificates import TRIGGER_RESOLVED
+
+            certificate_trigger = TRIGGER_RESOLVED
+        else:
+            certificate_trigger = None
         conflict = apply_status_transition(
             request.user,
             kind,
@@ -439,6 +468,7 @@ class TicketStatusUpdateView(APIView):
             new_status,
             summary,
             hold_reason,
+            certificate_trigger=certificate_trigger,
         )
         if conflict is not None:
             return conflict

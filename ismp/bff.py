@@ -11,11 +11,8 @@ Losing the ability to renew ends the session: the next request is anonymous
 again and the frontend sends the user to Auth (``prompt=none`` first).
 """
 
-import base64
-import binascii
 import hashlib
 import hmac
-import json
 import logging
 import os
 import secrets
@@ -28,6 +25,7 @@ from django.conf import settings
 from django.db import connection, transaction
 from django.utils import timezone
 
+from ismp.auth_systems import authorized_systems_from_claims, clean_system_names
 from ismp.models import SsoSession
 
 logger = logging.getLogger(__name__)
@@ -113,44 +111,62 @@ def hash_session_id(raw_id):
     return hmac.new(key, raw_id.encode(), hashlib.sha256).hexdigest()
 
 
-def systems_in_token(token):
-    """The system names Auth put in an access token, or ``[]``.
+def _systems_from_userinfo(session):
+    """Ask Auth which systems a session may open, or ``None`` if it will not say.
 
-    Auth lists every system a person may open in the token's
-    ``authorized_systems`` claim, and the app switcher needs that list on every
-    page, long after the token was swapped for a session. The token is our own
-    -- fetched from Auth over TLS and encrypted at rest since -- so the payload
-    is read without re-checking the signature. Nothing is authorized here: the
-    list only decides which tiles the switcher draws.
+    The stored access token is the only credential used, it is sent to Auth and
+    never logged. Auth's access tokens are opaque, so the answer can only come
+    from this call -- the token itself carries no claims.
     """
 
-    if not token or token.count(".") < 2:
-        return []
-    payload = token.split(".")[1]
     try:
-        padded = payload + "=" * (-len(payload) % 4)
-        claims = json.loads(base64.urlsafe_b64decode(padded.encode()))
-    except (ValueError, TypeError, binascii.Error):
-        return []
-    if not isinstance(claims, dict):
-        return []
-    names = claims.get("authorized_systems")
-    if not isinstance(names, list):
-        return []
-    return [name for name in names if isinstance(name, str) and name.strip()]
+        access_token = decrypt_token(session.access_token)
+    except TokenStoreUnavailable:
+        return None
+    if not access_token:
+        return None
+    try:
+        response = requests.get(
+            f"{AUTH_ISSUER}/userinfo/",
+            headers={"Authorization": f"Bearer {access_token}"},
+            timeout=AUTH_TIMEOUT_SECONDS,
+        )
+    except requests.RequestException:
+        return None
+    if response.status_code != 200:
+        return None
+    try:
+        claims = response.json()
+    except ValueError:
+        return None
+    return authorized_systems_from_claims(claims)
 
 
 def session_systems(session):
-    """The systems the signed-in session may open, or ``[]`` when unknown."""
+    """The systems the signed-in session may open, or ``[]`` when unknown.
+
+    Sign-in records the list with the rest of the session. A session created
+    before that is filled once from Auth's ``/o/userinfo/`` answer and written
+    down, so the call is made at most once in its life; a failure is recorded
+    as "no systems" rather than retried on every page, because the list only
+    decides which tiles the app switcher draws.
+    """
 
     if session is None:
         return []
-    try:
-        return systems_in_token(decrypt_token(session.access_token))
-    except TokenStoreUnavailable:
-        # A key rotation that cannot open this row ends the session elsewhere;
-        # here it only costs the switcher its tiles.
-        return []
+    if session.authorized_systems is None:
+        names = _systems_from_userinfo(session)
+        if names is None:
+            logger.warning(
+                "Auth could not report the systems for a stored session; "
+                "reporting none."
+            )
+            names = []
+        SsoSession.objects.filter(pk=session.pk).update(
+            authorized_systems=names
+        )
+        session.authorized_systems = names
+    return clean_system_names(session.authorized_systems)
 
 
 def cookie_name():
@@ -195,10 +211,12 @@ def _access_expiry(expires_in):
     return timezone.now() + timedelta(seconds=seconds)
 
 
-def start_session(user, tokens):
+def start_session(user, tokens, systems=()):
     """Store the tokens for a freshly signed-in browser.
 
-    Returns ``(raw_id, session)``; only ``raw_id`` ever reaches the browser.
+    ``systems`` is the ``authorized_systems`` claim Auth sent at sign-in, kept
+    with the session so the app switcher never has to ask Auth again. Returns
+    ``(raw_id, session)``; only ``raw_id`` ever reaches the browser.
     """
 
     access_token = tokens.get("access_token") or ""
@@ -214,6 +232,7 @@ def start_session(user, tokens):
         refresh_token=encrypt_token(tokens.get("refresh_token")),
         id_token=encrypt_token(tokens.get("id_token")),
         access_expires_at=_access_expiry(tokens.get("expires_in")),
+        authorized_systems=clean_system_names(systems),
         last_seen_at=now,
         expires_at=now
         + timedelta(seconds=settings.ISMP_SESSION_MAX_SECONDS),

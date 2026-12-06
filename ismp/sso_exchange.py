@@ -22,6 +22,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ismp import bff
+from ismp.auth_systems import authorized_systems_from_claims
 from ismp.bff_views import session_payload
 from ismp.oidc_auth import user_from_claims
 
@@ -153,8 +154,11 @@ class SsoTokenExchangeView(APIView):
         # with no ISMP access, before anything is stored.
         user = user_from_claims(claims)
 
-        raw_id, _session = bff.start_session(user, tokens)
-        response = Response(session_payload(user, bff.systems_in_token(access_token)))
+        # The same claim that just allowed ISMP in, stored with the session:
+        # Auth's access tokens are opaque and carry no claims to read later.
+        systems = authorized_systems_from_claims(claims)
+        raw_id, _session = bff.start_session(user, tokens, systems)
+        response = Response(session_payload(user, systems))
         bff.set_session_cookie(response, raw_id)
         get_token(request)
         return response
