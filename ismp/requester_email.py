@@ -620,6 +620,29 @@ def deliver_status(kind, ticket_id, entry_id):
         "offer_rows": offer_rows,
         "offer_message": offer_message,
     }
+    if stage in ("Provided", "Returned"):
+        booked = ticket.allocations.select_related("resource").order_by("-id").first()
+        if booked is not None and booked.resource.is_bookable:
+            from ismp.booking_availability import _pretty
+
+            room = booked.resource.name
+            if stage == "Provided":
+                span = f"from {_pretty(booked.starts_at)}"
+                finish = ""
+                if booked.ends_at:
+                    span += f" to {_pretty(booked.ends_at)}"
+                    finish = f" and finish by {_pretty(booked.ends_at)}"
+                context["heading"] = "Your booking is ready."
+                context["intro"] = (
+                    f"{team_cap} has booked {room} for you {span}. It is ready to use. "
+                    f"Please leave it as you found it{finish} so the next person can use it."
+                )
+            else:
+                context["heading"] = "Your booking is complete."
+                context["intro"] = (
+                    f"{team_cap} has marked your booking of {room} as finished. "
+                    "Thank you. Nothing more is needed."
+                )
     if stage == "Forwarded":
         context["cta_url"] = getattr(settings, "ISMP_PROCUREMENT_URL", "") or context["app_url"]
         context["cta_label"] = "Open the procurement system"
