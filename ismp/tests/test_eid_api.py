@@ -22,6 +22,7 @@ SECRET_EMAIL = "parent.secret@example.com"
 SECRET_TEXT = "child was hurt near the gate"
 
 
+@override_settings(EID_API_TOKENS=["test-token"])
 class EidApiTests(TestCase):
     @classmethod
     def setUpTestData(cls):

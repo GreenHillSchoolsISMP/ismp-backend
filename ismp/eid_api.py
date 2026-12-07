@@ -306,7 +306,7 @@ def _status_summary(model, aggregate, prefix="s_"):
 
 class IncidentDashboardView(EidView, APIView):
     @extend_schema(
-        tags=["EID"],
+        tags=["Executive Reports"],
         summary="Incident dashboard",
         parameters=WINDOW_PARAMETERS,
         responses=OpenApiTypes.OBJECT,
@@ -468,7 +468,7 @@ class IncidentDashboardView(EidView, APIView):
 
 class ServiceRequestDashboardView(EidView, APIView):
     @extend_schema(
-        tags=["EID"],
+        tags=["Executive Reports"],
         summary="Service-request dashboard",
         parameters=WINDOW_PARAMETERS,
         responses=OpenApiTypes.OBJECT,
@@ -696,7 +696,7 @@ class IncidentListView(EidView, ListAPIView):
     pagination_class = EidPagination
 
     @extend_schema(
-        tags=["EID"],
+        tags=["Executive Reports"],
         summary="Incident list",
         parameters=LIST_PARAMETERS
         + [
@@ -736,7 +736,7 @@ class ServiceRequestListView(EidView, ListAPIView):
     pagination_class = EidPagination
 
     @extend_schema(
-        tags=["EID"],
+        tags=["Executive Reports"],
         summary="Service-request list",
         parameters=LIST_PARAMETERS + [OpenApiParameter("status", OpenApiTypes.STR)],
     )
@@ -761,7 +761,7 @@ class WorkOrderListView(EidView, ListAPIView):
     pagination_class = EidPagination
 
     @extend_schema(
-        tags=["EID"],
+        tags=["Executive Reports"],
         summary="Work-order list",
         parameters=LIST_PARAMETERS
         + [
