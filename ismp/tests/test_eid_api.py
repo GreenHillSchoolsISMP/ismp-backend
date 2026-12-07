@@ -6,8 +6,15 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from ismp.models import (
-    Campus, Category, Department, Incident, IncidentSlaEscalation, Service,
-    ServiceRequest, Subcategory, WorkOrder,
+    Campus,
+    Category,
+    Department,
+    Incident,
+    IncidentSlaEscalation,
+    Service,
+    ServiceRequest,
+    Subcategory,
+    WorkOrder,
 )
 
 BASE = "/api/v1/operations/"
