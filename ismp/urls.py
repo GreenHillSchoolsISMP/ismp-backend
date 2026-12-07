@@ -20,6 +20,18 @@ from ismp.bookings import (
 )
 from ismp.campus_queue import CampusQueueView
 from ismp.capital_approvals import CapitalRequisitionListView
+from ismp.certificate_api import (
+    CertificateDetailView,
+    CertificateListView,
+    CertificatePublicToggleView,
+    CertificateSignatureImageView,
+    CertificateSignView,
+    CertificateWorkDoneView,
+    PublicCertificatePhotoView,
+    PublicCertificatePhotosView,
+    PublicCertificateSignatureImageView,
+    PublicCertificateView,
+)
 from ismp.demo_login import DemoLoginView
 from ismp.department_assignment import DepartmentAssignmentMethodView
 from ismp.department_report import DepartmentReportView
@@ -716,4 +728,50 @@ urlpatterns = [
         "operations/work-orders/",
         eid_api.WorkOrderListView.as_view(),
         name="eid-work-order-list"),
+    path("certificates/", CertificateListView.as_view(), name="certificate-list"),
+    path(
+        "certificates/<str:certificate_no>/",
+        CertificateDetailView.as_view(),
+        name="certificate-detail",
+    ),
+    path(
+        "certificates/<str:certificate_no>/work-done/",
+        CertificateWorkDoneView.as_view(),
+        name="certificate-work-done",
+    ),
+    path(
+        "certificates/<str:certificate_no>/sign/",
+        CertificateSignView.as_view(),
+        name="certificate-sign",
+    ),
+    path(
+        "certificates/<str:certificate_no>/public/",
+        CertificatePublicToggleView.as_view(),
+        name="certificate-public",
+    ),
+    path(
+        "certificates/<str:certificate_no>/signatures/<str:role>/image/",
+        CertificateSignatureImageView.as_view(),
+        name="certificate-signature-image",
+    ),
+    path(
+        "public/certificates/<str:token>/",
+        PublicCertificateView.as_view(),
+        name="public-certificate",
+    ),
+    path(
+        "public/certificates/<str:token>/photos/",
+        PublicCertificatePhotosView.as_view(),
+        name="public-certificate-photos",
+    ),
+    path(
+        "public/certificates/<str:token>/photos/<int:index>/",
+        PublicCertificatePhotoView.as_view(),
+        name="public-certificate-photo",
+    ),
+    path(
+        "public/certificates/<str:token>/signatures/<str:role>/image/",
+        PublicCertificateSignatureImageView.as_view(),
+        name="public-certificate-signature-image",
+    ),
 ]

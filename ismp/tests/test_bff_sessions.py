@@ -1,7 +1,5 @@
 """Sessions kept on the server: no token ever reaches the browser."""
 
-import base64
-import json
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlparse
@@ -70,21 +68,6 @@ def _user(email=EMAIL):
     return user
 
 
-def _access_token(systems=("ISMP", "PMS"), **extra_claims):
-    """An access token shaped like Auth's: a JWT whose payload holds the list.
-
-    The signature is never checked here -- ISMP reads its own stored token --
-    so the two other segments only have to be present.
-    """
-
-    claims = {"email": EMAIL, "authorized_systems": list(systems)}
-    claims.update(extra_claims)
-    payload = base64.urlsafe_b64encode(
-        json.dumps(claims).encode()
-    ).decode().rstrip("=")
-    return f"header.{payload}.signature"
-
-
 @override_settings(
     ISMP_AUTH_ENFORCED=True,
     ISMP_BFF_SESSIONS=True,
@@ -130,16 +113,53 @@ class SessionExchangeTests(APITestCase):
     def test_the_exchange_reports_the_systems_the_account_may_open(
         self, mock_post, mock_get
     ):
-        """The switcher draws its tiles from the freshly issued token."""
-        mock_post.return_value = _response(
-            200, _tokens(access_token=_access_token(["ISMP", "EID"]))
+        """The switcher draws its tiles from the claims sign-in already reads."""
+        mock_post.return_value = _response(200, _tokens())
+        mock_get.return_value = _response(
+            200, _claims(authorized_systems=["ISMP", "EID"])
         )
-        mock_get.return_value = _response(200, _claims())
 
         response = self.client.post(self.url, self.body, format="json")
 
         self.assertEqual(
             response.json()["user"]["authorized_systems"], ["ISMP", "EID"]
+        )
+
+    @patch("ismp.sso_exchange.requests.get")
+    @patch("ismp.sso_exchange.requests.post")
+    def test_the_exchange_stores_the_systems_on_the_session(
+        self, mock_post, mock_get
+    ):
+        """Stored with the tokens, so no later page has to ask Auth again."""
+        mock_post.return_value = _response(200, _tokens())
+        mock_get.return_value = _response(
+            200, _claims(authorized_systems=["ISMP", "PMS", "EID"])
+        )
+
+        self.client.post(self.url, self.body, format="json")
+
+        self.assertEqual(
+            SsoSession.objects.get().authorized_systems,
+            ["ISMP", "PMS", "EID"],
+        )
+
+    @patch("ismp.sso_exchange.requests.get")
+    @patch("ismp.sso_exchange.requests.post")
+    def test_only_clean_names_are_stored(self, mock_post, mock_get):
+        """A malformed claim must not put a non-name in the switcher's list."""
+        mock_post.return_value = _response(200, _tokens())
+        mock_get.return_value = _response(
+            200,
+            _claims(authorized_systems=[1, None, True, "  ", " ISMP ", "PMS"]),
+        )
+
+        response = self.client.post(self.url, self.body, format="json")
+
+        self.assertEqual(
+            response.json()["user"]["authorized_systems"], ["ISMP", "PMS"]
+        )
+        self.assertEqual(
+            SsoSession.objects.get().authorized_systems, ["ISMP", "PMS"]
         )
 
     @patch("ismp.sso_exchange.requests.get")
@@ -266,11 +286,19 @@ class SessionEndpointTests(APITestCase):
         self.url = reverse("sso-session")
         self.user = _user()
 
-    def _sign_in(self, **token_overrides):
+    def _sign_in(self, systems=(), **token_overrides):
         raw_id, session = bff.start_session(
-            self.user, _tokens(**token_overrides)
+            self.user, _tokens(**token_overrides), systems
         )
         self.client.cookies[COOKIE] = raw_id
+        return session
+
+    def _older_sign_in(self):
+        """A row from before the list was stored: the column is empty."""
+        session = self._sign_in()
+        SsoSession.objects.filter(pk=session.pk).update(
+            authorized_systems=None
+        )
         return session
 
     def test_it_says_who_is_signed_in(self):
@@ -294,25 +322,67 @@ class SessionEndpointTests(APITestCase):
         self.assertFalse(response.json()["signed_in"])
 
     def test_it_reports_the_systems_the_account_may_open(self):
-        raw_id, _session = bff.start_session(
-            self.user,
-            _tokens(access_token=_access_token(["EID", "ISMP", "Procurement"])),
-        )
-        self.client.cookies[COOKIE] = raw_id
+        self._sign_in(["ISMP", "PMS", "EID"])
 
         payload = self.client.get(self.url).json()
 
         self.assertEqual(
-            payload["user"]["authorized_systems"], ["EID", "ISMP", "Procurement"]
+            payload["user"]["authorized_systems"], ["ISMP", "PMS", "EID"]
         )
 
-    def test_a_token_that_is_not_a_jwt_reports_no_systems(self):
-        """An older or opaque token only costs the switcher its tiles."""
-        self._sign_in()
+    @patch("ismp.bff.requests.get")
+    def test_an_older_session_is_filled_from_userinfo_once(self, mock_get):
+        """A session made before the list was stored asks Auth once, then keeps
+        the answer instead of asking on every page."""
+        self._older_sign_in()
+        mock_get.return_value = _response(
+            200, _claims(authorized_systems=["ISMP", "PMS"])
+        )
 
-        payload = self.client.get(self.url).json()
+        first = self.client.get(self.url).json()
+        second = self.client.get(self.url).json()
 
-        self.assertEqual(payload["user"]["authorized_systems"], [])
+        self.assertEqual(first["user"]["authorized_systems"], ["ISMP", "PMS"])
+        self.assertEqual(second["user"]["authorized_systems"], ["ISMP", "PMS"])
+        mock_get.assert_called_once()
+        self.assertEqual(
+            mock_get.call_args.kwargs["headers"],
+            {"Authorization": "Bearer access-1"},
+        )
+        self.assertEqual(
+            SsoSession.objects.get().authorized_systems, ["ISMP", "PMS"]
+        )
+
+    @patch("ismp.bff.requests.get")
+    def test_a_userinfo_refusal_reports_no_systems_without_an_error(
+        self, mock_get
+    ):
+        self._older_sign_in()
+        mock_get.return_value = _response(403)
+
+        with self.assertLogs("ismp.bff", level="WARNING") as logs:
+            first = self.client.get(self.url)
+            second = self.client.get(self.url)
+
+        self.assertEqual(first.status_code, 200)
+        self.assertTrue(first.json()["signed_in"])
+        self.assertEqual(first.json()["user"]["authorized_systems"], [])
+        self.assertEqual(second.json()["user"]["authorized_systems"], [])
+        self.assertEqual(len(logs.records), 1)
+        self.assertNotIn("access-1", "\n".join(logs.output))
+        mock_get.assert_called_once()
+
+    @patch("ismp.bff.requests.get")
+    def test_a_userinfo_that_cannot_be_reached_reports_no_systems(
+        self, mock_get
+    ):
+        self._older_sign_in()
+        mock_get.side_effect = requests.Timeout("unreachable")
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["user"]["authorized_systems"], [])
 
     def test_a_session_cookie_authenticates_staff_requests(self):
         self._sign_in()

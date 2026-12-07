@@ -16,6 +16,7 @@ from ismp.models import (
     ResourceAllocation,
     Service,
     ServiceCategory,
+    ServiceCertificate,
     ServiceRequest,
     TicketAuditEntry,
     UserProfile,
@@ -340,6 +341,21 @@ def test_forwarding_to_procurement_closes_the_request_and_sends_the_link(
     assert "Please use the procurement system." in page
     assert "https://buy.example.test/start" in page
     assert "Open the procurement system" in page
+    # Procurement is not ISMP doing the work: no certificate, no certificate email.
+    assert ServiceCertificate.objects.filter(service_request=ticket).count() == 0
+
+
+def test_declining_a_request_makes_no_certificate(world, django_capture_on_commit_callbacks):
+    ticket = make_ticket(world, world.task)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = act(world, ticket, "decline", reason="Not something we do.")
+
+    assert response.status_code == 200, response.data
+    ticket.refresh_from_db()
+    assert ticket.status == "CLOSED"
+    assert ServiceCertificate.objects.filter(service_request=ticket).count() == 0
+    assert not any("certificate" in m.subject.lower() for m in mail.outbox)
 
 
 def test_forwarding_an_approved_request_lets_go_of_what_was_set_aside(world):
