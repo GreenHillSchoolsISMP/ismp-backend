@@ -548,6 +548,7 @@ def allocation_summary(ticket):
         "ends_at": allocation.ends_at,
         "condition": allocation.condition,
         "over_capacity": allocation.over_capacity,
+        "bookable": allocation.resource.is_bookable,
     }
 
 
