@@ -46,12 +46,9 @@ LOW_RATING = 2
 # closed. Enforced here as well as in the app.
 REOPEN_BLOCKED_FROM_RATING = 3
 
-
-# --------------------------------------------------------------------------
+# ---------------------
 # Tickets and links
-# --------------------------------------------------------------------------
-
-
+# ---------------------
 def find_ticket(ticket_number):
     """Return ``(kind, ticket)`` for a ticket number, or None."""
     number = (ticket_number or "").strip()
