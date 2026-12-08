@@ -490,13 +490,16 @@ def _complete(user, ticket, summary, condition="", now=None):
     now = now or timezone.now()
     borrowed = current_allocation(ticket) is not None
     if borrowed:
-        if not condition:
+        held = ticket.allocations.select_related("resource").order_by("-id").first()
+        # A booked room or vehicle is used, not handed back, so no condition is asked.
+        is_room = held is not None and held.resource.is_bookable
+        if not condition and not is_room:
             raise LifecycleRefused(
                 "Say what condition it came back in.",
                 code=status.HTTP_400_BAD_REQUEST,
                 field="condition",
             )
-        give_back(ticket, user, now, condition, summary)
+        give_back(ticket, user, now, condition or "good", summary)
     # The normal Resolve action is the other moment the certificate is made.
     from ismp.certificates import TRIGGER_RESOLVED
 

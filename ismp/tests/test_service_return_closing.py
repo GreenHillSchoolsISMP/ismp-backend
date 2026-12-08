@@ -186,3 +186,27 @@ def test_a_booked_room_gets_booking_wording_not_loan_wording(world, django_captu
     page = mail.outbox[0].alternatives[0][0]
     assert "Your booking is complete." in page
     assert "Your return has been recorded" not in page
+
+
+def test_a_booked_room_can_be_completed_without_a_condition(world):
+    world.bus.is_bookable = True
+    world.bus.save()
+    ticket = approved_request(world)
+    act(world, ticket, "provide")
+
+    response = act(world, ticket, "complete", summary="The lab was used for the class.")
+
+    assert response.status_code == 200, response.data
+    ticket.refresh_from_db()
+    assert ticket.status == "CLOSED"
+
+
+def test_a_lent_item_still_needs_a_condition(world):
+    world.bus.is_bookable = False
+    world.bus.save()
+    ticket = approved_request(world)
+    act(world, ticket, "provide")
+
+    response = act(world, ticket, "complete", summary="Large bus back after the trip.")
+
+    assert response.status_code == 400
