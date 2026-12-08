@@ -41,7 +41,6 @@ from ismp.campus_queue import (
 from ismp.models import (
     Notification,
     Resource,
-    ResourceAllocation,
     ServiceRequest,
     TicketAuditEntry,
     UserProfile,
@@ -305,7 +304,7 @@ def _plan_reservation(user, ticket, data):
     reserve_from = start or timezone.now()
     free = free_units(resource, reserve_from, end)
     override_reason = data.get("override_reason", "")
-    held = lambda: {  # noqa: E731
+    held = lambda: { 
         "name": resource.name,
         "code": resource.code,
         "quantity": quantity,
