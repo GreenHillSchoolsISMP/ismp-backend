@@ -17,11 +17,9 @@ in ``request_lifecycle`` (approve, provide, complete, decline) and
 
 import re
 from collections import defaultdict
-from datetime import datetime, timedelta
-from datetime import timezone as dt_timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 from django.db.models import Q, Sum
-from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from ismp.models import (
@@ -48,7 +46,7 @@ CONDITIONS = {
 }
 
 # Far enough to be "never", and still safe to add a few minutes to.
-_FAR_FUTURE = datetime(9000, 1, 1, tzinfo=dt_timezone.utc)
+_FAR_FUTURE = datetime(9000, 1, 1, tzinfo=UTC)
 
 # The setup time a venue keeps clear around a booking unless a rule says otherwise.
 DEFAULT_BUFFER = 30

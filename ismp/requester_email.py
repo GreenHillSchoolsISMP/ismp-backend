@@ -680,11 +680,15 @@ def deliver_status(kind, ticket_id, entry_id):
     lines += [
         f"Ticket number: {ticket_number}",
         f"Status: {stage}",
-        f"{context.get('cta_label', 'Open your ticket')}: "
-        f"{context.get('cta_url', context['app_url'])}",
+        (
+            f"{context.get('cta_label', 'Open your ticket')}: "
+            f"{context.get('cta_url', context['app_url'])}"
+        ),
         "",
-        "You are receiving this email because you submitted a "
-        f"{noun} while signed in to GreenHill ISMP.",
+        (
+            "You are receiving this email because you submitted a "
+            f"{noun} while signed in to GreenHill ISMP."
+        ),
     ]
     subject = f"{ticket_number}: {stage}"
     try:
