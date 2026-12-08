@@ -643,6 +643,9 @@ def deliver_status(kind, ticket_id, entry_id):
                     f"{team_cap} has marked your booking of {room} as finished. "
                     "Thank you. Nothing more is needed."
                 )
+                context["stage_label"] = "Finished"
+                context["resolution_title"] = "What was done."
+                resolution_line = f"What was done. {resolution}"
     if stage == "Forwarded":
         context["cta_url"] = getattr(settings, "ISMP_PROCUREMENT_URL", "") or context["app_url"]
         context["cta_label"] = "Open the procurement system"

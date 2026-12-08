@@ -179,6 +179,7 @@ def test_a_booked_room_gets_booking_wording_not_loan_wording(world, django_captu
     assert "has booked Computer Lab 1 for you from" in page
     assert "bring back" not in page
     assert "1 ×" not in page
+    assert "What came back" not in page
 
     mail.outbox.clear()
     with django_capture_on_commit_callbacks(execute=True):
