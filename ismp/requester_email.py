@@ -646,6 +646,15 @@ def deliver_status(kind, ticket_id, entry_id):
                 context["stage_label"] = "Finished"
                 context["resolution_title"] = "What was done."
                 resolution_line = f"What was done. {resolution}"
+        elif booked is not None and booked.resource.is_bookable and stage == "Provided":
+            from ismp.booking_availability import _pretty
+
+            finish = f" by {_pretty(booked.ends_at)}" if booked.ends_at else " when the trip is over"
+            context["heading"] = "Your vehicle is ready."
+            context["intro"] = (
+                f"{team_cap} has made {booked.resource.name} ready for your trip. "
+                f"Please return it{finish} so the next group can use it."
+            )
     if stage == "Forwarded":
         context["cta_url"] = getattr(settings, "ISMP_PROCUREMENT_URL", "") or context["app_url"]
         context["cta_label"] = "Open the procurement system"

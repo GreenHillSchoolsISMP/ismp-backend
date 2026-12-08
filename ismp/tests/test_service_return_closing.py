@@ -225,3 +225,18 @@ def test_a_booked_vehicle_still_needs_a_condition(world):
     response = act(world, ticket, "complete", summary="Large bus back after the trip.")
 
     assert response.status_code == 400
+
+
+def test_a_booked_vehicle_gets_vehicle_wording_at_handover(world, django_capture_on_commit_callbacks):
+    world.bus.is_bookable = True
+    world.bus.resource_type = Resource.TYPE_VEHICLE
+    world.bus.save()
+    ticket = approved_request(world)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        act(world, ticket, "provide")
+
+    page = mail.outbox[0].alternatives[0][0]
+    assert "Your vehicle is ready." in page
+    assert "Large bus ready for your trip" in page
+    assert "what you borrowed" not in page
