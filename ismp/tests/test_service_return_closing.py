@@ -168,6 +168,7 @@ def test_the_requester_can_still_rate_a_service_closed_at_return(world):
 
 def test_a_booked_room_gets_booking_wording_not_loan_wording(world, django_capture_on_commit_callbacks):
     world.bus.name = "Computer Lab 1"
+    world.bus.resource_type = Resource.TYPE_VENUE
     world.bus.is_bookable = True
     world.bus.save()
     ticket = approved_request(world)
@@ -190,6 +191,7 @@ def test_a_booked_room_gets_booking_wording_not_loan_wording(world, django_captu
 
 
 def test_a_booked_room_can_be_completed_without_a_condition(world):
+    world.bus.resource_type = Resource.TYPE_VENUE
     world.bus.is_bookable = True
     world.bus.save()
     ticket = approved_request(world)
@@ -204,6 +206,18 @@ def test_a_booked_room_can_be_completed_without_a_condition(world):
 
 def test_a_lent_item_still_needs_a_condition(world):
     world.bus.is_bookable = False
+    world.bus.save()
+    ticket = approved_request(world)
+    act(world, ticket, "provide")
+
+    response = act(world, ticket, "complete", summary="Large bus back after the trip.")
+
+    assert response.status_code == 400
+
+
+def test_a_booked_vehicle_still_needs_a_condition(world):
+    world.bus.is_bookable = True
+    world.bus.resource_type = Resource.TYPE_VEHICLE
     world.bus.save()
     ticket = approved_request(world)
     act(world, ticket, "provide")

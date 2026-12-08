@@ -526,6 +526,12 @@ def _note_adjustment(resource, user, kind, quantity, reason):
 
 
 # --- For the queue and the register -----------------------------------------
+def returns_nothing(resource):
+    """A room or other venue booked by time: used, not handed back, so no condition is asked.
+
+    A vehicle is booked by time too, but it comes back and may be damaged, so it is asked.
+    """
+    return bool(resource.is_bookable) and resource.resource_type != "VEHICLE"
 
 
 def allocation_summary(ticket):
@@ -548,7 +554,7 @@ def allocation_summary(ticket):
         "ends_at": allocation.ends_at,
         "condition": allocation.condition,
         "over_capacity": allocation.over_capacity,
-        "bookable": allocation.resource.is_bookable,
+        "bookable": returns_nothing(allocation.resource),
     }
 
 

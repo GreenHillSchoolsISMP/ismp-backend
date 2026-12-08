@@ -69,6 +69,7 @@ from ismp.resource_allocation import (
     requested_quantity,
     requested_window,
     reserve,
+    returns_nothing,
     suggest_resource,
     usable_units,
 )
@@ -491,7 +492,7 @@ def _complete(user, ticket, summary, condition="", now=None):
     if borrowed:
         held = ticket.allocations.select_related("resource").order_by("-id").first()
         # A booked room or vehicle is used, not handed back, so no condition is asked.
-        is_room = held is not None and held.resource.is_bookable
+        is_room = held is not None and returns_nothing(held.resource)
         if not condition and not is_room:
             raise LifecycleRefused(
                 "Say what condition it came back in.",

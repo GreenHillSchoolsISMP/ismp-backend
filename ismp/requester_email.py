@@ -622,7 +622,7 @@ def deliver_status(kind, ticket_id, entry_id):
     }
     if stage in ("Provided", "Returned"):
         booked = ticket.allocations.select_related("resource").order_by("-id").first()
-        if booked is not None and booked.resource.is_bookable:
+        if booked is not None and booked.resource.is_bookable and booked.resource.resource_type != "VEHICLE":
             from ismp.booking_availability import _pretty
 
             room = booked.resource.name
