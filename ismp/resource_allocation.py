@@ -17,9 +17,10 @@ in ``request_lifecycle`` (approve, provide, complete, decline) and
 
 import re
 from collections import defaultdict
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from django.db.models import Q, Sum
+from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from ismp.models import (
@@ -356,9 +357,15 @@ def held_now(resource_ids):
     totals = defaultdict(int)
     allocations = ResourceAllocation.objects.filter(
         resource_id__in=resource_ids, status__in=HOLDING
-    )
+    ).select_related("resource")
     for allocation in allocations:
-        if allocation.status == ResourceAllocation.STATUS_RESERVED:
+        # Lent items count from the moment they leave. A reservation, and
+        # anything booked by time (a room or bus), counts only inside its window.
+        by_time = (
+            allocation.status == ResourceAllocation.STATUS_RESERVED
+            or allocation.resource.is_bookable
+        )
+        if by_time:
             if allocation.starts_at > now:
                 continue
             if allocation.ends_at is not None and allocation.ends_at <= now:
