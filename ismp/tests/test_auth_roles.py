@@ -192,7 +192,7 @@ class SignInRoleSyncTests(TestCase):
         user.refresh_from_db()
         self.assertEqual(user.profile.role, "Staff")
 
-    def test_campus_department_and_name_survive_the_sync(self):
+    def test_the_placement_and_notes_survive_the_sync(self):
         campus = Campus.objects.create(name="Main Campus")
         department = Department.objects.create(name="ICT")
         User = get_user_model()
@@ -211,7 +211,9 @@ class SignInRoleSyncTests(TestCase):
         profile = user.profile
         profile.refresh_from_db()
         self.assertEqual(profile.role, "Teacher")
-        self.assertEqual(profile.full_name, "Kept Name")
+        # Auth owns the name, so it is corrected; placement and notes are ISMP's
+        # own and must be left alone by a sign-in.
+        self.assertEqual(profile.full_name, "Auth Staff Member")
         self.assertEqual(profile.campus_id, campus.pk)
         self.assertEqual(profile.department_id, department.pk)
         self.assertEqual(profile.bio, "Kept bio")

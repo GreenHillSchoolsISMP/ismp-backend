@@ -1684,6 +1684,10 @@ class SsoSession(models.Model):
     # older session kept none and has not been asked yet; ``[]`` means Auth
     # reported no systems, which is an answer and is not asked again.
     authorized_systems = models.JSONField(null=True, blank=True, default=None)
+    # When the copied name and photo were last taken from Auth (see
+    # bff.sync_identity). ``None`` means never, which is the case for a session
+    # that started before this column existed.
+    profile_synced_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         verbose_name = "SSO session"

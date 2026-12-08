@@ -37,6 +37,7 @@ from ismp.accounts import (
 )
 from ismp.audit import record_audit
 from ismp.auto_assignment import auto_assign
+from ismp.bff import sync_identity
 from ismp.campus_queue import (
     ROLE_ADMINISTRATOR,
     _assignee_name,
@@ -57,6 +58,7 @@ from ismp.malware_scanning import MalwareScannerUnavailable
 from ismp.models import (
     IncidentTitleOption,
     ServiceTitleOption,
+    SsoSession,
 )
 from ismp.oidc_auth import (
     ConditionalGreenHillTokenAuthentication,
@@ -1779,6 +1781,12 @@ class ProfileView(APIView):
     def get(self, request):
         user = current_user(request)
         profile = ensure_profile(user)
+        # The profile page is where a person checks the name and photo ISMP
+        # shows, so it is the one read that must not serve a stale copy: a
+        # session that has not asked Auth for five minutes asks now.
+        session = request.auth
+        if isinstance(session, SsoSession) and sync_identity(session):
+            profile.refresh_from_db()
         return Response(UserProfileSerializer(profile).data)
 
     @extend_schema(

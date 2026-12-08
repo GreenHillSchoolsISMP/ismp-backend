@@ -25,8 +25,9 @@ from django.conf import settings
 from django.db import connection, transaction
 from django.utils import timezone
 
+from ismp import auth_identity
 from ismp.auth_systems import authorized_systems_from_claims, clean_system_names
-from ismp.models import SsoSession
+from ismp.models import SsoSession, UserProfile
 
 logger = logging.getLogger(__name__)
 
@@ -111,12 +112,14 @@ def hash_session_id(raw_id):
     return hmac.new(key, raw_id.encode(), hashlib.sha256).hexdigest()
 
 
-def _systems_from_userinfo(session):
-    """Ask Auth which systems a session may open, or ``None`` if it will not say.
+def _userinfo_claims(session):
+    """Ask Auth who a session's access token belongs to, or ``None`` if it will
+    not say.
 
     The stored access token is the only credential used, it is sent to Auth and
-    never logged. Auth's access tokens are opaque, so the answer can only come
-    from this call -- the token itself carries no claims.
+    never logged. Auth's access tokens are opaque, so every question about the
+    person behind one -- which systems they may open, what name and photo to
+    show -- can only be answered by this call.
     """
 
     try:
@@ -138,6 +141,17 @@ def _systems_from_userinfo(session):
     try:
         claims = response.json()
     except ValueError:
+        return None
+    if not isinstance(claims, dict):
+        return None
+    return claims
+
+
+def _systems_from_userinfo(session):
+    """Ask Auth which systems a session may open, or ``None`` if it will not say."""
+
+    claims = _userinfo_claims(session)
+    if claims is None:
         return None
     return authorized_systems_from_claims(claims)
 
@@ -167,6 +181,58 @@ def session_systems(session):
         )
         session.authorized_systems = names
     return clean_system_names(session.authorized_systems)
+
+
+# How long the copied name and photo are trusted before Auth is asked again.
+# It is what lets every profile read check for a change without a userinfo call
+# each time, and it is the delay a person sees between editing their name in
+# Auth and reading it here.
+IDENTITY_SYNC_SECONDS = 5 * 60
+
+
+def identity_sync_due(session):
+    """Whether the copied name and photo are old enough to ask Auth again."""
+
+    if session is None or session.pk is None:
+        return False
+    if session.profile_synced_at is None:
+        return True
+    return (
+        timezone.now() - session.profile_synced_at
+        >= timedelta(seconds=IDENTITY_SYNC_SECONDS)
+    )
+
+
+def sync_identity(session, force=False):
+    """Copy the name and photo Auth holds now onto the ISMP profile.
+
+    A session asks Auth at most once per ``IDENTITY_SYNC_SECONDS``, so every
+    read of the profile may call this without one userinfo call per request.
+    ``force`` is for the moments the contract says must always look -- a token
+    renewal -- where the window would otherwise skip a look that just came due.
+
+    A call that fails is recorded as an attempt rather than retried with every
+    request: a page that waits on a broken Auth several times a minute is worse
+    for the reader than a name that catches up on the next window. Returns True
+    when something was actually written.
+    """
+
+    if not force and not identity_sync_due(session):
+        return False
+
+    changed = []
+    claims = _userinfo_claims(session)
+    if claims is not None:
+        profile = UserProfile.objects.filter(user_id=session.user_id).first()
+        if profile is not None:
+            changed = auth_identity.apply_identity(
+                session.user, profile, claims
+            )
+
+    now = timezone.now()
+    SsoSession.objects.filter(pk=session.pk).update(profile_synced_at=now)
+    session.profile_synced_at = now
+    return bool(changed)
 
 
 def cookie_name():
@@ -236,6 +302,9 @@ def start_session(user, tokens, systems=()):
         last_seen_at=now,
         expires_at=now
         + timedelta(seconds=settings.ISMP_SESSION_MAX_SECONDS),
+        # The claims this sign-in was built from have just been copied onto the
+        # profile, so there is nothing to ask Auth again for yet.
+        profile_synced_at=now,
     )
     return raw_id, session
 
@@ -379,7 +448,12 @@ def renew_session(session):
         SsoSession.objects.filter(pk=locked.pk).update(**updates)
         for field, value in updates.items():
             setattr(session, field, value)
-        return True
+
+    # Every renewal looks, whatever the window says: a token renewal is one of
+    # the two moments the name and photo are contracted to be copied, and it
+    # happens far less often than the five-minute window would allow.
+    sync_identity(session, force=True)
+    return True
 
 
 def revoke_at_auth(session):

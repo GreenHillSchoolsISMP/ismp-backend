@@ -18,7 +18,7 @@ from rest_framework import authentication, exceptions
 from rest_framework.authentication import CSRFCheck
 from rest_framework.permissions import BasePermission, IsAdminUser
 
-from ismp import bff
+from ismp import auth_identity, bff
 from ismp.auth_roles import role_from_claims
 from ismp.auth_systems import DEFAULT_ISMP_SYSTEM_NAMES, ismp_system_names
 from ismp.bff import AUTH_ISSUER
@@ -224,6 +224,9 @@ def _link_auth_subject(claims, email, subject):
         if profile.role != role:
             profile.role = role
             profile.save(update_fields=["role"])
+        # Auth may have changed the name or the photo since the last sign-in,
+        # so those are copied on every one, not only when the profile is new.
+        auth_identity.apply_identity(user, profile, claims)
     else:
         user = matches[0] if matches else None
         if user is None:
@@ -250,21 +253,13 @@ def _link_auth_subject(claims, email, subject):
             )
         profile.auth_subject = subject
         profile.role = role
-        if not profile.full_name:
-            name = claims.get("name")
-            if not isinstance(name, str) or not name.strip():
-                parts = (
-                    claims.get("given_name", ""),
-                    claims.get("family_name", ""),
-                )
-                name = " ".join(
-                    part for part in parts if isinstance(part, str)
-                )
-            profile.full_name = name.strip()[:150]
         if profile.pk is None:
             profile.save()
         else:
-            profile.save(update_fields=["auth_subject", "full_name", "role"])
+            profile.save(update_fields=["auth_subject", "role"])
+        # A first sign-in, or a first sign-in from Auth for an account that
+        # already existed here: either way the name and photo come from Auth.
+        auth_identity.apply_identity(user, profile, claims)
 
     if not user.is_active:
         raise exceptions.AuthenticationFailed("Account is inactive.")
