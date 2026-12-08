@@ -14,6 +14,7 @@ from ismp.capital_approvals import CapitalRequisitionListView
 from ismp.certificate_api import (
     CertificateDetailView,
     CertificateListView,
+    CertificatePdfView,
     CertificatePublicToggleView,
     CertificateSignatureImageView,
     CertificateSignView,
@@ -732,6 +733,11 @@ urlpatterns = [
         "certificates/<str:certificate_no>/signatures/<str:role>/image/",
         CertificateSignatureImageView.as_view(),
         name="certificate-signature-image",
+    ),
+    path(
+        "certificates/<str:certificate_no>/pdf/",
+        CertificatePdfView.as_view(),
+        name="certificate-pdf",
     ),
     path(
         "public/certificates/<str:token>/",

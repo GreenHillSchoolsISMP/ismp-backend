@@ -1070,6 +1070,8 @@ class UserProfileSerializer(serializers.ModelSerializer):
             "notify_email_digest",
             "theme",
             "reduce_motion",
+            "is_away",
+            "away_until",
         ]
         read_only_fields = [
             "username",
@@ -1183,6 +1185,8 @@ class UserSettingsWriteSerializer(serializers.Serializer):
     notify_announcements = serializers.BooleanField(required=False)
     notify_email_digest = serializers.BooleanField(required=False)
     reduce_motion = serializers.BooleanField(required=False)
+    is_away = serializers.BooleanField(required=False)
+    away_until = serializers.DateField(required=False, allow_null=True)
 
     theme = serializers.ChoiceField(
         choices=UserProfile.THEME_CHOICES,

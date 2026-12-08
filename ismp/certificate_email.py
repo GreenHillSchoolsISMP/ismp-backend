@@ -134,19 +134,41 @@ def send_to_officer_to_sign(certificate):
 
 
 def send_to_supervisor_to_sign(certificate):
-    from ismp.certificates import staff_link, supervisor_recipients
+    from ismp.certificates import STEP_SUPERVISOR, staff_link, step_recipients
 
     context = _context(
         certificate,
         "Certificate waiting for your signature",
         f"{_person_name(certificate.officer)} signed off the work on this "
         "request. It needs your review and signature.",
-        "Add your review comment, tick whether the work was completed "
-        "satisfactorily, then sign to approve the certificate.",
+        "Add your review comment, then sign it. It then goes to the Head of "
+        "Department for the final signature.",
         "Review and sign",
         staff_link(certificate),
     )
-    recipients = list(supervisor_recipients(certificate.service_request))
+    recipients = list(step_recipients(certificate, STEP_SUPERVISOR))
+
+    def run():
+        for person in recipients:
+            _send_to_user(person, certificate, context)
+
+    _in_background(run)
+
+
+def send_to_head_to_sign(certificate):
+    from ismp.certificates import STEP_HEAD, staff_link, step_recipients
+
+    context = _context(
+        certificate,
+        "Certificate waiting for the Head of Department",
+        f"{_supervisor_name(certificate)} verified the work on this request. "
+        "It needs the Head of Department's signature.",
+        "Add your comment and sign to issue the certificate, so the Action "
+        "Officer can download it.",
+        "Review and sign",
+        staff_link(certificate),
+    )
+    recipients = list(step_recipients(certificate, STEP_HEAD))
 
     def run():
         for person in recipients:
@@ -162,17 +184,25 @@ def _supervisor_name(certificate):
     return _person_name(getattr(signature, "user", None)) if signature else "Your supervisor"
 
 
+def _head_name(certificate):
+    signature = certificate.signatures.filter(
+        role="head",
+    ).first()
+    return _person_name(getattr(signature, "user", None)) if signature else "The Head of Department"
+
+
 def send_approved_to_officer(certificate):
     from ismp.certificates import staff_link
 
     context = _context(
         certificate,
-        "Certificate approved - ready to download",
-        f"{_supervisor_name(certificate)} approved this certificate. "
-        "It is now locked and ready to download.",
+        "Certificate issued - ready to download",
+        f"{_head_name(certificate)} issued this certificate after "
+        f"{_supervisor_name(certificate)} verified the work. It is now locked "
+        "and ready to download as a PDF.",
         certificate.review_comment
         or "The work was marked as completed satisfactorily.",
-        "Open the certificate",
+        "Download the certificate",
         staff_link(certificate),
     )
     _in_background(_send_to_user, certificate.officer, certificate, context)
@@ -184,7 +214,7 @@ def send_returned_to_officer(certificate):
     context = _context(
         certificate,
         "Certificate needs follow-up",
-        "Your supervisor asked for follow-up before approving this certificate.",
+        "The work was sent back for follow-up before the certificate was issued.",
         certificate.review_comment
         or "Fix what was raised, then review and sign the certificate again.",
         "Open the certificate",

@@ -1871,6 +1871,8 @@ class ProfileSettingsView(APIView):
             "notify_email_digest": "notify_email_digest",
             "reduce_motion": "reduce_motion",
             "theme": "theme",
+            "is_away": "is_away",
+            "away_until": "away_until",
         }
         serializer = UserSettingsWriteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -1880,6 +1882,10 @@ class ProfileSettingsView(APIView):
             if field and getattr(profile, field) != value:
                 setattr(profile, field, value)
                 update_fields.append(field)
+        # Nobody sets a return date without being away.
+        if "is_away" in update_fields and not profile.is_away:
+            profile.away_until = None
+            update_fields.append("away_until")
         if update_fields:
             profile.save(update_fields=update_fields)
         return Response(UserProfileSerializer(profile).data)
