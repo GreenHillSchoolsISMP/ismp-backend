@@ -709,3 +709,12 @@ def test_approving_a_bus_request_books_the_bus_and_a_second_one_at_that_time_is_
     assert refused.status_code in (400, 409), refused.data
     assert other.status_code == 200, other.data
     assert sorted(b["resource"] for b in calendar(world.officer).data["bookings"]) == ["Coaster", "Mini bus"]
+
+
+def test_the_allocation_says_whether_it_is_a_booked_room(world):
+    ticket = venue_request(world, start=at(1), end=at(3))
+
+    response = lifecycle(world.officer, ticket, "approve", resource=world.hall.pk)
+
+    assert response.status_code == 200, response.data
+    assert response.data["allocation"]["bookable"] is True

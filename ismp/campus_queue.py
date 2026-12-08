@@ -776,6 +776,7 @@ QueueResponseSerializer = inline_serializer(
                         "ends_at": serializers.DateTimeField(allow_null=True),
                         "condition": serializers.CharField(allow_blank=True),
                         "over_capacity": serializers.BooleanField(),
+                        "bookable": serializers.BooleanField(),
                     },
                     allow_null=True,
                 ),

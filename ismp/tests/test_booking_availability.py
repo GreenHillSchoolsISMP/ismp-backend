@@ -277,3 +277,13 @@ def test_a_requester_sees_why_their_request_was_declined(world):
     assert response.status_code == 200, response.data
     assert response.data["decline_reason"] == "The bus is booked that day."
     assert response.data["declined_at"] is not None
+
+
+def test_a_request_running_past_the_booking_still_gets_a_next_free_time(world):
+    book(world, world.buses["Large bus"], at(0), at(8))
+
+    answer = ask(world, at(4), at(11))
+
+    assert answer["status"] == "taken"
+    assert "It is next free from" in answer["message"]
+    assert answer["next_free"] > answer["booked_until"]

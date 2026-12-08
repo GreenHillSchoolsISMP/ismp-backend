@@ -17,8 +17,7 @@ in ``request_lifecycle`` (approve, provide, complete, decline) and
 
 import re
 from collections import defaultdict
-from datetime import datetime, timedelta
-from datetime import timezone as dt_timezone
+from datetime import UTC, datetime, timedelta
 
 from django.db.models import Q, Sum
 from django.utils import timezone
@@ -48,7 +47,7 @@ CONDITIONS = {
 }
 
 # Far enough to be "never", and still safe to add a few minutes to.
-_FAR_FUTURE = datetime(9000, 1, 1, tzinfo=dt_timezone.utc)
+_FAR_FUTURE = datetime(9000, 1, 1, tzinfo=UTC)
 
 # The setup time a venue keeps clear around a booking unless a rule says otherwise.
 DEFAULT_BUFFER = 30
@@ -358,9 +357,15 @@ def held_now(resource_ids):
     totals = defaultdict(int)
     allocations = ResourceAllocation.objects.filter(
         resource_id__in=resource_ids, status__in=HOLDING
-    )
+    ).select_related("resource")
     for allocation in allocations:
-        if allocation.status == ResourceAllocation.STATUS_RESERVED:
+        # Lent items count from the moment they leave. A reservation, and
+        # anything booked by time (a room or bus), counts only inside its window.
+        by_time = (
+            allocation.status == ResourceAllocation.STATUS_RESERVED
+            or allocation.resource.is_bookable
+        )
+        if by_time:
             if allocation.starts_at > now:
                 continue
             if allocation.ends_at is not None and allocation.ends_at <= now:
@@ -526,6 +531,12 @@ def _note_adjustment(resource, user, kind, quantity, reason):
 
 
 # --- For the queue and the register -----------------------------------------
+def returns_nothing(resource):
+    """A room or other venue booked by time: used, not handed back, so no condition is asked.
+
+    A vehicle is booked by time too, but it comes back and may be damaged, so it is asked.
+    """
+    return bool(resource.is_bookable) and resource.resource_type != "VEHICLE"
 
 
 def allocation_summary(ticket):
@@ -548,6 +559,7 @@ def allocation_summary(ticket):
         "ends_at": allocation.ends_at,
         "condition": allocation.condition,
         "over_capacity": allocation.over_capacity,
+        "bookable": returns_nothing(allocation.resource),
     }
 
 

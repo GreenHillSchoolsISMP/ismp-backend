@@ -46,7 +46,7 @@ def world():
     requester = User.objects.create_user("belinda", email="belinda@example.com", password="pass12345")
     bus = Resource.objects.create(
         name="Large bus", resource_type=Resource.TYPE_VEHICLE, department=transport, campus=campus,
-        total_quantity=1, is_bookable=True,
+        total_quantity=1, is_bookable=False,
     )
     client = APIClient()
     client.force_authenticate(officer)
@@ -164,3 +164,79 @@ def test_the_requester_can_still_rate_a_service_closed_at_return(world):
     )
 
     assert response.status_code in (200, 201), response.data
+
+
+def test_a_booked_room_gets_booking_wording_not_loan_wording(world, django_capture_on_commit_callbacks):
+    world.bus.name = "Computer Lab 1"
+    world.bus.resource_type = Resource.TYPE_VENUE
+    world.bus.is_bookable = True
+    world.bus.save()
+    ticket = approved_request(world)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        act(world, ticket, "provide")
+    page = mail.outbox[0].alternatives[0][0]
+    assert "Your booking is ready." in page
+    assert "has booked Computer Lab 1 for you from" in page
+    assert "bring back" not in page
+    assert "1 ×" not in page
+    assert "What came back" not in page
+
+    mail.outbox.clear()
+    with django_capture_on_commit_callbacks(execute=True):
+        act(world, ticket, "complete", summary="The lab was used for the class.", condition="good")
+    page = mail.outbox[0].alternatives[0][0]
+    assert "Your booking is complete." in page
+    assert "Your return has been recorded" not in page
+
+
+def test_a_booked_room_can_be_completed_without_a_condition(world):
+    world.bus.resource_type = Resource.TYPE_VENUE
+    world.bus.is_bookable = True
+    world.bus.save()
+    ticket = approved_request(world)
+    act(world, ticket, "provide")
+
+    response = act(world, ticket, "complete", summary="The lab was used for the class.")
+
+    assert response.status_code == 200, response.data
+    ticket.refresh_from_db()
+    assert ticket.status == "CLOSED"
+
+
+def test_a_lent_item_still_needs_a_condition(world):
+    world.bus.is_bookable = False
+    world.bus.save()
+    ticket = approved_request(world)
+    act(world, ticket, "provide")
+
+    response = act(world, ticket, "complete", summary="Large bus back after the trip.")
+
+    assert response.status_code == 400
+
+
+def test_a_booked_vehicle_still_needs_a_condition(world):
+    world.bus.is_bookable = True
+    world.bus.resource_type = Resource.TYPE_VEHICLE
+    world.bus.save()
+    ticket = approved_request(world)
+    act(world, ticket, "provide")
+
+    response = act(world, ticket, "complete", summary="Large bus back after the trip.")
+
+    assert response.status_code == 400
+
+
+def test_a_booked_vehicle_gets_vehicle_wording_at_handover(world, django_capture_on_commit_callbacks):
+    world.bus.is_bookable = True
+    world.bus.resource_type = Resource.TYPE_VEHICLE
+    world.bus.save()
+    ticket = approved_request(world)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        act(world, ticket, "provide")
+
+    page = mail.outbox[0].alternatives[0][0]
+    assert "Your vehicle is ready." in page
+    assert "Large bus ready for your trip" in page
+    assert "what you borrowed" not in page

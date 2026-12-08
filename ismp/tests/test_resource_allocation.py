@@ -715,3 +715,23 @@ def test_the_queue_shows_what_a_request_has_set_aside(world):
     assert row["allocation"]["resource"] == "Projectors"
     assert row["allocation"]["status"] == "RESERVED"
     assert all(item["allocation"] is None for item in rows if item is not row)
+
+
+def test_a_booked_room_counts_as_allocated_only_inside_its_window(world):
+    from ismp.models import ResourceAllocation
+
+    now = timezone.now()
+    world.projectors.is_bookable = True
+    world.projectors.save()
+    for start, end in ((now + timedelta(days=2), now + timedelta(days=2, hours=2)),):
+        ResourceAllocation.objects.create(
+            resource=world.projectors, quantity=1, starts_at=start, ends_at=end,
+            status=ResourceAllocation.STATUS_ISSUED,
+        )
+    assert held_now([world.projectors.pk]).get(world.projectors.pk, 0) == 0
+
+    ResourceAllocation.objects.create(
+        resource=world.projectors, quantity=1, starts_at=now - timedelta(hours=1),
+        ends_at=now + timedelta(hours=1), status=ResourceAllocation.STATUS_ISSUED,
+    )
+    assert held_now([world.projectors.pk])[world.projectors.pk] == 1
