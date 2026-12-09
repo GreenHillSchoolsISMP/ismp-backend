@@ -200,11 +200,46 @@ class EnforcedIdentityTests(TestCase):
         profile.refresh_from_db()
         self.assertEqual(authenticated_user, user)
         self.assertEqual(profile.auth_subject, "auth-subject-1")
-        self.assertEqual(profile.full_name, "ISMP Name")
+        # The name is Auth's, so a sign-in corrects a copy that drifted.
+        self.assertEqual(profile.full_name, "Auth Staff Member")
         # Auth is the source of truth for the role; ISMP keeps the placement.
         self.assertEqual(profile.role, "Department Head")
         self.assertEqual(profile.campus, campus)
         self.assertEqual(profile.department, department)
+
+    @patch("ismp.oidc_auth.requests.get")
+    def test_an_existing_users_new_name_and_photo_are_saved(self, mock_get):
+        """A rename and a new photo in Auth must both reach the ISMP copy."""
+        User = get_user_model()
+        user = User.objects.create_user(
+            username="existing-staff",
+            email="allowed@greenhillacademy.ac.ug",
+        )
+        profile = UserProfile.objects.create(
+            user=user,
+            full_name="Old Name",
+            role="Staff",
+        )
+        mock_get.return_value = _fake_userinfo(
+            self._claims(
+                name="New Name",
+                given_name="New",
+                family_name="Name",
+                picture="https://auth.example.test/media/avatars/9.png?v=2",
+            )
+        )
+
+        authenticated_user, _token = self.auth.authenticate(self._request())
+
+        self.assertEqual(authenticated_user, user)
+        profile.refresh_from_db()
+        user.refresh_from_db()
+        self.assertEqual(profile.full_name, "New Name")
+        self.assertEqual(
+            profile.avatar, "https://auth.example.test/media/avatars/9.png?v=2"
+        )
+        self.assertEqual(user.first_name, "New")
+        self.assertEqual(user.last_name, "Name")
 
     @patch("ismp.oidc_auth.requests.get")
     def test_new_profile_has_no_demo_scope_or_contact_data(self, mock_get):

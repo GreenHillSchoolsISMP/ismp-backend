@@ -12,9 +12,11 @@ Two rules matter more than the mapping itself:
   claim that is not a list, a token issued before roles were sent at all --
   every one of those lands on the least privileged label, never on
   "Administrator".
-* **The least privileged code wins.** If somebody somehow holds two codes at
-  once, the first match in :data:`ROLE_ORDER` decides, and that order runs
-  from Staff upwards.
+* **The most privileged code wins.** A person may hold more than one code --
+  Auth grants ``ismp.staff`` alongside ``ismp.administrator`` when the account
+  carries both -- and the higher one is the job they actually do. The last
+  match in :data:`ROLE_ORDER` therefore decides, so Staff + Administrator is
+  stored as Administrator, never demoted to Staff.
 
 The labels on the right must match ``UserProfile.ROLE_CHOICES`` exactly;
 ``test_auth_roles.py`` asserts that, because a mismatch would be stored happily by
@@ -52,7 +54,8 @@ ROLE_BY_CODE = {
 }
 
 # Least privileged first: this is the tie-break when more than one code is
-# present, so an extra grant can never escalate anybody.
+# present. The highest code present wins, so holding several grants gives the
+# person the strongest job they were given, not the weakest.
 ROLE_ORDER = (
     "ismp.staff",
     "ismp.teacher",
@@ -130,9 +133,29 @@ def codes_from_claims(claims):
 
 
 def role_from_claims(claims):
-    """The ``UserProfile.role`` label these claims describe."""
+    """The ``UserProfile.role`` label these claims describe.
+
+    The most privileged code present wins: someone holding ``ismp.staff`` and
+    ``ismp.administrator`` at once is stored as an Administrator.
+    """
     granted = set(codes_from_claims(claims))
-    for code in ROLE_ORDER:
+    for code in reversed(ROLE_ORDER):
         if code in granted:
             return ROLE_BY_CODE[code]
     return DEFAULT_ROLE
+
+
+def sync_role(profile, claims):
+    """Copy the role Auth grants in ``claims`` onto an existing profile.
+
+    Returns True when the stored label changed. Only the role is written, so a
+    sign-in or a token renewal can never disturb the campus, department and
+    notes ISMP owns. A code that is no longer in the claims drops the person to
+    :data:`DEFAULT_ROLE`, because Auth removing a role must take effect.
+    """
+    role = role_from_claims(claims)
+    if profile.role == role:
+        return False
+    profile.role = role
+    profile.save(update_fields=["role"])
+    return True

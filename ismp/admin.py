@@ -1,7 +1,7 @@
 from datetime import timedelta
 
 from django import forms
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -446,6 +446,57 @@ class ServiceRequestAdmin(admin.ModelAdmin):
     def has_delete_permission(self, request, obj=None):
         return False
 
+    actions = ("resolve_with_certificate",)
+
+    @admin.action(
+        description="Mark RESOLVED and issue the completion certificate",
+        permissions=["view"],
+    )
+    def resolve_with_certificate(self, request, queryset):
+        """Resolve from the admin, exactly as the officer's Resolve action does.
+
+        The status change, the requester's notice and the completion
+        certificate all come from the shared writer, so the admin cannot
+        resolve a request without issuing its certificate.
+        """
+
+        from ismp.certificates import TRIGGER_RESOLVED
+        from ismp.ticket_status import KIND_SERVICE, apply_status_transition
+
+        resolved, skipped = 0, 0
+        for ticket in queryset.filter(ticket_type="SERVICE"):
+            if ticket.status == "RESOLVED":
+                skipped += 1
+                continue
+            conflict = apply_status_transition(
+                request.user,
+                KIND_SERVICE,
+                ticket,
+                ticket.status,
+                "RESOLVED",
+                "Resolved from the Django admin.",
+                certificate_trigger=TRIGGER_RESOLVED,
+            )
+            if conflict is None:
+                resolved += 1
+            else:
+                skipped += 1
+
+        if resolved:
+            self.message_user(
+                request,
+                f"{resolved} request(s) marked RESOLVED. A completion "
+                "certificate was issued for each.",
+                messages.SUCCESS,
+            )
+        if skipped:
+            self.message_user(
+                request,
+                f"{skipped} request(s) were left alone: already resolved, or "
+                "not a service request.",
+                messages.WARNING,
+            )
+
 
 @admin.register(ServiceCategory)
 class ServiceCategoryAdmin(admin.ModelAdmin):
@@ -497,6 +548,8 @@ class UserProfileAdmin(admin.ModelAdmin):
         "campus",
         "department",
         "two_factor",
+        "is_away",
+        "away_until",
     )
 
     search_fields = (
@@ -510,6 +563,7 @@ class UserProfileAdmin(admin.ModelAdmin):
         "role",
         "two_factor",
         "login_alerts",
+        "is_away",
         "campus",
         "department",
     )

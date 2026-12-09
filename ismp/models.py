@@ -848,13 +848,15 @@ class ServiceCertificate(models.Model):
 
     STATUS_AWAITING_OFFICER = "awaiting_officer"
     STATUS_AWAITING_SUPERVISOR = "awaiting_supervisor"
+    STATUS_AWAITING_HEAD = "awaiting_head"
     STATUS_RETURNED_FOR_CHANGES = "returned_for_changes"
     STATUS_APPROVED = "approved"
     STATUS_CHOICES = (
         (STATUS_AWAITING_OFFICER, "Awaiting officer signature"),
         (STATUS_AWAITING_SUPERVISOR, "Awaiting supervisor signature"),
+        (STATUS_AWAITING_HEAD, "Awaiting head of department signature"),
         (STATUS_RETURNED_FOR_CHANGES, "Returned for changes"),
-        (STATUS_APPROVED, "Approved"),
+        (STATUS_APPROVED, "Issued"),
     )
 
     REVIEW_SATISFACTORY = "satisfactory"
@@ -940,16 +942,19 @@ class ServiceCertificate(models.Model):
 class CertificateSignature(models.Model):
     """One person's signature on a Service Completion Certificate.
 
-    An approved certificate has exactly two: the Action Officer who completed
-    the work and the Supervisor/Head who checked it. The image is stored in
-    private storage and is re-encoded before it is saved.
+    An approved certificate has exactly three: the Action Officer who completed
+    the work, the Department Supervisor who checked it, and the Head of
+    Department who authorised it. The image is stored in private storage and is
+    re-encoded before it is saved.
     """
 
     ROLE_OFFICER = "officer"
     ROLE_SUPERVISOR = "supervisor"
+    ROLE_HEAD = "head"
     ROLE_CHOICES = (
         (ROLE_OFFICER, "Completed by: Action Officer"),
-        (ROLE_SUPERVISOR, "Verified by: Supervisor/Head"),
+        (ROLE_SUPERVISOR, "Verified by: Department Supervisor"),
+        (ROLE_HEAD, "Approved by: Head of Department"),
     )
 
     METHOD_DRAWN = "drawn"
@@ -988,6 +993,13 @@ class CertificateSignature(models.Model):
         blank=True,
     )
     typed_name = models.CharField(max_length=150, blank=True)
+    # What the signer said about the work. The officer may leave it blank; the
+    # supervisor and the head of department must write one.
+    comment = models.TextField(blank=True, default="")
+    # Set when this step was signed by a backup, naming the step's owner:
+    # "Department Supervisor" or "Head of Department". Blank means the signer
+    # filled their own step.
+    on_behalf_of = models.CharField(max_length=100, blank=True, default="")
     ip_address = models.GenericIPAddressField(null=True, blank=True)
     user_agent = models.CharField(max_length=255, blank=True)
     # The certificate's hash at the moment this person signed it.
@@ -1488,6 +1500,13 @@ class UserProfile(models.Model):
     )
     reduce_motion = models.BooleanField(default=False)
 
+    # Set while the person is away (leave, illness). A certificate step that
+    # belongs to an absent supervisor or head is signed by an Administrator
+    # instead; the certificate says so. ``away_until`` is optional: only the
+    # person sees it, nothing expires automatically.
+    is_away = models.BooleanField(default=False)
+    away_until = models.DateField(null=True, blank=True)
+
     class Meta:
         verbose_name = "User profile"
         verbose_name_plural = "User profiles"
@@ -1684,6 +1703,10 @@ class SsoSession(models.Model):
     # older session kept none and has not been asked yet; ``[]`` means Auth
     # reported no systems, which is an answer and is not asked again.
     authorized_systems = models.JSONField(null=True, blank=True, default=None)
+    # When the copied name and photo were last taken from Auth (see
+    # bff.sync_identity). ``None`` means never, which is the case for a session
+    # that started before this column existed.
+    profile_synced_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         verbose_name = "SSO session"

@@ -47,6 +47,7 @@ KIND_SERVICE = "service"
 
 AWAITING_OFFICER = ServiceCertificate.STATUS_AWAITING_OFFICER
 AWAITING_SUPERVISOR = ServiceCertificate.STATUS_AWAITING_SUPERVISOR
+AWAITING_HEAD = ServiceCertificate.STATUS_AWAITING_HEAD
 RETURNED_FOR_CHANGES = ServiceCertificate.STATUS_RETURNED_FOR_CHANGES
 APPROVED = ServiceCertificate.STATUS_APPROVED
 
@@ -304,12 +305,19 @@ def _stamp(value):
 
 
 def _signature_payload(signature):
-    return {
+    payload = {
         "role": signature.role,
         "name": signature.signed_name,
         "method": signature.method,
         "at": _stamp(signature.signed_at),
     }
+    # Added only when there is something to say, so certificates approved
+    # before these fields existed keep the hash they were approved with.
+    if getattr(signature, "comment", ""):
+        payload["comment"] = signature.comment
+    if getattr(signature, "on_behalf_of", ""):
+        payload["on_behalf_of"] = signature.on_behalf_of
+    return payload
 
 
 def content_payload(certificate):
@@ -574,66 +582,197 @@ def can_edit_work_done(user, certificate):
     )
 
 
+# ---------------------------------------------------------------------------
+# The three signing steps
+# ---------------------------------------------------------------------------
+
+STEP_OFFICER = CertificateSignature.ROLE_OFFICER
+STEP_SUPERVISOR = CertificateSignature.ROLE_SUPERVISOR
+STEP_HEAD = CertificateSignature.ROLE_HEAD
+STEP_ORDER = (STEP_OFFICER, STEP_SUPERVISOR, STEP_HEAD)
+
+# The ISMP role whose own turn a step is. An Administrator may always sign any
+# step, and must sign the ones whose owner is away or missing.
+STEP_OWNER_ROLE = {
+    STEP_OFFICER: ROLE_OFFICER,
+    STEP_SUPERVISOR: ROLE_SUPERVISOR,
+    STEP_HEAD: ROLE_DEPARTMENT_HEAD,
+}
+
+# What a backup's signature carries: "on behalf of the Department Supervisor".
+STEP_ON_BEHALF_OF = {
+    STEP_SUPERVISOR: "Department Supervisor",
+    STEP_HEAD: "Head of Department",
+}
+
+# The status the certificate sits in while each step is waiting.
+STEP_WAITING_STATUS = {
+    STEP_OFFICER: AWAITING_OFFICER,
+    STEP_SUPERVISOR: AWAITING_SUPERVISOR,
+    STEP_HEAD: AWAITING_HEAD,
+}
+
+# The status that follows a completed step.
+STEP_NEXT_STATUS = {
+    STEP_OFFICER: AWAITING_SUPERVISOR,
+    STEP_SUPERVISOR: AWAITING_HEAD,
+}
+
+
+def is_away(user):
+    """True when this person marked themselves away from their certificate work."""
+
+    if user is None:
+        return False
+    profile = getattr(user, "profile", None)
+    return bool(profile is not None and profile.is_away)
+
+
+def signed_steps(certificate):
+    return {
+        signature.role
+        for signature in certificate.signatures.all()
+        if signature.role
+    }
+
+
+def review_step(certificate):
+    """The step waiting for a review signature, or "" when none is waiting."""
+
+    if certificate.status == AWAITING_SUPERVISOR:
+        return STEP_SUPERVISOR
+    if certificate.status == AWAITING_HEAD:
+        return STEP_HEAD
+    return ""
+
+
 def can_sign_as_officer(user, certificate):
-    if certificate.status not in EDITABLE_WORK_DONE_STATUSES:
-        return False
-    if not can_view(user, certificate):
-        return False
-    return role_for(user) in {ROLE_OFFICER, ROLE_ADMINISTRATOR}
+    return can_sign_step(user, certificate, STEP_OFFICER)
 
 
 def can_sign_as_supervisor(user, certificate):
-    if certificate.status != AWAITING_SUPERVISOR:
+    return can_sign_step(user, certificate, STEP_SUPERVISOR)
+
+
+def can_sign_as_head(user, certificate):
+    return can_sign_step(user, certificate, STEP_HEAD)
+
+
+def can_return_for_changes(user, certificate):
+    """True when this caller may send the certificate back for changes."""
+
+    step = review_step(certificate)
+    if not step:
         return False
+    return can_sign_step(user, certificate, step)
+
+
+def can_sign_step(user, certificate, step):
+    """True when this caller may put their signature on this step.
+
+    The step's own role signs it, and an Administrator may always stand in.
+    Nobody signs a step that is not theirs to sign, nobody signs the same
+    certificate twice, and a person marked away signs nothing.
+    """
+
+    if user is None or not user.is_authenticated:
+        return False
+    if step not in STEP_ORDER:
+        return False
+
+    waiting = STEP_WAITING_STATUS[step]
+    allowed_statuses = {waiting}
+    if step == STEP_OFFICER:
+        # A returned certificate goes back to the officer to fix and sign.
+        allowed_statuses.add(RETURNED_FOR_CHANGES)
+    if certificate.status not in allowed_statuses:
+        return False
+
     if not can_view(user, certificate):
         return False
-    return role_for(user) in {
-        ROLE_SUPERVISOR,
-        ROLE_DEPARTMENT_HEAD,
-        ROLE_ADMINISTRATOR,
-    }
+    if is_away(user):
+        return False
+    if step in signed_steps(certificate):
+        return False
+    # One person puts one signature on a certificate: a supervisor who is also
+    # the department's head signs one step, and an Administrator signs the rest.
+    if certificate.signatures.filter(user_id=user.pk).exists():
+        return False
+
+    role = role_for(user)
+    if role == ROLE_ADMINISTRATOR:
+        return True
+    return role == STEP_OWNER_ROLE[step]
 
 
 def can_change_public_enabled(user):
     return role_for(user) == ROLE_ADMINISTRATOR
 
 
-def supervisor_recipients(ticket):
-    """The people who must sign next: the department's Supervisor, then Head.
+def _role_people(role, ticket, campus_scoped=False):
+    """Active people holding ``role`` for this ticket's department and campus."""
 
-    Failing both, an Administrator, so a certificate never waits for nobody.
+    profiles = UserProfile.objects.filter(role=role)
+    if role != ROLE_ADMINISTRATOR:
+        if not ticket.department_id:
+            return []
+        profiles = profiles.filter(department_id=ticket.department_id)
+        if campus_scoped and ticket.campus_id is not None:
+            profiles = profiles.filter(campus_id=ticket.campus_id)
+    return list(
+        get_user_model()
+        .objects.filter(
+            pk__in=profiles.values_list("user_id", flat=True),
+            is_active=True,
+        )
+        .exclude(pk=ticket.requester_id)
+        .order_by("pk")
+    )
+
+
+def step_recipients(certificate, step):
+    """Who signs this step next, and who must be told it is their turn.
+
+    The step's own role first: the department's Supervisor for the supervisor
+    step, the department's Head for the head step. When that person is away, or
+    the school has nobody in that role for the department, an Administrator
+    signs instead. If every Administrator is away the certificate still goes to
+    all of them rather than to nobody.
     """
 
-    def people(role, campus_id=None):
-        profiles = UserProfile.objects.filter(role=role)
-        if campus_id is not None:
-            profiles = profiles.filter(campus_id=campus_id)
-        if role != ROLE_ADMINISTRATOR:
-            profiles = profiles.filter(department_id=ticket.department_id)
-        return list(
-            get_user_model()
-            .objects.filter(
-                pk__in=profiles.values_list("user_id", flat=True),
-                is_active=True,
-            )
-            .exclude(pk=ticket.requester_id)
-            .order_by("pk")
-        )
+    ticket = certificate.service_request
+    owner = STEP_OWNER_ROLE.get(step)
+    if owner is None or owner == ROLE_OFFICER:
+        return []
 
-    if ticket.campus_id is not None:
-        supervisors = people(ROLE_SUPERVISOR, campus_id=ticket.campus_id)
-        if supervisors:
-            return supervisors
-    heads = people(ROLE_DEPARTMENT_HEAD) if ticket.department_id else []
-    if heads:
-        return heads
-    administrators = people(ROLE_ADMINISTRATOR)
-    if not administrators:
-        logger.warning(
-            "Certificate %s has nobody to sign it as supervisor.",
-            ticket.ticketNumber,
-        )
-    return administrators
+    people = _role_people(owner, ticket, campus_scoped=owner == ROLE_SUPERVISOR)
+    if owner == ROLE_SUPERVISOR and not people:
+        # Nobody on that campus: the department's supervisor wherever they sit.
+        people = _role_people(owner, ticket)
+    available = [person for person in people if not is_away(person)]
+    if available:
+        return available
+
+    administrators = _role_people(ROLE_ADMINISTRATOR, ticket)
+    free = [person for person in administrators if not is_away(person)]
+    if free or administrators:
+        return free or administrators
+
+    logger.warning(
+        "Certificate %s has nobody to sign it as %s.",
+        certificate.certificate_no,
+        step,
+    )
+    return []
+
+
+def supervisor_recipients(ticket):
+    """The people who must sign the supervisor step of this ticket's certificate."""
+
+    certificate = certificate_for_ticket(ticket)
+    if certificate is None:
+        return []
+    return step_recipients(certificate, STEP_SUPERVISOR)
 
 
 # ---------------------------------------------------------------------------
@@ -689,30 +828,62 @@ def notify_officer_to_sign(certificate):
     send_to_officer_to_sign(certificate)
 
 
-def notify_supervisor_to_sign(certificate):
-    for person in supervisor_recipients(certificate.service_request):
-        _notify(
-            person,
-            f"Certificate {certificate.certificate_no} is waiting for your signature",
-            f"{person_name(certificate.officer) or 'The Action Officer'} signed off "
-            f"the work on {_ticket_number(certificate)}. Add your review comment "
-            "and sign to approve it.",
-            _ticket_number(certificate),
-        )
-    from ismp.certificate_email import send_to_supervisor_to_sign
+def notify_step_to_sign(certificate, step):
+    """Tell the people whose turn it is that the certificate is waiting.
 
-    send_to_supervisor_to_sign(certificate)
+    The step's own role is told; when they are away or missing, every
+    Administrator who is not away is told instead.
+    """
+
+    recipients = step_recipients(certificate, step)
+    ticket_number = _ticket_number(certificate)
+    officer = person_name(certificate.officer) or "The Action Officer"
+
+    if step == STEP_SUPERVISOR:
+        title = f"Certificate {certificate.certificate_no} is waiting for your signature"
+        message = (
+            f"{officer} signed off the work on {ticket_number}. Add your review "
+            "comment and sign it, then it goes to the Head of Department."
+        )
+    else:
+        title = (
+            f"Certificate {certificate.certificate_no} is waiting for the Head "
+            "of Department"
+        )
+        message = (
+            f"{officer}'s certificate for {ticket_number} was signed by the "
+            "supervisor. Add your comment and sign it to issue the certificate."
+        )
+
+    for person in recipients:
+        _notify(person, title, message, ticket_number)
+
+    from ismp.certificate_email import (
+        send_to_head_to_sign,
+        send_to_supervisor_to_sign,
+    )
+
+    if step == STEP_SUPERVISOR:
+        send_to_supervisor_to_sign(certificate)
+    else:
+        send_to_head_to_sign(certificate)
+
+
+def notify_supervisor_to_sign(certificate):
+    """Tell the supervisor the officer signed and it is their turn."""
+
+    notify_step_to_sign(certificate, STEP_SUPERVISOR)
 
 
 def notify_officer_approved(certificate):
-    """The signed certificate goes back to the officer, ready to download."""
+    """The issued certificate goes back to the officer, ready to download."""
 
     ticket_number = _ticket_number(certificate)
     _notify(
         certificate.officer,
-        f"Certificate approved - {certificate.certificate_no} ready to download",
-        f"Certificate {certificate.certificate_no} for {ticket_number} is approved and "
-        f"ready to download: {staff_link(certificate)}",
+        f"Certificate ready to download - {certificate.certificate_no}",
+        f"Certificate {certificate.certificate_no} for {ticket_number} is issued. "
+        f"Download it as a PDF: {staff_link(certificate)}",
         ticket_number,
     )
     from ismp.certificate_email import send_approved_to_officer
@@ -779,7 +950,17 @@ def _request_agent(request):
     return (request.META.get("HTTP_USER_AGENT") or "")[:255]
 
 
-def _save_signature(certificate, role, user, method, typed_name, image, request=None):
+def _save_signature(
+    certificate,
+    role,
+    user,
+    method,
+    typed_name,
+    image,
+    request=None,
+    comment="",
+    on_behalf_of="",
+):
     """Store this person's signature, replacing any earlier one for the role."""
 
     signature = CertificateSignature.objects.filter(
@@ -798,6 +979,8 @@ def _save_signature(certificate, role, user, method, typed_name, image, request=
     signature.signed_at = timezone.now()
     signature.method = method
     signature.typed_name = (typed_name or "")[:150]
+    signature.comment = (comment or "").strip()[:2000]
+    signature.on_behalf_of = (on_behalf_of or "")[:100]
     signature.ip_address = _request_ip(request) or None
     signature.user_agent = _request_agent(request)
     if image is not None:
@@ -806,16 +989,42 @@ def _save_signature(certificate, role, user, method, typed_name, image, request=
     return signature
 
 
+def on_behalf_of_for(user, step):
+    """The "on behalf of" wording when an Administrator signs someone's step."""
+
+    if role_for(user) != ROLE_ADMINISTRATOR:
+        return ""
+    return STEP_ON_BEHALF_OF.get(step, "")
+
+
+def _lock_hashes(certificate):
+    """Freeze the certificate's hash onto it and onto every signature."""
+
+    locked = store_content_hash(certificate)
+    CertificateSignature.objects.filter(certificate=certificate).update(
+        content_hash=locked
+    )
+    return locked
+
+
 def clear_signatures(certificate):
-    """Drop both signatures and their images: the certificate starts again."""
+    """Drop every signature and its image: the certificate starts again."""
 
     for signature in certificate.signatures.all():
         _delete_signature_image(signature)
         signature.delete()
 
 
-def sign_as_officer(certificate, user, method, typed_name="", image=None, request=None):
-    """The officer confirms the work done. The certificate goes to review."""
+def sign_as_officer(
+    certificate,
+    user,
+    method,
+    typed_name="",
+    image=None,
+    comment="",
+    request=None,
+):
+    """The officer confirms the work done. The certificate goes to the supervisor."""
 
     if not can_sign_as_officer(user, certificate):
         raise CertificateRefused(
@@ -826,19 +1035,26 @@ def sign_as_officer(certificate, user, method, typed_name="", image=None, reques
     with transaction.atomic():
         signature = _save_signature(
             certificate,
-            CertificateSignature.ROLE_OFFICER,
+            STEP_OFFICER,
             user,
             method,
             typed_name,
             image,
             request=request,
+            comment=comment,
         )
         certificate.status = AWAITING_SUPERVISOR
         certificate.review_comment = ""
         certificate.review_result = ""
         certificate.content_hash = ""
         certificate.save(
-            update_fields=["status", "review_comment", "review_result", "content_hash", "updated_at"]
+            update_fields=[
+                "status",
+                "review_comment",
+                "review_result",
+                "content_hash",
+                "updated_at",
+            ]
         )
         signature.content_hash = store_content_hash(certificate)
         CertificateSignature.objects.filter(pk=signature.pk).update(
@@ -852,8 +1068,18 @@ def sign_as_officer(certificate, user, method, typed_name="", image=None, reques
             field="officer_signature",
             new_value=certificate.certificate_no,
         )
-    notify_supervisor_to_sign(certificate)
+    notify_step_to_sign(certificate, STEP_SUPERVISOR)
     return certificate
+
+
+def _require_review_comment(comment):
+    comment = (comment or "").strip()[:2000]
+    if not comment:
+        raise CertificateRefused(
+            "Add a comment before signing the certificate.",
+            status_code=400,
+        )
+    return comment
 
 
 def sign_as_supervisor(
@@ -866,34 +1092,99 @@ def sign_as_supervisor(
     satisfactory=True,
     request=None,
 ):
-    """The supervisor checks the work and signs. This approves and locks it."""
+    """The supervisor checks the work and signs. It then goes to the head."""
 
-    if not can_sign_as_supervisor(user, certificate):
+    step = STEP_SUPERVISOR
+    if not can_sign_step(user, certificate, step):
         raise CertificateRefused(
-            "Only the Supervisor or Head of this department can approve it.",
+            "Only the Department Supervisor can sign this step, or an "
+            "Administrator standing in while the supervisor is away.",
             status_code=403,
         )
-    comment = (comment or "").strip()[:2000]
+    if not satisfactory:
+        return return_for_changes(certificate, user, comment)
+    comment = _require_review_comment(comment)
 
     with transaction.atomic():
         signature = _save_signature(
             certificate,
-            CertificateSignature.ROLE_SUPERVISOR,
+            step,
             user,
             method,
             typed_name,
             image,
             request=request,
+            comment=comment,
+            on_behalf_of=on_behalf_of_for(user, step),
         )
-        now = timezone.now()
-        certificate.status = APPROVED
-        certificate.approved_at = now
+        previous_status = certificate.status
+        certificate.status = AWAITING_HEAD
         certificate.review_comment = comment
-        certificate.review_result = (
-            ServiceCertificate.REVIEW_SATISFACTORY
-            if satisfactory
-            else ServiceCertificate.REVIEW_NEEDS_FOLLOW_UP
+        certificate.review_result = ServiceCertificate.REVIEW_SATISFACTORY
+        certificate.save(
+            update_fields=[
+                "status",
+                "review_comment",
+                "review_result",
+                "updated_at",
+            ]
         )
+        signature.content_hash = store_content_hash(certificate)
+        CertificateSignature.objects.filter(pk=signature.pk).update(
+            content_hash=signature.content_hash
+        )
+        record_audit(
+            KIND_SERVICE,
+            certificate.service_request,
+            user,
+            TicketAuditEntry.ACTION_CERTIFICATE_SIGNED,
+            field="supervisor_signature",
+            old_value=previous_status,
+            new_value=certificate.status,
+        )
+    notify_step_to_sign(certificate, STEP_HEAD)
+    return certificate
+
+
+def sign_as_head(
+    certificate,
+    user,
+    method,
+    typed_name="",
+    image=None,
+    comment="",
+    satisfactory=True,
+    request=None,
+):
+    """The head of department authorises the work. This issues the certificate."""
+
+    step = STEP_HEAD
+    if not can_sign_step(user, certificate, step):
+        raise CertificateRefused(
+            "Only the Head of Department can sign this step, or an "
+            "Administrator standing in while the head is away.",
+            status_code=403,
+        )
+    if not satisfactory:
+        return return_for_changes(certificate, user, comment)
+    comment = _require_review_comment(comment)
+
+    with transaction.atomic():
+        signature = _save_signature(
+            certificate,
+            step,
+            user,
+            method,
+            typed_name,
+            image,
+            request=request,
+            comment=comment,
+            on_behalf_of=on_behalf_of_for(user, step),
+        )
+        certificate.status = APPROVED
+        certificate.approved_at = timezone.now()
+        certificate.review_comment = comment
+        certificate.review_result = ServiceCertificate.REVIEW_SATISFACTORY
         certificate.save(
             update_fields=[
                 "status",
@@ -903,24 +1194,14 @@ def sign_as_supervisor(
                 "updated_at",
             ]
         )
-        locked_hash = store_content_hash(certificate)
-        for item in certificate.signatures.all():
-            if item.pk == signature.pk:
-                continue
-            CertificateSignature.objects.filter(pk=item.pk).update(
-                content_hash=locked_hash
-            )
-        signature.content_hash = locked_hash
-        CertificateSignature.objects.filter(pk=signature.pk).update(
-            content_hash=locked_hash
-        )
+        _lock_hashes(certificate)
         record_audit(
             KIND_SERVICE,
             certificate.service_request,
             user,
             TicketAuditEntry.ACTION_CERTIFICATE_APPROVED,
             field="status",
-            old_value=AWAITING_SUPERVISOR,
+            old_value=AWAITING_HEAD,
             new_value=APPROVED,
         )
     notify_officer_approved(certificate)
@@ -928,11 +1209,21 @@ def sign_as_supervisor(
 
 
 def return_for_changes(certificate, user, comment):
-    """The supervisor says follow-up is needed and sends it back unsigned."""
+    """The supervisor or the head sends the work back to the officer to redo.
 
-    if not can_sign_as_supervisor(user, certificate):
+    Every signature is cleared, because after the officer signs again the work
+    has changed: both reviewers must look at it once more.
+    """
+
+    step = review_step(certificate)
+    if not step:
         raise CertificateRefused(
-            "Only the Supervisor or Head of this department can return it.",
+            "This certificate is not waiting for a review.",
+            status_code=409,
+        )
+    if not can_sign_step(user, certificate, step):
+        raise CertificateRefused(
+            "Only the person whose turn it is can return the certificate.",
             status_code=403,
         )
     comment = (comment or "").strip()[:2000]
@@ -943,19 +1234,29 @@ def return_for_changes(certificate, user, comment):
         )
 
     with transaction.atomic():
+        previous_status = certificate.status
+        clear_signatures(certificate)
         certificate.status = RETURNED_FOR_CHANGES
         certificate.review_comment = comment
         certificate.review_result = ServiceCertificate.REVIEW_NEEDS_FOLLOW_UP
+        certificate.approved_at = None
         certificate.save(
-            update_fields=["status", "review_comment", "review_result", "updated_at"]
+            update_fields=[
+                "status",
+                "review_comment",
+                "review_result",
+                "approved_at",
+                "updated_at",
+            ]
         )
+        store_content_hash(certificate)
         record_audit(
             KIND_SERVICE,
             certificate.service_request,
             user,
             TicketAuditEntry.ACTION_CERTIFICATE_RETURNED,
             field="status",
-            old_value=AWAITING_SUPERVISOR,
+            old_value=previous_status,
             new_value=RETURNED_FOR_CHANGES,
             reason=comment,
         )
