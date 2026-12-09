@@ -406,3 +406,10 @@ SPECTACULAR_SETTINGS = {
 # spend and needs Level 4 (Administrator) sign-off. Leave it unset until
 # the amount is agreed; while unset, nothing counts as capital.
 CAPITAL_PROCUREMENT_THRESHOLD = os.environ.get("CAPITAL_PROCUREMENT_THRESHOLD")
+
+# Tokens that let the EID team read the /operations/ endpoints.
+EID_API_TOKENS = [
+    token.strip()
+    for token in os.environ.get("EID_API_TOKENS", "").split(",")
+    if token.strip()
+]

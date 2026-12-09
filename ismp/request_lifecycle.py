@@ -41,7 +41,6 @@ from ismp.campus_queue import (
 from ismp.models import (
     Notification,
     Resource,
-    ResourceAllocation,
     ServiceRequest,
     TicketAuditEntry,
     UserProfile,
@@ -70,6 +69,7 @@ from ismp.resource_allocation import (
     requested_quantity,
     requested_window,
     reserve,
+    returns_nothing,
     suggest_resource,
     usable_units,
 )
@@ -305,7 +305,7 @@ def _plan_reservation(user, ticket, data):
     reserve_from = start or timezone.now()
     free = free_units(resource, reserve_from, end)
     override_reason = data.get("override_reason", "")
-    held = lambda: {  # noqa: E731
+    held = lambda: { 
         "name": resource.name,
         "code": resource.code,
         "quantity": quantity,
@@ -490,13 +490,16 @@ def _complete(user, ticket, summary, condition="", now=None):
     now = now or timezone.now()
     borrowed = current_allocation(ticket) is not None
     if borrowed:
-        if not condition:
+        held = ticket.allocations.select_related("resource").order_by("-id").first()
+        # A booked room or vehicle is used, not handed back, so no condition is asked.
+        is_room = held is not None and returns_nothing(held.resource)
+        if not condition and not is_room:
             raise LifecycleRefused(
                 "Say what condition it came back in.",
                 code=status.HTTP_400_BAD_REQUEST,
                 field="condition",
             )
-        give_back(ticket, user, now, condition, summary)
+        give_back(ticket, user, now, condition or "good", summary)
     # The normal Resolve action is the other moment the certificate is made.
     from ismp.certificates import TRIGGER_RESOLVED
 

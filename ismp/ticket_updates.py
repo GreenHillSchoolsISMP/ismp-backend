@@ -12,8 +12,6 @@ from rest_framework.views import APIView
 
 from ismp.audit import record_audit
 from ismp.campus_queue import ROLE_OFFICER
-from ismp.ticket_closure_info import ACTION_REQUESTER_REOPENED
-from ismp.oidc_auth import ISMPBearerRequired
 from ismp.models import (
     Incident,
     Notification,
@@ -22,8 +20,9 @@ from ismp.models import (
     TicketPublicMessage,
     UserProfile,
 )
+from ismp.oidc_auth import ISMPBearerRequired
+from ismp.ticket_closure_info import ACTION_REQUESTER_REOPENED
 from ismp.ticket_progress_tracker import STATUS_STAGE, get_tracker_progress
-
 
 STATUS_LABELS = {
     kind: dict(model.STATUS_CHOICES)

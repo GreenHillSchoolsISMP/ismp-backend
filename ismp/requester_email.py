@@ -620,6 +620,41 @@ def deliver_status(kind, ticket_id, entry_id):
         "offer_rows": offer_rows,
         "offer_message": offer_message,
     }
+    if stage in ("Provided", "Returned"):
+        booked = ticket.allocations.select_related("resource").order_by("-id").first()
+        if booked is not None and booked.resource.is_bookable and booked.resource.resource_type != "VEHICLE":
+            from ismp.booking_availability import _pretty
+
+            room = booked.resource.name
+            if stage == "Provided":
+                span = f"from {_pretty(booked.starts_at)}"
+                finish = ""
+                if booked.ends_at:
+                    span += f" to {_pretty(booked.ends_at)}"
+                    finish = f" and finish by {_pretty(booked.ends_at)}"
+                context["heading"] = "Your booking is ready."
+                context["intro"] = (
+                    f"{team_cap} has booked {room} for you {span}. It is ready to use. "
+                    f"Please leave it as you found it{finish} so the next person can use it."
+                )
+            else:
+                context["heading"] = "Your booking is complete."
+                context["intro"] = (
+                    f"{team_cap} has marked your booking of {room} as finished. "
+                    "Thank you. Nothing more is needed."
+                )
+                context["stage_label"] = "Finished"
+                context["resolution_title"] = "What was done."
+                resolution_line = f"What was done. {resolution}"
+        elif booked is not None and booked.resource.is_bookable and stage == "Provided":
+            from ismp.booking_availability import _pretty
+
+            finish = f" by {_pretty(booked.ends_at)}" if booked.ends_at else " when the trip is over"
+            context["heading"] = "Your vehicle is ready."
+            context["intro"] = (
+                f"{team_cap} has made {booked.resource.name} ready for your trip. "
+                f"Please return it{finish} so the next group can use it."
+            )
     if stage == "Forwarded":
         context["cta_url"] = getattr(settings, "ISMP_PROCUREMENT_URL", "") or context["app_url"]
         context["cta_label"] = "Open the procurement system"
@@ -654,11 +689,15 @@ def deliver_status(kind, ticket_id, entry_id):
     lines += [
         f"Ticket number: {ticket_number}",
         f"Status: {stage}",
-        f"{context.get('cta_label', 'Open your ticket')}: "
-        f"{context.get('cta_url', context['app_url'])}",
+        (
+            f"{context.get('cta_label', 'Open your ticket')}: "
+            f"{context.get('cta_url', context['app_url'])}"
+        ),
         "",
-        "You are receiving this email because you submitted a "
-        f"{noun} while signed in to GreenHill ISMP.",
+        (
+            "You are receiving this email because you submitted a "
+            f"{noun} while signed in to GreenHill ISMP."
+        ),
     ]
     subject = f"{ticket_number}: {stage}"
     try:

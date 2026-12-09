@@ -8,6 +8,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from ismp.audit import record_status_history_started, record_ticket_created
+from ismp.booking_availability import STATUS_TAKEN, check_availability
 from ismp.filevalidation import (
     validate_attachment_count,
     validate_file,
@@ -45,7 +46,6 @@ from ismp.models import (
     UserProfile,
     UserSession,
 )
-from ismp.booking_availability import STATUS_TAKEN, check_availability
 from ismp.serviceformvalidation import (
     collect_form_definition_errors,
     collect_service_detail_errors,

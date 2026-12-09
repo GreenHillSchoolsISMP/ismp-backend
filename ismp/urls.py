@@ -1,6 +1,7 @@
 
 from django.urls import path
 
+from ismp import eid_api
 from ismp.audit_log_api import (
     AuditLogActionsView,
     AuditLogActorsView,
@@ -9,6 +10,14 @@ from ismp.audit_log_api import (
 )
 from ismp.availability import ResolverAvailabilityView
 from ismp.bff_views import SsoLogoutView, SsoSessionView
+from ismp.booking_availability import AvailabilityView
+from ismp.bookings import (
+    BookingCalendarView,
+    BookingCancelView,
+    BookingCreateView,
+    SchedulingRuleListView,
+    SchedulingRuleView,
+)
 from ismp.campus_queue import CampusQueueView
 from ismp.capital_approvals import CapitalRequisitionListView
 from ismp.certificate_api import (
@@ -28,6 +37,9 @@ from ismp.demo_login import DemoLoginView
 from ismp.department_assignment import DepartmentAssignmentMethodView
 from ismp.department_report import DepartmentReportView
 from ismp.executive_report import ExecutiveReportView
+from ismp.issuance import IssueListView, IssueReturnView
+from ismp.operations_report import OperationsReportView
+from ismp.overview import OverviewView
 from ismp.queue_summary import QueueSummaryView
 from ismp.rca import (
     RcaDetailView,
@@ -35,6 +47,11 @@ from ismp.rca import (
     RcaReturnView,
     RcaSignOffView,
     RcaSubmitView,
+)
+from ismp.request_lifecycle import (
+    RequestLifecycleView,
+    RequestResourceOptionsView,
+    RequestReviewView,
 )
 from ismp.requester_ticket_actions import (
     FeedbackLinkConfirmView,
@@ -46,6 +63,12 @@ from ismp.requisitions import (
     PendingRequisitionQueueView,
     RequisitionDecisionView,
     TicketRequisitionView,
+)
+from ismp.resources import (
+    ResourceAdjustView,
+    ResourceDetailView,
+    ResourceListView,
+    ResourceRetireView,
 )
 from ismp.sla_config_api import (
     SlaConfigView,
@@ -60,6 +83,11 @@ from ismp.sla_escalations import (
     SlaEscalationQueueView,
 )
 from ismp.sso_exchange import SsoTokenExchangeView
+from ismp.team_workload import (
+    TeamWorkloadMetricTicketsView,
+    TeamWorkloadTicketsView,
+    TeamWorkloadView,
+)
 from ismp.ticket_assignment import (
     AcceptTicketView,
     EligibleTechniciansView,
@@ -71,11 +99,6 @@ from ismp.ticket_attachments import (
     TicketAttachmentDownloadView,
     TicketAttachmentListUploadView,
 )
-from ismp.team_workload import (
-    TeamWorkloadMetricTicketsView,
-    TeamWorkloadTicketsView,
-    TeamWorkloadView,
-)
 from ismp.ticket_details import TicketDetailsView
 from ismp.ticket_export import TicketExportView
 from ismp.ticket_feedback import (
@@ -86,35 +109,6 @@ from ismp.ticket_feedback import (
 from ismp.ticket_priority import TicketPriorityChangeView
 from ismp.ticket_progress import TicketProgressDetailsView
 from ismp.ticket_search import TicketSearchView
-from ismp.bookings import (
-    BookingCalendarView,
-    BookingCancelView,
-    BookingCreateView,
-    SchedulingRuleListView,
-    SchedulingRuleView,
-)
-from ismp.issuance import IssueListView, IssueReturnView
-from ismp.operations_report import OperationsReportView
-from ismp.booking_availability import AvailabilityView
-from ismp.overview import OverviewView
-from ismp.work_orders import (
-    AssigneeListView,
-    WorkOrderCompleteView,
-    WorkOrderDetailView,
-    WorkOrderListView,
-    WorkOrderStartView,
-)
-from ismp.request_lifecycle import (
-    RequestLifecycleView,
-    RequestResourceOptionsView,
-    RequestReviewView,
-)
-from ismp.resources import (
-    ResourceAdjustView,
-    ResourceDetailView,
-    ResourceListView,
-    ResourceRetireView,
-)
 from ismp.ticket_status import TicketStatusUpdateView
 from ismp.ticket_transfer import TicketTransferView
 from ismp.ticket_updates import TicketUpdatesView
@@ -123,10 +117,10 @@ from ismp.views import (
     CategoryDetailView,
     CategoryListView,
     DepartmentDetailView,
+    DepartmentImageView,
     DepartmentListView,
     IncidentHistoryView,
     IncidentSubmissionView,
-    DepartmentImageView,
     IncidentTitleOptionDetailView,
     IncidentTitleOptionListView,
     ServiceCategoryDetailView,
@@ -142,6 +136,13 @@ from ismp.views import (
     incident_details,
 )
 from ismp.work_notes import TicketWorkNoteView
+from ismp.work_orders import (
+    AssigneeListView,
+    WorkOrderCompleteView,
+    WorkOrderDetailView,
+    WorkOrderListView,
+    WorkOrderStartView,
+)
 
 from . import views
 
@@ -708,6 +709,26 @@ urlpatterns = [
     path("auth/session/", SsoSessionView.as_view(), name="sso-session"),
     path("auth/logout/", SsoLogoutView.as_view(), name="sso-logout"),
     path("auth/demo-login/", DemoLoginView.as_view(), name="demo-login"),
+    path(
+        "operations/incidents/dashboard/",
+        eid_api.IncidentDashboardView.as_view(),
+        name="eid-incident-dashboard"),
+    path(
+        "operations/service-requests/dashboard/",
+        eid_api.ServiceRequestDashboardView.as_view(),
+        name="eid-service-dashboard"),
+    path(
+        "operations/incidents/",
+        eid_api.IncidentListView.as_view(),
+        name="eid-incident-list"),
+    path(
+        "operations/service-requests/",
+        eid_api.ServiceRequestListView.as_view(),
+        name="eid-service-list"),
+    path(
+        "operations/work-orders/",
+        eid_api.WorkOrderListView.as_view(),
+        name="eid-work-order-list"),
     path("certificates/", CertificateListView.as_view(), name="certificate-list"),
     path(
         "certificates/<str:certificate_no>/",
