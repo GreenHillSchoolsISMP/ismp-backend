@@ -14,7 +14,7 @@ Two groups:
 
 import logging
 
-from django.http import FileResponse
+from django.http import FileResponse, HttpResponse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from drf_spectacular.types import OpenApiTypes
@@ -64,6 +64,23 @@ def _not_found(detail="No such certificate."):
 # ---------------------------------------------------------------------------
 
 
+SIGNATURE_ORDER = (
+    CertificateSignature.ROLE_OFFICER,
+    CertificateSignature.ROLE_SUPERVISOR,
+    CertificateSignature.ROLE_HEAD,
+)
+
+
+def _signatures_in_order(certificate):
+    """The signatures as they were added: officer, then supervisor, then head."""
+
+    rank = {role: index for index, role in enumerate(SIGNATURE_ORDER)}
+    return sorted(
+        certificate.signatures.all(),
+        key=lambda signature: rank.get(signature.role, len(rank)),
+    )
+
+
 def _signature_payload(signature, certificate):
     return {
         "role": signature.role,
@@ -73,6 +90,8 @@ def _signature_payload(signature, certificate):
         "method": signature.method,
         "signed_at": _stamp(signature.signed_at),
         "typed_text": signature.typed_name,
+        "comment": signature.comment,
+        "on_behalf_of": signature.on_behalf_of,
         "has_image": bool(signature.image),
         "image_url": (
             f"/api/v1/certificates/{certificate.certificate_no}"
@@ -128,8 +147,9 @@ def _staff_payload(certificate, user):
         },
         "signatures": [
             _signature_payload(signature, certificate)
-            for signature in certificate.signatures.all()
+            for signature in _signatures_in_order(certificate)
         ],
+        "awaiting_step": rules.review_step(certificate),
         "officer": {
             "id": certificate.officer_id,
             "name": rules.person_name(certificate.officer),
@@ -145,6 +165,8 @@ def _staff_payload(certificate, user):
             "edit_work_done": rules.can_edit_work_done(user, certificate),
             "sign_as_officer": rules.can_sign_as_officer(user, certificate),
             "sign_as_supervisor": rules.can_sign_as_supervisor(user, certificate),
+            "sign_as_head": rules.can_sign_as_head(user, certificate),
+            "return_for_changes": rules.can_return_for_changes(user, certificate),
             "change_public_enabled": rules.can_change_public_enabled(user),
         },
     }
@@ -187,6 +209,8 @@ def _public_payload(certificate):
                 "method": signature.method,
                 "signed_at": _stamp(signature.signed_at),
                 "typed_text": signature.typed_name,
+                "comment": signature.comment,
+                "on_behalf_of": signature.on_behalf_of,
                 "has_image": bool(signature.image),
                 "image_url": (
                     f"/api/v1/public/certificates/{certificate.public_token}"
@@ -195,7 +219,7 @@ def _public_payload(certificate):
                     else None
                 ),
             }
-            for signature in certificate.signatures.all()
+            for signature in _signatures_in_order(certificate)
         ],
         "approved_at": _stamp(certificate.approved_at),
         "photo_count": len(photos),
@@ -240,18 +264,27 @@ def _visible_certificates(user):
     return None
 
 
-def _awaiting_count(user, queryset):
+def _my_waiting_statuses(user):
+    """The statuses that mean "the certificate is waiting for me"."""
+
     role = role_for(user)
-    if role in {ROLE_SUPERVISOR, ROLE_DEPARTMENT_HEAD, ROLE_ADMINISTRATOR}:
-        return queryset.filter(
-            status=ServiceCertificate.STATUS_AWAITING_SUPERVISOR
-        ).count()
-    return queryset.filter(
-        status__in=[
-            ServiceCertificate.STATUS_AWAITING_OFFICER,
-            ServiceCertificate.STATUS_RETURNED_FOR_CHANGES,
+    if role == ROLE_SUPERVISOR:
+        return [ServiceCertificate.STATUS_AWAITING_SUPERVISOR]
+    if role == ROLE_DEPARTMENT_HEAD:
+        return [ServiceCertificate.STATUS_AWAITING_HEAD]
+    if role == ROLE_ADMINISTRATOR:
+        return [
+            ServiceCertificate.STATUS_AWAITING_SUPERVISOR,
+            ServiceCertificate.STATUS_AWAITING_HEAD,
         ]
-    ).count()
+    return [
+        ServiceCertificate.STATUS_AWAITING_OFFICER,
+        ServiceCertificate.STATUS_RETURNED_FOR_CHANGES,
+    ]
+
+
+def _awaiting_count(user, queryset):
+    return queryset.filter(status__in=_my_waiting_statuses(user)).count()
 
 
 class CertificateListView(APIView):
@@ -307,14 +340,7 @@ class CertificateListView(APIView):
             queryset = queryset.filter(**{lookup: value})
 
         if (request.query_params.get("awaiting") or "").lower() in {"1", "true", "yes"}:
-            role = role_for(request.user)
-            queryset = queryset.filter(
-                status=(
-                    ServiceCertificate.STATUS_AWAITING_SUPERVISOR
-                    if role in {ROLE_SUPERVISOR, ROLE_DEPARTMENT_HEAD, ROLE_ADMINISTRATOR}
-                    else ServiceCertificate.STATUS_AWAITING_OFFICER
-                )
-            )
+            queryset = queryset.filter(status__in=_my_waiting_statuses(request.user))
 
         return Response(
             {
@@ -465,6 +491,9 @@ class CertificateSignView(APIView):
         satisfactory = str(
             request.data.get("satisfactory", "true")
         ).lower() not in {"0", "false", "no"}
+        action = (request.data.get("action") or "").strip().lower()
+        if action == "return":
+            satisfactory = False
 
         try:
             if rules.can_sign_as_officer(request.user, certificate):
@@ -474,22 +503,31 @@ class CertificateSignView(APIView):
                     method,
                     typed_name=typed_name,
                     image=image,
+                    comment=comment,
                     request=request,
                 )
             elif rules.can_sign_as_supervisor(request.user, certificate):
-                if not satisfactory:
-                    rules.return_for_changes(certificate, request.user, comment)
-                else:
-                    rules.sign_as_supervisor(
-                        certificate,
-                        request.user,
-                        method,
-                        typed_name=typed_name,
-                        image=image,
-                        comment=comment,
-                        satisfactory=True,
-                        request=request,
-                    )
+                rules.sign_as_supervisor(
+                    certificate,
+                    request.user,
+                    method,
+                    typed_name=typed_name,
+                    image=image,
+                    comment=comment,
+                    satisfactory=satisfactory,
+                    request=request,
+                )
+            elif rules.can_sign_as_head(request.user, certificate):
+                rules.sign_as_head(
+                    certificate,
+                    request.user,
+                    method,
+                    typed_name=typed_name,
+                    image=image,
+                    comment=comment,
+                    satisfactory=satisfactory,
+                    request=request,
+                )
             else:
                 raise CertificateRefused(
                     "You cannot sign this certificate at this stage.",
@@ -500,6 +538,47 @@ class CertificateSignView(APIView):
 
         certificate.refresh_from_db()
         return Response(_staff_payload(certificate, request.user))
+
+
+class CertificatePdfView(APIView):
+    permission_classes = [ISMPBearerRequired]
+
+    @extend_schema(
+        tags=["Certificates"],
+        summary="Download an issued certificate as a PDF",
+        responses={
+            200: OpenApiTypes.BINARY,
+            403: OpenApiResponse(description="No copy of this certificate."),
+            404: OpenApiResponse(description="No such certificate."),
+            409: OpenApiResponse(description="The certificate is not issued yet."),
+        },
+    )
+    def get(self, request, certificate_no):
+        certificate = _certificate_or_404(certificate_no, request.user)
+        if certificate is None:
+            return _not_found()
+        if not certificate.is_approved:
+            return Response(
+                {
+                    "detail": (
+                        "The certificate can be downloaded once the Head of "
+                        "Department has signed it."
+                    )
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        from ismp.certificate_pdf import build_certificate_pdf
+
+        response = HttpResponse(
+            build_certificate_pdf(certificate),
+            content_type="application/pdf",
+        )
+        response["Content-Disposition"] = (
+            f'attachment; filename="{certificate.certificate_no}.pdf"'
+        )
+        response["Cache-Control"] = NO_STORE
+        return response
 
 
 class CertificatePublicToggleView(APIView):

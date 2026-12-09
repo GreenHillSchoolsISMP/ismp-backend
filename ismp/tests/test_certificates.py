@@ -19,6 +19,8 @@ from ismp.models import (
     CertificateSignature,
     Department,
     Notification,
+    Resource,
+    ResourceAllocation,
     ServiceCertificate,
     ServiceRequest,
     ServiceRequestAttachment,
@@ -151,7 +153,7 @@ def sign_as(certificate, user, **payload):
 
 
 def approve(world, certificate):
-    """Officer signs if they have not already, then the supervisor approves."""
+    """Officer signs, then the supervisor and the head, which issues it."""
 
     if not certificate.signatures.filter(
         role=CertificateSignature.ROLE_OFFICER
@@ -162,6 +164,13 @@ def approve(world, certificate):
         world.supervisor,
         typed_name="S. Supervisor",
         comment="Checked on site. Satisfactory.",
+    )
+    assert response.status_code == 200, response.data
+    response = sign_as(
+        certificate,
+        world.head,
+        typed_name="H. Head",
+        comment="Authorised for release.",
     )
     assert response.status_code == 200, response.data
     certificate.refresh_from_db()
@@ -396,7 +405,7 @@ def test_signing_needs_the_confirmation_tick_and_a_method(world):
     assert no_method.status_code == 400
 
 
-def test_the_officer_signs_then_the_supervisor_approves(world):
+def test_the_officer_signs_then_the_supervisor_and_head(world):
     certificate = resolve(world, make_ticket(world))
 
     response = sign_as(certificate, world.officer)
@@ -423,11 +432,37 @@ def test_the_officer_signs_then_the_supervisor_approves(world):
     )
     assert response.status_code == 200, response.data
     certificate.refresh_from_db()
-    assert certificate.status == ServiceCertificate.STATUS_APPROVED
-    assert certificate.approved_at is not None
+    assert certificate.status == ServiceCertificate.STATUS_AWAITING_HEAD
+    assert certificate.approved_at is None
     assert certificate.review_comment == "Checked on site."
     assert certificate.review_result == ServiceCertificate.REVIEW_SATISFACTORY
     assert certificate.signatures.count() == 2
+    assert Notification.objects.filter(
+        user=world.head, ticket_number="REQ-CC-0001"
+    ).exists()
+
+    # The supervisor cannot sign the head's step.
+    assert (
+        sign_as(
+            certificate,
+            world.supervisor,
+            typed_name="S. Supervisor",
+            comment="Twice.",
+        ).status_code
+        == 403
+    )
+
+    response = sign_as(
+        certificate,
+        world.head,
+        typed_name="H. Head",
+        comment="Authorised for release.",
+    )
+    assert response.status_code == 200, response.data
+    certificate.refresh_from_db()
+    assert certificate.status == ServiceCertificate.STATUS_APPROVED
+    assert certificate.approved_at is not None
+    assert certificate.signatures.count() == 3
     assert certificate.content_hash
 
 
@@ -448,6 +483,7 @@ def test_the_payload_names_the_signer_and_the_role_they_really_hold(world):
     assert supervisor_signature.signer_role == "Administrator"
     assert supervisor_signature.signed_name == "Ann Admin"
     assert supervisor_signature.typed_name == "Ann A."
+    assert supervisor_signature.on_behalf_of == "Department Supervisor"
 
     # Staff payload: the typed text is drawn, the name and role are real.
     staff = client_for(world.admin).get(detail_url(certificate))
@@ -461,7 +497,19 @@ def test_the_payload_names_the_signer_and_the_role_they_really_hold(world):
     assert officer["signed_as"] == "Campus Action Officer"
     assert supervisor["signer_name"] == "Ann Admin"
     assert supervisor["signed_as"] == "Administrator"
+    assert supervisor["on_behalf_of"] == "Department Supervisor"
     assert "typed_name" not in supervisor
+
+    # The head issues it, so the public link reads.
+    assert (
+        sign_as(
+            certificate,
+            world.head,
+            typed_name="H. Head",
+            comment="Authorised.",
+        ).status_code
+        == 200
+    )
 
     # The public link says the same thing to a stranger.
     certificate.refresh_from_db()
@@ -473,16 +521,34 @@ def test_the_payload_names_the_signer_and_the_role_they_really_hold(world):
     assert shown["signer_name"] == "Ann Admin"
     assert shown["signed_as"] == "Administrator"
     assert shown["typed_text"] == "Ann A."
+    assert shown["on_behalf_of"] == "Department Supervisor"
 
 
-def test_only_the_supervisor_or_head_of_the_department_can_approve(world):
+def test_only_the_supervisor_or_an_administrator_signs_the_supervisor_step(world):
     certificate = resolve(world, make_ticket(world))
     assert sign_as(certificate, world.officer).status_code == 200
     # Outside their own campus the officer cannot even see it, so it is a 404.
     assert sign_as(certificate, world.other_officer).status_code == 404
 
-    response = sign_as(certificate, world.head, typed_name="H. Head")
+    # The head of department signs their own step, not the supervisor's.
+    refused = sign_as(
+        certificate,
+        world.head,
+        typed_name="H. Head",
+        comment="I will sign later.",
+    )
+    assert refused.status_code == 403
+
+    # An Administrator stands in while the supervisor is unavailable.
+    response = sign_as(
+        certificate,
+        world.admin,
+        typed_name="Ann A.",
+        comment="No supervisor available.",
+    )
     assert response.status_code == 200, response.data
+    certificate.refresh_from_db()
+    assert certificate.status == ServiceCertificate.STATUS_AWAITING_HEAD
 
 
 def test_returning_it_needs_a_comment_and_goes_back_unsigned(world):
@@ -589,7 +655,8 @@ def test_reopening_after_approval_keeps_it_and_flags_it(world):
     assert certificate.reopened_after_approval is True
     assert certificate.reopened_at is not None
     assert certificate.content_hash == hash_before
-    assert certificate.signatures.count() == 2
+    # An issued certificate keeps all three signatures; only the flag changes.
+    assert certificate.signatures.count() == 3
     assert TicketAuditEntry.objects.filter(
         service_request=ticket,
         action=TicketAuditEntry.ACTION_CERTIFICATE_REOPENED,
@@ -783,6 +850,20 @@ def test_the_public_link_shows_only_an_approved_certificate(world, settings):
     )
     assert approve_response.status_code == 200
 
+    # Not issued until the head of department signs.
+    settings.ISMP_AUTH_ENFORCED = True
+    still_waiting = public_client().get(public_url(certificate))
+    assert still_waiting.status_code == 404
+
+    settings.ISMP_AUTH_ENFORCED = False
+    head_response = sign_as(
+        certificate,
+        world.head,
+        typed_name="H. Head",
+        comment="Authorised for release.",
+    )
+    assert head_response.status_code == 200
+
     # No sign-in at all, and enforcement switched on: it still reads.
     settings.ISMP_AUTH_ENFORCED = True
     shown = public_client().get(public_url(certificate))
@@ -790,10 +871,11 @@ def test_the_public_link_shows_only_an_approved_certificate(world, settings):
     assert shown.data["certificate_no"] == certificate.certificate_no
     assert shown.data["request_number"] == "REQ-CC-0001"
     assert shown.data["service_details"]["department"] == "Facilities"
-    assert shown.data["supervisor_review"]["comment"] == "Checked on site."
+    assert shown.data["supervisor_review"]["comment"] == "Authorised for release."
     assert [item["role"] for item in shown.data["signatures"]] == [
         "officer",
         "supervisor",
+        "head",
     ]
     assert shown.data["is_altered"] is False
     assert "no-store" in shown["Cache-Control"]
@@ -916,3 +998,358 @@ def test_work_started_and_completed_come_from_the_ticket(world):
 
     assert certificate.work_started_at == started
     assert certificate.work_completed_at == completed
+
+
+# ---------------------------------------------------------------------------
+# PART 9: every completed ending gets one, and nothing before it
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        "SUBMITTED",
+        "PENDING_APPROVAL",
+        "OPEN",
+        "IN_PROGRESS",
+        "PENDING_PARTS",
+        "REOPENED",
+    ],
+)
+def test_no_certificate_until_the_work_is_completed(world, status):
+    ticket = make_ticket(world, number=f"REQ-WAIT-{status}", status=status)
+
+    assert rules.ensure_certificate(ticket, world.officer) is None
+    assert ServiceCertificate.objects.count() == 0
+
+
+@pytest.mark.parametrize("status", ["OPEN", "IN_PROGRESS"])
+def test_a_booked_request_has_no_certificate(world, status):
+    """A venue set aside is work promised, not work done."""
+
+    hall = Resource.objects.create(
+        name="Assembly hall",
+        resource_type=Resource.TYPE_VENUE,
+        department=world.department,
+        campus=world.campus,
+        total_quantity=1,
+        is_bookable=True,
+    )
+    ticket = make_ticket(world, number=f"REQ-BOOKED-{status}", status=status)
+    ResourceAllocation.objects.create(
+        resource=hall,
+        service_request=ticket,
+        ticket_number=ticket.ticketNumber,
+        quantity=1,
+        starts_at=timezone.now() + timedelta(days=1),
+        ends_at=timezone.now() + timedelta(days=2),
+        status=ResourceAllocation.STATUS_RESERVED,
+        reserved_by=world.officer,
+    )
+
+    assert rules.ensure_certificate(ticket, world.officer) is None
+    assert ServiceCertificate.objects.count() == 0
+
+
+def test_an_assigned_request_in_progress_has_no_certificate(world):
+    """An officer on the job is not an officer who has finished it."""
+
+    ticket = make_ticket(
+        world,
+        number="REQ-ASSIGNED-0001",
+        status="IN_PROGRESS",
+        assigned_to=world.officer,
+        accepted_at=timezone.now(),
+    )
+
+    assert rules.ensure_certificate(ticket, world.officer) is None
+    assert ServiceCertificate.objects.count() == 0
+
+
+def test_a_forward_to_procurement_makes_no_certificate(world):
+    ticket = make_ticket(world, number="REQ-FWD-0001")
+
+    response = client_for(world.officer).post(
+        reverse("ticket-lifecycle", args=[ticket.ticketNumber]),
+        {"action": "forward_procurement", "reason": "A new pump has to be bought."},
+        format="json",
+    )
+
+    assert response.status_code == 200, response.data
+    ticket.refresh_from_db()
+    assert ticket.status == "CLOSED"
+    assert ServiceCertificate.objects.count() == 0
+
+
+def test_a_decline_makes_no_certificate(world):
+    ticket = make_ticket(world, number="REQ-DEC-0001")
+
+    response = client_for(world.officer).post(
+        reverse("ticket-lifecycle", args=[ticket.ticketNumber]),
+        {"action": "decline", "reason": "This is not an ISMP job."},
+        format="json",
+    )
+
+    assert response.status_code == 200, response.data
+    assert ServiceCertificate.objects.count() == 0
+
+
+def test_the_django_admin_resolve_action_makes_the_certificate(world):
+    ticket = make_ticket(world, number="REQ-ADMIN-0001")
+    editor = User.objects.create_superuser(
+        username="admin.editor", email="editor@example.test", password="test-password"
+    )
+    UserProfile.objects.create(user=editor, role="Administrator")
+
+    from django.test import Client
+
+    client = Client()
+    client.force_login(editor)
+    response = client.post(
+        reverse("admin:ismp_servicerequest_changelist"),
+        {
+            "action": "resolve_with_certificate",
+            "_selected_action": [ticket.pk],
+            "index": "0",
+        },
+    )
+
+    assert response.status_code == 302
+    ticket.refresh_from_db()
+    assert ticket.status == "RESOLVED"
+    certificate = ServiceCertificate.objects.get(service_request=ticket)
+    assert certificate.status == ServiceCertificate.STATUS_AWAITING_OFFICER
+    assert certificate.officer_id == world.officer.pk
+
+
+def test_the_supervisor_and_the_head_must_leave_a_comment(world):
+    certificate = resolve(world, make_ticket(world))
+    assert sign_as(certificate, world.officer).status_code == 200
+
+    no_comment = sign_as(certificate, world.supervisor, typed_name="S. Supervisor")
+    assert no_comment.status_code == 400
+    assert "comment" in no_comment.data["detail"].lower()
+    assert certificate.signatures.filter(role="supervisor").count() == 0
+
+    assert (
+        sign_as(
+            certificate,
+            world.supervisor,
+            typed_name="S. Supervisor",
+            comment="Checked on site.",
+        ).status_code
+        == 200
+    )
+    head_no_comment = sign_as(certificate, world.head, typed_name="H. Head")
+    assert head_no_comment.status_code == 400
+    certificate.refresh_from_db()
+    assert certificate.status == ServiceCertificate.STATUS_AWAITING_HEAD
+    assert certificate.signatures.filter(role="head").count() == 0
+
+
+def test_returning_from_the_head_clears_both_signatures_and_goes_to_the_officer(world):
+    certificate = resolve(world, make_ticket(world))
+    assert sign_as(certificate, world.officer).status_code == 200
+    assert (
+        sign_as(
+            certificate,
+            world.supervisor,
+            typed_name="S. Supervisor",
+            comment="Fine by me.",
+        ).status_code
+        == 200
+    )
+
+    response = sign_as(
+        certificate,
+        world.head,
+        typed_name="H. Head",
+        comment="The photos do not show the finished work.",
+        satisfactory=False,
+    )
+
+    assert response.status_code == 200, response.data
+    certificate.refresh_from_db()
+    assert certificate.status == ServiceCertificate.STATUS_RETURNED_FOR_CHANGES
+    assert certificate.signatures.count() == 0
+    assert certificate.review_comment == "The photos do not show the finished work."
+    assert Notification.objects.filter(
+        user=world.officer, ticket_number="REQ-CC-0001"
+    ).exists()
+
+    # The officer signs again, and both reviewers must look at it again.
+    assert sign_as(certificate, world.officer).status_code == 200
+    certificate.refresh_from_db()
+    assert certificate.status == ServiceCertificate.STATUS_AWAITING_SUPERVISOR
+    assert certificate.signatures.count() == 1
+
+
+def mark_away(user, until=None):
+    profile = user.profile
+    profile.is_away = True
+    profile.away_until = until
+    profile.save(update_fields=["is_away", "away_until"])
+    return user
+
+
+def test_an_away_supervisor_hands_the_step_to_an_administrator(world):
+    certificate = resolve(world, make_ticket(world))
+    mark_away(world.supervisor)
+
+    assert sign_as(certificate, world.officer).status_code == 200
+
+    # The supervisor cannot sign while away.
+    assert (
+        sign_as(
+            certificate,
+            world.supervisor,
+            typed_name="S. Supervisor",
+            comment="Back soon.",
+        ).status_code
+        == 403
+    )
+
+    response = sign_as(
+        certificate,
+        world.admin,
+        typed_name="A. Admin",
+        comment="Standing in while the supervisor is away.",
+    )
+    assert response.status_code == 200, response.data
+
+    signature = certificate.signatures.get(role="supervisor")
+    assert signature.signer_role == "Administrator"
+    assert signature.on_behalf_of == "Department Supervisor"
+    # The turn was announced to the Administrator, not to the away supervisor.
+    assert Notification.objects.filter(
+        user=world.admin, ticket_number="REQ-CC-0001"
+    ).exists()
+    assert not Notification.objects.filter(
+        user=world.supervisor, ticket_number="REQ-CC-0001"
+    ).exists()
+
+
+def test_an_away_head_hands_the_step_to_an_administrator(world):
+    certificate = resolve(world, make_ticket(world))
+    assert sign_as(certificate, world.officer).status_code == 200
+    assert (
+        sign_as(
+            certificate,
+            world.supervisor,
+            typed_name="S. Supervisor",
+            comment="Checked on site.",
+        ).status_code
+        == 200
+    )
+    mark_away(world.head)
+
+    assert (
+        sign_as(
+            certificate,
+            world.head,
+            typed_name="H. Head",
+            comment="Back next week.",
+        ).status_code
+        == 403
+    )
+
+    response = sign_as(
+        certificate,
+        world.admin,
+        typed_name="A. Admin",
+        comment="Standing in while the head is away.",
+    )
+    assert response.status_code == 200, response.data
+    certificate.refresh_from_db()
+    assert certificate.status == ServiceCertificate.STATUS_APPROVED
+    signature = certificate.signatures.get(role="head")
+    assert signature.on_behalf_of == "Head of Department"
+
+
+def test_another_administrator_signs_when_the_main_one_is_away(world):
+    deputy = User.objects.create_user(
+        username="deputy.admin", email="deputy@example.test", password="test-password"
+    )
+    UserProfile.objects.create(
+        user=deputy, role="Administrator", full_name="Dee Deputy"
+    )
+    mark_away(world.admin)
+    mark_away(world.supervisor)
+
+    certificate = resolve(world, make_ticket(world))
+    assert sign_as(certificate, world.officer).status_code == 200
+    # The away Administrator cannot sign; the deputy does.
+    assert (
+        sign_as(
+            certificate,
+            world.admin,
+            typed_name="A. Admin",
+            comment="Away.",
+        ).status_code
+        == 403
+    )
+    response = sign_as(
+        certificate, deputy, typed_name="D. Deputy", comment="Standing in."
+    )
+    assert response.status_code == 200, response.data
+    signature = certificate.signatures.get(role="supervisor")
+    assert signature.user_id == deputy.pk
+    assert Notification.objects.filter(
+        user=deputy, ticket_number="REQ-CC-0001"
+    ).exists()
+
+
+def test_one_person_cannot_sign_two_steps(world):
+    certificate = resolve(world, make_ticket(world))
+    mark_away(world.supervisor)
+    mark_away(world.head)
+
+    assert sign_as(certificate, world.officer).status_code == 200
+    assert (
+        sign_as(
+            certificate,
+            world.admin,
+            typed_name="A. Admin",
+            comment="Supervisor step.",
+        ).status_code
+        == 200
+    )
+
+    refused = sign_as(
+        certificate, world.admin, typed_name="A. Admin", comment="Head step."
+    )
+    assert refused.status_code == 403
+    certificate.refresh_from_db()
+    assert certificate.status == ServiceCertificate.STATUS_AWAITING_HEAD
+    assert certificate.signatures.count() == 2
+
+
+def test_the_issue_tells_the_officer_the_certificate_is_ready_to_download(world):
+    certificate = approve(world, resolve(world, make_ticket(world)))
+
+    notice = Notification.objects.filter(
+        user=world.officer, title__icontains="ready to download"
+    ).first()
+    assert notice is not None
+    assert certificate.certificate_no in notice.title
+    assert certificate.certificate_no in notice.message
+
+
+def test_the_officer_downloads_the_issued_certificate_as_a_pdf(world):
+    certificate = resolve(world, make_ticket(world))
+    url = reverse("certificate-pdf", args=[certificate.certificate_no])
+
+    too_soon = client_for(world.officer).get(url)
+    assert too_soon.status_code == 409
+
+    approve(world, certificate)
+
+    response = client_for(world.officer).get(url)
+    assert response.status_code == 200
+    assert response["Content-Type"] == "application/pdf"
+    assert (
+        response["Content-Disposition"]
+        == f'attachment; filename="{certificate.certificate_no}.pdf"'
+    )
+    assert response.content.startswith(b"%PDF-")
+    assert b"%%EOF" in response.content

@@ -5,8 +5,9 @@ The rules these pin down are the ones that decide who can do what in ISMP:
 * every code Auth can send maps to a real ``UserProfile`` label,
 * anything unknown, missing or malformed means "Staff" -- never
   "Administrator",
-* the least privileged code wins when more than one arrives,
-* the mapping is applied on every sign-in, and campus/department survive it.
+* the most privileged code wins when more than one arrives,
+* the mapping is applied on every sign-in and renewal, and campus/department
+  survive it.
 """
 
 import re
@@ -106,16 +107,33 @@ class RoleMappingTests(SimpleTestCase):
     def test_case_and_spacing_are_forgiven(self):
         self.assertEqual(role_from_claims({"roles": [" ISMP.Teacher "]}), "Teacher")
 
-    def test_the_least_privileged_code_wins(self):
+    def test_the_most_privileged_code_wins(self):
+        # Auth can send a baseline code alongside the real job; the higher one
+        # is the job the person does.
         self.assertEqual(
-            role_from_claims({"roles": ["ismp.administrator", "ismp.staff"]}),
-            "Staff",
+            role_from_claims({"roles": ["ismp.staff", "ismp.administrator"]}),
+            "Administrator",
         )
         self.assertEqual(
             role_from_claims(
-                {"roles": ["ismp.administrator", "ismp.department_head"]}
+                {"roles": ["ismp.campus_action_officer", "ismp.department_supervisor"]}
             ),
-            "Department Head",
+            "Department Supervisor",
+        )
+        self.assertEqual(
+            role_from_claims(
+                {"roles": ["ismp.department_head", "ismp.administrator"]}
+            ),
+            "Administrator",
+        )
+        # An unknown code is not a promotion: it is ignored, not ranked.
+        self.assertEqual(
+            role_from_claims({"roles": ["ismp.principal", "ismp.staff"]}),
+            "Staff",
+        )
+        self.assertEqual(
+            role_from_claims({"roles": ["ismp.principal"], "role": "ismp.teacher"}),
+            "Teacher",
         )
 
     def test_codes_are_deduplicated_and_read_from_a_bare_string(self):
@@ -192,7 +210,22 @@ class SignInRoleSyncTests(TestCase):
         user.refresh_from_db()
         self.assertEqual(user.profile.role, "Staff")
 
-    def test_campus_department_and_name_survive_the_sync(self):
+    def test_two_codes_at_sign_in_take_the_most_privileged(self):
+        # Auth sends the baseline code with the real job; the job must win.
+        user = self._sign_in(roles=["ismp.staff", "ismp.administrator"])
+
+        self.assertEqual(user.profile.role, "Administrator")
+
+    def test_a_role_taken_away_in_auth_drops_the_person_to_staff(self):
+        user = self._sign_in(roles=["ismp.staff", "ismp.administrator"])
+        self.assertEqual(user.profile.role, "Administrator")
+
+        user = self._sign_in(roles=["ismp.staff"])
+
+        user.refresh_from_db()
+        self.assertEqual(user.profile.role, "Staff")
+
+    def test_the_placement_and_notes_survive_the_sync(self):
         campus = Campus.objects.create(name="Main Campus")
         department = Department.objects.create(name="ICT")
         User = get_user_model()
@@ -211,7 +244,9 @@ class SignInRoleSyncTests(TestCase):
         profile = user.profile
         profile.refresh_from_db()
         self.assertEqual(profile.role, "Teacher")
-        self.assertEqual(profile.full_name, "Kept Name")
+        # Auth owns the name, so it is corrected; placement and notes are ISMP's
+        # own and must be left alone by a sign-in.
+        self.assertEqual(profile.full_name, "Auth Staff Member")
         self.assertEqual(profile.campus_id, campus.pk)
         self.assertEqual(profile.department_id, department.pk)
         self.assertEqual(profile.bio, "Kept bio")

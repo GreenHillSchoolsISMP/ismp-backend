@@ -110,6 +110,42 @@ class SessionExchangeTests(APITestCase):
 
     @patch("ismp.sso_exchange.requests.get")
     @patch("ismp.sso_exchange.requests.post")
+    def test_the_exchange_takes_the_role_from_the_claims(
+        self, mock_post, mock_get
+    ):
+        """Signing in through the browser stores the job Auth granted."""
+        mock_post.return_value = _response(200, _tokens())
+        mock_get.return_value = _response(
+            200, _claims(roles=["ismp.staff", "ismp.department_head"])
+        )
+
+        self.client.post(self.url, self.body, format="json")
+
+        self.assertEqual(
+            UserProfile.objects.get(user__email=EMAIL).role, "Department Head"
+        )
+
+    @patch("ismp.sso_exchange.requests.get")
+    @patch("ismp.sso_exchange.requests.post")
+    def test_a_second_sign_in_drops_a_role_auth_no_longer_sends(
+        self, mock_post, mock_get
+    ):
+        mock_post.return_value = _response(200, _tokens())
+        mock_get.return_value = _response(
+            200, _claims(roles=["ismp.administrator"])
+        )
+        self.client.post(self.url, self.body, format="json")
+        self.assertEqual(
+            UserProfile.objects.get(user__email=EMAIL).role, "Administrator"
+        )
+
+        mock_get.return_value = _response(200, _claims())
+        self.client.post(self.url, self.body, format="json")
+
+        self.assertEqual(UserProfile.objects.get(user__email=EMAIL).role, "Staff")
+
+    @patch("ismp.sso_exchange.requests.get")
+    @patch("ismp.sso_exchange.requests.post")
     def test_the_exchange_reports_the_systems_the_account_may_open(
         self, mock_post, mock_get
     ):
@@ -415,6 +451,200 @@ class SessionEndpointTests(APITestCase):
             self.client.get("/api/v1/incidents/history/").status_code,
             {401, 403},
         )
+
+
+@override_settings(
+    ISMP_AUTH_ENFORCED=True,
+    ISMP_BFF_SESSIONS=True,
+    TOKEN_ENCRYPTION_KEY=TOKEN_KEY,
+    ISMP_SESSION_COOKIE_SECURE=True,
+)
+@patch.dict("os.environ", ENV)
+class IdentityFromAuthTests(APITestCase):
+    """The name and photo are Auth's, and are copied on every sign-in and read."""
+
+    def setUp(self):
+        self.url = reverse("sso-session")
+        self.profile_url = "/api/v1/profile/"
+        self.user = _user()
+
+    def _sign_in(self, systems=("ISMP",), access_expires_in=7200, **overrides):
+        raw_id, session = bff.start_session(
+            self.user,
+            _tokens(expires_in=access_expires_in, **overrides),
+            systems,
+        )
+        self.client.cookies[COOKIE] = raw_id
+        return session
+
+    def _make_sync_due(self, session):
+        """Age the last copy past the five-minute window."""
+        SsoSession.objects.filter(pk=session.pk).update(
+            profile_synced_at=timezone.now()
+            - timedelta(seconds=bff.IDENTITY_SYNC_SECONDS + 1)
+        )
+        session.refresh_from_db()
+
+    def _profile(self):
+        return UserProfile.objects.get(user=self.user)
+
+    @patch("ismp.bff.requests.get")
+    def test_a_renewed_name_and_photo_replace_the_copied_ones(self, mock_get):
+        session = self._sign_in()
+        self._make_sync_due(session)
+        mock_get.return_value = _response(
+            200,
+            _claims(
+                name="Grace Nakato",
+                given_name="Grace",
+                family_name="Nakato",
+                picture="https://auth.example.test/media/avatars/2.png?v=2",
+                profile_version="2",
+            ),
+        )
+
+        payload = self.client.get(self.url).json()
+
+        self.assertEqual(payload["user"]["name"], "Grace Nakato")
+        self.assertEqual(
+            payload["user"]["picture"],
+            "https://auth.example.test/media/avatars/2.png?v=2",
+        )
+        profile = self._profile()
+        self.assertEqual(profile.full_name, "Grace Nakato")
+        self.assertEqual(
+            profile.avatar, "https://auth.example.test/media/avatars/2.png?v=2"
+        )
+        account = get_user_model().objects.get(pk=self.user.pk)
+        self.assertEqual(account.first_name, "Grace")
+        self.assertEqual(account.last_name, "Nakato")
+
+    @patch("ismp.bff.requests.get")
+    def test_a_removed_photo_leaves_no_stale_picture(self, mock_get):
+        self._sign_in()
+        UserProfile.objects.filter(user=self.user).update(
+            avatar="https://auth.example.test/media/avatars/1.png?v=1"
+        )
+        session = SsoSession.objects.get()
+        self._make_sync_due(session)
+        mock_get.return_value = _response(
+            200, _claims(profile_version="3")
+        )
+
+        payload = self.client.get(self.url).json()
+
+        self.assertNotIn("picture", payload["user"])
+        self.assertEqual(self._profile().avatar, "")
+
+    @patch("ismp.bff.requests.get")
+    def test_auth_is_asked_once_per_window_not_once_per_request(self, mock_get):
+        self._sign_in()
+        mock_get.return_value = _response(200, _claims())
+
+        self.client.get(self.url)
+        self.client.get(self.url)
+        self.client.get(self.profile_url)
+
+        mock_get.assert_not_called()
+
+    @patch("ismp.bff.requests.get")
+    def test_the_profile_read_asks_auth_after_the_window(self, mock_get):
+        session = self._sign_in()
+        self._make_sync_due(session)
+        mock_get.return_value = _response(
+            200, _claims(name="Grace Nakato", profile_version="2")
+        )
+
+        response = self.client.get(self.profile_url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["full_name"], "Grace Nakato")
+        self.assertEqual(
+            mock_get.call_args.kwargs["headers"],
+            {"Authorization": "Bearer access-1"},
+        )
+
+    @patch("ismp.bff.requests.get")
+    def test_a_failed_call_is_not_retried_on_every_request(self, mock_get):
+        """A broken Auth must not make every page wait on it."""
+        session = self._sign_in()
+        self._make_sync_due(session)
+        mock_get.side_effect = requests.Timeout("unreachable")
+
+        first = self.client.get(self.url)
+        self.client.get(self.url)
+
+        self.assertTrue(first.json()["signed_in"])
+        mock_get.assert_called_once()
+        self.assertEqual(self._profile().full_name, "Officer One")
+
+    @patch("ismp.bff.requests.get")
+    def test_a_photo_link_that_is_not_http_is_ignored(self, mock_get):
+        session = self._sign_in()
+        self._make_sync_due(session)
+        mock_get.return_value = _response(
+            200, _claims(picture="javascript:alert(1)", profile_version="2")
+        )
+
+        self.client.get(self.url)
+
+        self.assertEqual(self._profile().avatar, "")
+
+    @patch("ismp.bff.requests.get")
+    @patch("ismp.bff.requests.post")
+    def test_renewal_copies_the_current_name_and_photo(
+        self, mock_post, mock_get
+    ):
+        """The refresh grant is one of the moments the copy is refreshed."""
+        session = self._sign_in(access_expires_in=10)
+        # No ageing: a renewal looks even inside the five-minute window.
+        mock_post.return_value = _response(
+            200, {"access_token": "access-2", "expires_in": 7200}
+        )
+        mock_get.return_value = _response(
+            200,
+            _claims(
+                name="Grace Nakato",
+                picture="https://auth.example.test/media/avatars/2.png?v=2",
+                profile_version="2",
+            ),
+        )
+
+        self.assertTrue(bff.renew_session(session))
+
+        profile = self._profile()
+        self.assertEqual(profile.full_name, "Grace Nakato")
+        self.assertEqual(
+            profile.avatar, "https://auth.example.test/media/avatars/2.png?v=2"
+        )
+        self.assertIsNotNone(SsoSession.objects.get().profile_synced_at)
+
+    @patch("ismp.bff.requests.get")
+    @patch("ismp.bff.requests.post")
+    def test_renewal_copies_the_role_and_a_removed_role_drops_to_staff(
+        self, mock_post, mock_get
+    ):
+        """A renewal looks at the role too, not only at the name and photo."""
+        session = self._sign_in(access_expires_in=10)
+        mock_post.return_value = _response(
+            200, {"access_token": "access-2", "expires_in": 7200}
+        )
+        mock_get.side_effect = [
+            _response(200, _claims(roles=["ismp.staff", "ismp.administrator"])),
+            _response(200, _claims(roles=[])),
+        ]
+
+        self.assertTrue(bff.renew_session(session))
+        self.assertEqual(self._profile().role, "Administrator")
+
+        # The next renewal finds the role gone from Auth.
+        SsoSession.objects.filter(pk=session.pk).update(
+            access_expires_at=timezone.now() + timedelta(seconds=10)
+        )
+        session.refresh_from_db()
+        self.assertTrue(bff.renew_session(session))
+
+        self.assertEqual(self._profile().role, "Staff")
 
 
 @override_settings(

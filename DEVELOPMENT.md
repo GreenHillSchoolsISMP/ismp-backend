@@ -541,3 +541,129 @@ never stop a report from being saved.
 Crime Scene Management (Security) is P2 with "8 working hours". The seed
 updates an existing P3 row to this once and leaves later manual edits alone
 (`PRIORITY_CHANGES` in `seed_initial_configuration.py`).
+
+## Completion certificates
+
+A Service Completion Certificate is made only when a service ticket finishes:
+its status becomes `RESOLVED` (the officer records how the work was done) or
+`PROVIDED` (the service is handed over). Nothing else creates one. A ticket
+that is cancelled, closed from any other status, or has no recorded work keeps
+no certificate, and an incident never gets one. The rules are in
+`ismp/certificates.py`, the endpoints in `ismp/certificate_api.py`, the PDF in
+`ismp/certificate_pdf.py` and the email text in `ismp/certificate_email.py`.
+
+### Signing order
+
+1. `AWAITING_OFFICER`. The Campus Action Officer who did the work can still fix
+   the work-done rows, then signs. A comment is optional here.
+2. `AWAITING_SUPERVISOR`. The Department Supervisor signs with a comment
+   (satisfactory, or needs follow-up, which returns the certificate to the
+   officer). After this the certificate is `AWAITING_HEAD`.
+3. `AWAITING_HEAD`. The Head of Department signs with a comment. This is the
+   step that issues it: the status becomes `APPROVED`, the content hash is
+   frozen onto the certificate and every signature, and the officer is told the
+   PDF is ready. `APPROVED` is shown as "Issued" everywhere.
+
+`CertificateSignature` holds one row per step, with the signer's name, the role
+they really hold, their comment, the hash at the time they signed and
+optionally a re-encoded signature image. `return_for_changes` clears every
+signature so the certificate starts again at the officer.
+
+A returned certificate is back with the officer, so it has to climb the order
+again before the head can sign.
+
+### Away people and backups
+
+`UserProfile.is_away` (with an optional `away_until`) marks someone as away.
+An away person is never asked to sign and is never allowed to. When the person
+who owns a step is away, or the school has nobody in that role for the ticket's
+department, the step goes to a backup:
+
+* Supervisor away, or nobody holds the role for the department and campus: an
+  Administrator signs that step, and the certificate records it as "on behalf
+  of the Department Supervisor".
+* Head of Department away: an Administrator signs that step too, "on behalf of
+  the Head of Department".
+* An Administrator who is away is skipped; the other Administrators are told
+  instead, so a deputy can take it. Administrators are not tied to a campus or
+  department, so any of them may stand in.
+
+An Administrator may also stand in when the owner of the step is there, which
+is handy on localhost. What is never allowed is one person signing two steps of
+the same certificate, even when they are the only one left, so a certificate
+with both the supervisor and the head away needs two different Administrators;
+the second attempt is refused with a 403.
+
+### Notifications
+
+Every hand-over makes a `Notification` for the next person (and the email in
+`ismp/certificate_email.py` when mail is configured): officer signs, so the
+supervisor is told; the supervisor signs, so the head is told; the head signs,
+so the officer is told the certificate is ready to download. A return for
+changes notifies the officer, and a requester reopening an issued certificate
+notifies the officer and whoever would review it next (the supervisor, or an
+Administrator standing in). Emails are sent in the background and never fail
+the request.
+
+### Public link
+
+An Administrator can switch a certificate's public link on
+(`POST /api/v1/certificates/<number>/public/`). The link is
+`ISMP_PUBLIC_URL` + `ISMP_PUBLIC_CERTIFICATE_PATH` + the token, and the
+frontend serves it at `/verify/<token>`. Before the head signs there is nothing
+to see: an unknown, switched-off or unapproved token all answer the same 404.
+Staff download the issued PDF from `GET /api/v1/certificates/<number>/pdf/`,
+which is a 409 until the certificate is approved.
+
+### Try it on localhost
+
+The demo command refuses to run unless this is a local machine, so it can never
+plant accounts on a deployment. It needs `DEBUG` on and `ISMP_AUTH_ENFORCED`
+off, which are both the defaults:
+
+```bash
+python manage.py migrate
+python manage.py seed_certificate_demo --password "choose-one-8"
+```
+
+It creates six accounts, all in the same campus and department, and one
+in-progress service request assigned to the officer:
+
+| Sign in as | Role |
+| --- | --- |
+| `staff@certificate.demo.greenhill.invalid` | Staff, the person who asked |
+| `officer@certificate.demo.greenhill.invalid` | Campus Action Officer |
+| `supervisor@certificate.demo.greenhill.invalid` | Department Supervisor |
+| `head@certificate.demo.greenhill.invalid` | Department Head |
+| `administrator@certificate.demo.greenhill.invalid` | Administrator (stands in) |
+| `deputy@certificate.demo.greenhill.invalid` | Administrator (the deputy) |
+
+Pass `--campus` and `--department` to place them somewhere else; without them
+the first campus and department are used, or created. Re-running the command
+resets the accounts, their passwords and the ticket.
+
+Then, with `python manage.py runserver` and `npm run dev` in `ismp-frontend`:
+
+1. Sign in at `http://localhost:8000/admin/` as the officer. The session cookie
+   is shared with `http://localhost:5173`, so the app now runs as that person.
+2. Open the demo ticket under Requests. It is `In progress`, so there is no
+   certificate panel yet.
+3. Change the status to `Resolved`, writing how the work was done. The ticket
+   page now shows the certificate panel at "Awaiting officer".
+4. Sign as the officer (type a name), then sign out and sign in as the
+   supervisor, then as the head, each time from the panel on the same ticket.
+   The supervisor and the head must write a comment; the supervisor can also
+   choose needs follow-up to send it back.
+5. After the head signs, the certificate reads "Issued". Sign in as the officer
+   again: there is a notification that it is ready and a "Download PDF" link on
+   the certificate page.
+6. To try a backup, mark the supervisor away in the admin (Users, then the
+   profile's `is_away` and `away_until`), then sign that step as the
+   administrator. Mark the administrator away as well to see the deputy sign.
+7. To see the public page, sign in as an administrator and switch the public
+   link on, then open the `public_url` from the certificate page at
+   `http://localhost:5173/verify/<token>`.
+
+Settings: `ISMP_CERTIFICATE_EMAILS` (default on), `ISMP_STAFF_CERTIFICATES_PATH`
+(default `/certificates`), `ISMP_PUBLIC_CERTIFICATE_PATH` (default `/verify`),
+`ISMP_PUBLIC_URL` and `PUBLIC_CERTIFICATE_RATE` (default `60/hour`).

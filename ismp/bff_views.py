@@ -22,7 +22,7 @@ def session_payload(user, systems=()):
 
     profile = getattr(user, "profile", None)
     full_name = (getattr(profile, "full_name", "") or "").strip()
-    return {
+    payload = {
         "signed_in": True,
         "user": {
             "id": user.pk,
@@ -38,6 +38,12 @@ def session_payload(user, systems=()):
             "authorized_systems": list(systems),
         },
     }
+    avatar = (getattr(profile, "avatar", "") or "").strip()
+    if avatar:
+        # Left out rather than sent empty, so a reader can tell "no photo" from
+        # "a photo whose address is blank" and draw initials in the first case.
+        payload["user"]["picture"] = avatar
+    return payload
 
 
 @extend_schema(exclude=True)
@@ -64,6 +70,10 @@ class SsoSessionView(APIView):
             response = Response({"signed_in": False})
             bff.clear_session_cookie(response)
             return response
+        # Every page that draws the header asks this, so it is also the cheapest
+        # place to notice a name or photo that changed in Auth: sync_identity
+        # asks Auth at most once every five minutes per session.
+        bff.sync_identity(session)
         payload = session_payload(session.user, bff.session_systems(session))
         payload["expires_at"] = session.expires_at
         return Response(payload)
