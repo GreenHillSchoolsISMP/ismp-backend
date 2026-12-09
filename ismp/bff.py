@@ -26,6 +26,7 @@ from django.db import connection, transaction
 from django.utils import timezone
 
 from ismp import auth_identity
+from ismp.auth_roles import sync_role
 from ismp.auth_systems import authorized_systems_from_claims, clean_system_names
 from ismp.models import SsoSession, UserProfile
 
@@ -118,8 +119,8 @@ def _userinfo_claims(session):
 
     The stored access token is the only credential used, it is sent to Auth and
     never logged. Auth's access tokens are opaque, so every question about the
-    person behind one -- which systems they may open, what name and photo to
-    show -- can only be answered by this call.
+    person behind one -- which systems they may open, what name, photo and
+    role to show -- can only be answered by this call.
     """
 
     try:
@@ -204,7 +205,7 @@ def identity_sync_due(session):
 
 
 def sync_identity(session, force=False):
-    """Copy the name and photo Auth holds now onto the ISMP profile.
+    """Copy the name, photo and role Auth holds now onto the ISMP profile.
 
     A session asks Auth at most once per ``IDENTITY_SYNC_SECONDS``, so every
     read of the profile may call this without one userinfo call per request.
@@ -228,6 +229,10 @@ def sync_identity(session, force=False):
             changed = auth_identity.apply_identity(
                 session.user, profile, claims
             )
+            # Auth owns the role too, so a renewal picks up a grant or a
+            # removal without waiting for the next sign-in.
+            if sync_role(profile, claims):
+                changed.append("role")
 
     now = timezone.now()
     SsoSession.objects.filter(pk=session.pk).update(profile_synced_at=now)
@@ -450,8 +455,8 @@ def renew_session(session):
             setattr(session, field, value)
 
     # Every renewal looks, whatever the window says: a token renewal is one of
-    # the two moments the name and photo are contracted to be copied, and it
-    # happens far less often than the five-minute window would allow.
+    # the two moments the name, photo and role are contracted to be copied, and
+    # it happens far less often than the five-minute window would allow.
     sync_identity(session, force=True)
     return True
 

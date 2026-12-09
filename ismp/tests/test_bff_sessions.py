@@ -110,6 +110,42 @@ class SessionExchangeTests(APITestCase):
 
     @patch("ismp.sso_exchange.requests.get")
     @patch("ismp.sso_exchange.requests.post")
+    def test_the_exchange_takes_the_role_from_the_claims(
+        self, mock_post, mock_get
+    ):
+        """Signing in through the browser stores the job Auth granted."""
+        mock_post.return_value = _response(200, _tokens())
+        mock_get.return_value = _response(
+            200, _claims(roles=["ismp.staff", "ismp.department_head"])
+        )
+
+        self.client.post(self.url, self.body, format="json")
+
+        self.assertEqual(
+            UserProfile.objects.get(user__email=EMAIL).role, "Department Head"
+        )
+
+    @patch("ismp.sso_exchange.requests.get")
+    @patch("ismp.sso_exchange.requests.post")
+    def test_a_second_sign_in_drops_a_role_auth_no_longer_sends(
+        self, mock_post, mock_get
+    ):
+        mock_post.return_value = _response(200, _tokens())
+        mock_get.return_value = _response(
+            200, _claims(roles=["ismp.administrator"])
+        )
+        self.client.post(self.url, self.body, format="json")
+        self.assertEqual(
+            UserProfile.objects.get(user__email=EMAIL).role, "Administrator"
+        )
+
+        mock_get.return_value = _response(200, _claims())
+        self.client.post(self.url, self.body, format="json")
+
+        self.assertEqual(UserProfile.objects.get(user__email=EMAIL).role, "Staff")
+
+    @patch("ismp.sso_exchange.requests.get")
+    @patch("ismp.sso_exchange.requests.post")
     def test_the_exchange_reports_the_systems_the_account_may_open(
         self, mock_post, mock_get
     ):
@@ -582,6 +618,33 @@ class IdentityFromAuthTests(APITestCase):
             profile.avatar, "https://auth.example.test/media/avatars/2.png?v=2"
         )
         self.assertIsNotNone(SsoSession.objects.get().profile_synced_at)
+
+    @patch("ismp.bff.requests.get")
+    @patch("ismp.bff.requests.post")
+    def test_renewal_copies_the_role_and_a_removed_role_drops_to_staff(
+        self, mock_post, mock_get
+    ):
+        """A renewal looks at the role too, not only at the name and photo."""
+        session = self._sign_in(access_expires_in=10)
+        mock_post.return_value = _response(
+            200, {"access_token": "access-2", "expires_in": 7200}
+        )
+        mock_get.side_effect = [
+            _response(200, _claims(roles=["ismp.staff", "ismp.administrator"])),
+            _response(200, _claims(roles=[])),
+        ]
+
+        self.assertTrue(bff.renew_session(session))
+        self.assertEqual(self._profile().role, "Administrator")
+
+        # The next renewal finds the role gone from Auth.
+        SsoSession.objects.filter(pk=session.pk).update(
+            access_expires_at=timezone.now() + timedelta(seconds=10)
+        )
+        session.refresh_from_db()
+        self.assertTrue(bff.renew_session(session))
+
+        self.assertEqual(self._profile().role, "Staff")
 
 
 @override_settings(
