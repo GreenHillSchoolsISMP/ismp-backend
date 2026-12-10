@@ -55,6 +55,11 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp.executive_report import (
+    build_report,
+    compare_campuses,
+    parse_period,
+)
 from ismp.models import (
     Campus,
     Incident,
@@ -789,3 +794,38 @@ class WorkOrderListView(EidView, ListAPIView):
                 status=WorkOrder.STATUS_COMPLETED
             )
         return qs.order_by("-created_at", "-id")
+
+
+class ExecutiveReportEidView(EidView, APIView):
+    """Whole-school executive report: the same figures an administrator sees."""
+
+    @extend_schema(
+        tags=["Executive Reports"],
+        summary="Consolidated executive performance report (EID)",
+        description=(
+            "All campuses, no department restriction. Use the optional from "
+            "and to dates (YYYY-MM-DD) to limit the period."
+        ),
+        parameters=[
+            OpenApiParameter("from", OpenApiTypes.DATE, required=False),
+            OpenApiParameter("to", OpenApiTypes.DATE, required=False),
+        ],
+        responses=OpenApiTypes.OBJECT,
+    )
+    def get(self, request):
+        start, end, errors = parse_period(request.query_params)
+        if errors:
+            return Response(errors, status=400)
+        blocks, totals = build_report(start, end, None)
+        return Response(
+            {
+                "report": "Consolidated Executive Performance Report",
+                "period": {
+                    "from": start.isoformat() if start else None,
+                    "to": end.isoformat() if end else None,
+                },
+                "campuses": blocks,
+                "totals": totals,
+                "comparison": compare_campuses(blocks),
+            }
+        )
