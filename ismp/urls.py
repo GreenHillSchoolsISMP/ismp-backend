@@ -736,6 +736,11 @@ urlpatterns = [
         name="certificate-detail",
     ),
     path(
+        "operations/executive-report/",
+        eid_api.ExecutiveReportEidView.as_view(),
+        name="eid-executive-report",
+    ),
+    path(
         "certificates/<str:certificate_no>/work-done/",
         CertificateWorkDoneView.as_view(),
         name="certificate-work-done",
