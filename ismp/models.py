@@ -805,6 +805,10 @@ class ServiceRequest(models.Model):
     sla_remaining_seconds = models.PositiveIntegerField(null=True, blank=True)
     sla_paused_seconds = models.PositiveIntegerField(default=0)
 
+    # When the request last became unpicked: no assignee, or not accepted.
+    unpicked_since = models.DateTimeField(null=True, blank=True)
+    unpicked_episode = models.PositiveIntegerField(default=1)
+
     class Meta:
         indexes = [
         models.Index(fields=["campus", "department", "status"], name="req_scope_status_idx"),
@@ -821,10 +825,55 @@ class ServiceRequest(models.Model):
             else:
                 self.ticketNumber = generate_request_number()
 
+        if (
+            self._state.adding
+            and self.ticket_type == "SERVICE"
+            and self.unpicked_since is None
+            and self.status not in {"RESOLVED", "CLOSED"}
+            and (self.assigned_to_id is None or self.accepted_at is None)
+        ):
+            self.unpicked_since = timezone.now()
         super().save(*args, **kwargs)
 
     def __str__(self):
         return self.ticketNumber
+
+
+class ServiceRequestEscalation(models.Model):
+    """A service request nobody picked up in time, raised to the supervisors.
+
+    One row per unpicked spell: if the request is unassigned again later,
+    its unpicked_episode goes up and it can escalate once more.
+    """
+
+    service_request = models.ForeignKey(
+        ServiceRequest,
+        on_delete=models.CASCADE,
+        related_name="escalations",
+    )
+    unpicked_episode = models.PositiveIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    notifications_sent_at = models.DateTimeField(null=True, blank=True)
+    acknowledged_at = models.DateTimeField(null=True, blank=True)
+    acknowledged_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="acknowledged_service_escalations",
+        null=True,
+        blank=True,
+    )
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["service_request", "unpicked_episode"],
+                name="unique_service_escalation_per_unpicked_episode",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.service_request} unpicked #{self.unpicked_episode}"
 
 
 def service_request_attachment_upload_to(instance, filename):
@@ -1776,6 +1825,13 @@ class Notification(models.Model):
         null=True,
         blank=True,
     )
+    service_escalation = models.ForeignKey(
+        "ServiceRequestEscalation",
+        on_delete=models.CASCADE,
+        related_name="notifications",
+        null=True,
+        blank=True,
+    )
     kind = models.CharField(
         max_length=20,
         choices=KIND_CHOICES,
@@ -1796,7 +1852,12 @@ class Notification(models.Model):
                 fields=["sla_escalation", "user"],
                 condition=models.Q(sla_escalation__isnull=False),
                 name="unique_sla_notification_per_user",
-            )
+            ),
+            models.UniqueConstraint(
+                fields=["service_escalation", "user"],
+                condition=models.Q(service_escalation__isnull=False),
+                name="unique_service_escalation_notification_per_user",
+            ),
         ]
 
     def __str__(self):

@@ -14,6 +14,7 @@ from ismp.campus_queue import (
     ROLE_SUPERVISOR,
 )
 from ismp.escalation_email import send_escalation_email
+from ismp.service_escalations import check_service_escalations
 from ismp.models import (
     Incident,
     IncidentSlaEscalation,
@@ -213,6 +214,21 @@ class Command(BaseCommand):
     )
 
     def handle(self, *args, **options):
+        self.handle_incidents()
+        # Service requests run after incidents and can never stop them.
+        try:
+            counts = check_service_escalations()
+            self.stdout.write(
+                "Service escalation check complete: "
+                + ", ".join(f"{key}={value}" for key, value in counts.items())
+            )
+        except Exception:
+            logger.exception("Service escalation check failed; will retry.")
+            self.stderr.write(
+                self.style.ERROR("Service escalation check failed; will retry.")
+            )
+
+    def handle_incidents(self):
         now = timezone.now()
         windows = at_risk_windows()
         waits = escalation_waits()

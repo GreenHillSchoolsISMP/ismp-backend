@@ -3,6 +3,7 @@ from django.urls import path
 
 from ismp import eid_api
 from ismp import schools
+from ismp import service_escalation_api
 from ismp.audit_log_api import (
     AuditLogActionsView,
     AuditLogActorsView,
@@ -672,6 +673,16 @@ urlpatterns = [
         "technician/sla-escalations/",
         SlaEscalationQueueView.as_view(),
         name="sla-escalation-queue",
+    ),
+    path(
+        "technician/sla-escalations/service-requests/",
+        service_escalation_api.ServiceEscalationQueueView.as_view(),
+        name="service-escalation-list",
+    ),
+    path(
+        "technician/sla-escalations/service-requests/<int:pk>/acknowledge/",
+        service_escalation_api.ServiceEscalationAcknowledgeView.as_view(),
+        name="service-escalation-acknowledge",
     ),
      path(
         "technician/availability/",

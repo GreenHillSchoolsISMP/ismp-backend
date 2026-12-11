@@ -493,6 +493,11 @@ class ReassignTicketView(ReassignTicketBaseView):
                         if kind == KIND_INCIDENT
                         else {}
                     ),
+                    **(
+                        {"unpicked_since": now, "unpicked_episode": F("unpicked_episode") + 1}
+                        if kind != KIND_INCIDENT
+                        else {}
+                    ),
                     **{UPDATED_FIELD[kind]: now},
                 )
             )
@@ -606,8 +611,6 @@ class SelfAssignTicketView(TicketAssignmentBaseView):
                             "unpicked_since": None,
                             "unpicked_episode": F("unpicked_episode") + 1,
                         }
-                        if kind == KIND_INCIDENT
-                        else {}
                     ),
                     **{UPDATED_FIELD[kind]: now},
                 )
@@ -719,8 +722,6 @@ class AcceptTicketView(TicketAssignmentBaseView):
                             "unpicked_since": None,
                             "unpicked_episode": F("unpicked_episode") + 1,
                         }
-                        if kind == KIND_INCIDENT
-                        else {}
                     ),
                     **{UPDATED_FIELD[kind]: now},
                 )
