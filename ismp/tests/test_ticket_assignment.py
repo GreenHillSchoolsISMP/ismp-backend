@@ -369,8 +369,11 @@ class TicketAssignmentTests(APITestCase):
                         action=TicketAuditEntry.ACTION_STATUS_CHANGED,
                     ).exists()
                 )
+                # The requester is only told when the status changes.
                 self.assertFalse(
-                    Notification.objects.filter(ticket_number=number).exists()
+                    Notification.objects.filter(
+                        ticket_number=number, user=self.requester
+                    ).exists()
                 )
 
     def test_cannot_accept_a_ticket_that_is_not_assigned_to_you(self):
@@ -445,13 +448,7 @@ class TicketAssignmentTests(APITestCase):
 
     def test_only_roles_that_work_tickets_can_assign_or_accept(self):
         incident = self.make_incident()
-        head = make_user(
-            "head",
-            "Department Head",
-            self.campus,
-            self.department,
-        )
-        for user in (self.requester, head, None):
+        for user in (self.requester, None):
             self.client.force_authenticate(user)
             for action in (self.assign, self.accept):
                 with self.subTest(user=user, action=action.__name__):

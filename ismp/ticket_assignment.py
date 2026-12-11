@@ -50,7 +50,12 @@ from ismp.ticket_status import (
 )
 
 # Who can claim an unassigned ticket or accept one that was assigned to them.
-ASSIGN_ROLES = {ROLE_OFFICER, ROLE_SUPERVISOR, ROLE_ADMINISTRATOR}
+ASSIGN_ROLES = {
+    ROLE_OFFICER,
+    ROLE_SUPERVISOR,
+    ROLE_DEPARTMENT_HEAD,
+    ROLE_ADMINISTRATOR,
+}
 
 # Statuses that nobody can claim or accept a ticket in.
 UNASSIGNABLE_STATUSES = {
@@ -102,8 +107,8 @@ MAX_REASSIGNMENT_REASON_LENGTH = 2000
 
 class CanAssignTickets(BasePermission):
     message = (
-        "Only an Action Officer, Department Supervisor or "
-        "Administrator can assign or accept tickets."
+        "Only an Action Officer, Department Supervisor, Department Head "
+        "or Administrator can assign or accept tickets."
     )
 
     def has_permission(self, request, view):
@@ -555,7 +560,7 @@ class ReassignTicketView(ReassignTicketBaseView):
 class SelfAssignTicketView(TicketAssignmentBaseView):
     @extend_schema(
         tags=["Tickets"],
-        summary="Assign an unassigned ticket to me (Action Officer)",
+        summary="Pick up an unassigned or automatically tagged ticket",
         request=None,
         responses={
             200: OpenApiTypes.OBJECT,

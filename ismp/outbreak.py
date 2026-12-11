@@ -12,6 +12,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from ismp.tiers import notify_new_ticket
 from ismp.audit import record_status_history_started, record_ticket_created
 from ismp.auto_assignment import auto_assign
 from ismp.models import Campus, Incident, OutbreakAlert, Subcategory
@@ -84,6 +85,7 @@ def _create_system_ticket(target, campus, title, description, cases):
         reason="Created automatically by the gastroenteritis rule",
     )
     auto_assign(KIND_INCIDENT, incident)
+    notify_new_ticket(KIND_INCIDENT, incident)
     return incident
 
 

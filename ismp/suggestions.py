@@ -1,5 +1,6 @@
 """Helpers for the suggested-resolver list on unassigned tickets."""
 
+from ismp.tiers import tier_user_ids
 from ismp.campus_queue import ROLE_OFFICER
 from ismp.models import (
     Incident,
@@ -67,23 +68,16 @@ def suggested_user_ids(ticket):
 def close_suggestions(
     ticket, picker, number, title, was_tagged=False, skip_user_ids=()
 ):
-    """Clear the suggestions and tell the rest of the team it was picked up.
+    """Clear the suggestions and tell every tier it was picked up.
 
-    The team is everyone the ticket was suggested for, plus every active
-    officer of the ticket's campus and department when it had only been
-    tagged to one officer (``was_tagged``). The picker is never notified, and
+    The team is everyone the ticket was suggested for plus all three tiers:
+    the active officers and supervisors of the ticket's campus and
+    department, and the department head. The picker is never notified, and
     neither is anyone in ``skip_user_ids`` (they get their own notice).
+    ``was_tagged`` is kept so existing callers keep working.
     """
     recipients = set(suggested_user_ids(ticket))
-    if was_tagged:
-        recipients |= set(
-            UserProfile.objects.filter(
-                role=ROLE_OFFICER,
-                campus_id=ticket.campus_id,
-                department_id=ticket.department_id,
-                user__is_active=True,
-            ).values_list("user_id", flat=True)
-        )
+    recipients |= tier_user_ids(ticket)
     recipients.discard(picker.pk)
     recipients.difference_update(skip_user_ids)
     clear_suggested(ticket)

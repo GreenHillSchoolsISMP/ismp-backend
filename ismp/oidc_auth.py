@@ -19,7 +19,7 @@ from rest_framework.authentication import CSRFCheck
 from rest_framework.permissions import BasePermission, IsAdminUser
 
 from ismp import auth_identity, bff
-from ismp.auth_roles import role_from_claims, sync_role
+from ismp.auth_roles import role_from_claims, sync_placement, sync_role
 from ismp.auth_systems import DEFAULT_ISMP_SYSTEM_NAMES, ismp_system_names
 from ismp.bff import AUTH_ISSUER
 from ismp.models import UserProfile
@@ -261,6 +261,7 @@ def _link_auth_subject(claims, email, subject):
 
     if not user.is_active:
         raise exceptions.AuthenticationFailed("Account is inactive.")
+    sync_placement(profile, claims)
     return user
 
 

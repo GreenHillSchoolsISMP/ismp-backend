@@ -27,6 +27,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp.tiers import notify_new_ticket
 from ismp.accounts import (
     create_ticket_notification,
     current_user,
@@ -963,6 +964,7 @@ class IncidentSubmissionView(APIView):
             consent_at=timezone.now() if consent_given else None,
         )
         auto_assign(KIND_INCIDENT, incident)
+        notify_new_ticket(KIND_INCIDENT, incident)
         try:
             check_outbreak(incident)
         except Exception:
@@ -1600,6 +1602,7 @@ def create_service(request):
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
     auto_assign(KIND_SERVICE, ticket)
+    notify_new_ticket(KIND_SERVICE, ticket)
     create_ticket_notification(
         user=user,
         ticket_number=ticket.ticketNumber,
