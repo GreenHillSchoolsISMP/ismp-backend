@@ -113,6 +113,11 @@ def return_unaccepted_tickets(user):
                     unpicked_episode=F("unpicked_episode") + 1,
                     sla_escalation_episode=F("sla_escalation_episode") + 1,
                 )
+            else:
+                update_fields.update(
+                    unpicked_since=now,
+                    unpicked_episode=F("unpicked_episode") + 1,
+                )
             updated = (
                 model_for(kind)
                 .objects.filter(

@@ -413,3 +413,9 @@ EID_API_TOKENS = [
     for token in os.environ.get("EID_API_TOKENS", "").split(",")
     if token.strip()
 ]
+
+# Service requests nobody picks up within this many minutes are escalated
+# to the supervisors of their campus and department.
+SERVICE_UNPICKED_WAIT_MINUTES = int(
+    os.environ.get("SERVICE_UNPICKED_WAIT_MINUTES", "1440")
+)

@@ -382,6 +382,34 @@ class DepartmentFaqAdmin(admin.ModelAdmin):
 class ServiceRequestAdmin(admin.ModelAdmin):
     inlines = [ServiceRequestAttachmentInline]
 
+    def save_model(self, request, obj, form, change):
+        # Restart the unpicked clock the way claiming and accepting do, so
+        # an edit here cannot leave a stale or missing escalation clock.
+        previous = (
+            ServiceRequest.objects.filter(pk=obj.pk).first() if change else None
+        )
+        if previous is not None and obj.ticket_type == "SERVICE":
+            now = timezone.now()
+            closed = {"RESOLVED", "CLOSED"}
+            if obj.assigned_to_id != previous.assigned_to_id:
+                obj.accepted_at = None
+                obj.unpicked_since = now
+                obj.unpicked_episode = previous.unpicked_episode + 1
+            elif obj.accepted_at != previous.accepted_at:
+                obj.unpicked_since = None if obj.accepted_at is not None else now
+                obj.unpicked_episode = previous.unpicked_episode + 1
+            if obj.status != previous.status:
+                if obj.status in closed:
+                    obj.unpicked_since = None
+                elif previous.status in closed and (
+                    obj.assigned_to_id is None or obj.accepted_at is None
+                ):
+                    obj.unpicked_since = now
+                    obj.unpicked_episode = max(
+                        obj.unpicked_episode, previous.unpicked_episode + 1
+                    )
+        super().save_model(request, obj, form, change)
+
     list_display = (
         "ticketNumber",
         "ticket_type",

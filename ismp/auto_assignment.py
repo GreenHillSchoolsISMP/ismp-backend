@@ -317,8 +317,6 @@ def _tag_ticket(kind, ticket, model, officer, reason, pool, now):
                 "unpicked_since": now,
                 "unpicked_episode": F("unpicked_episode") + 1,
             }
-            if kind == KIND_INCIDENT
-            else {}
         ),
         **{UPDATED_FIELD[kind]: now},
     )
