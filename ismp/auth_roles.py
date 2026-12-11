@@ -181,3 +181,29 @@ def sync_role(profile, claims):
     profile.role = role
     profile.save(update_fields=["role"])
     return True
+
+
+def sync_placement(profile, claims):
+    """Copy the campus and department Auth sends onto a profile.
+
+    A field is only changed when Auth names exactly one and ISMP has a match,
+    so missing or multiple placements leave ISMP's value alone.
+    """
+    from ismp.models import Campus, Department
+
+    changed = []
+    for claim, field, model in (
+        ("campuses", "campus", Campus),
+        ("departments", "department", Department),
+    ):
+        names = claims.get(claim)
+        if not isinstance(names, list) or len(names) != 1:
+            continue
+        match = model.objects.filter(name__iexact=str(names[0]).strip()).first()
+        if match and getattr(profile, f"{field}_id") != match.pk:
+            setattr(profile, field, match)
+            changed.append(field)
+
+    if changed:
+        profile.save(update_fields=changed)
+    return bool(changed)

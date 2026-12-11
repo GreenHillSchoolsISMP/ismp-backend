@@ -26,6 +26,7 @@ from django.db import connection, transaction
 from django.utils import timezone
 
 from ismp import auth_identity
+from ismp.auth_roles import sync_placement
 from ismp.auth_roles import sync_role
 from ismp.auth_systems import authorized_systems_from_claims, clean_system_names
 from ismp.models import SsoSession, UserProfile
@@ -233,6 +234,8 @@ def sync_identity(session, force=False):
             # removal without waiting for the next sign-in.
             if sync_role(profile, claims):
                 changed.append("role")
+            if sync_placement(profile, claims):
+                changed.append("placement")
 
     now = timezone.now()
     SsoSession.objects.filter(pk=session.pk).update(profile_synced_at=now)
