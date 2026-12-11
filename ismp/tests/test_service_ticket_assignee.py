@@ -17,7 +17,7 @@ def world():
     campus = Campus.objects.create(name="International")
     officer = User.objects.create_user("proscovia", email="p@example.com", password="x")
     UserProfile.objects.create(
-        user=officer, role="Campus Action Officer", campus=campus, department=dept, full_name="Proscovia Nakato"
+        user=officer, role="Action Officer", campus=campus, department=dept, full_name="Proscovia Nakato"
     )
     requester = User.objects.create_user("belinda", email="b@example.com", password="x")
     other = User.objects.create_user("someone", email="s@example.com", password="x")

@@ -50,11 +50,11 @@ class TicketAssignmentTests(APITestCase):
         )
         cls.requester = make_user("requester", "Staff")
         cls.officer = make_user(
-            "officer", "Campus Action Officer", cls.campus, cls.department
+            "officer", "Action Officer", cls.campus, cls.department
         )
         cls.other_officer = make_user(
             "other.officer",
-            "Campus Action Officer",
+            "Action Officer",
             cls.campus,
             cls.department,
         )
@@ -506,25 +506,25 @@ class TicketReassignmentTests(APITestCase):
         )
         cls.technician = make_user(
             "reassign.technician",
-            "Campus Action Officer",
+            "Action Officer",
             cls.campus,
             cls.department,
         )
         cls.other_technician = make_user(
             "reassign.other",
-            "Campus Action Officer",
+            "Action Officer",
             cls.campus,
             cls.department,
         )
         cls.other_campus_technician = make_user(
             "reassign.other.campus",
-            "Campus Action Officer",
+            "Action Officer",
             cls.other_campus,
             cls.department,
         )
         cls.other_department_technician = make_user(
             "reassign.other.department",
-            "Campus Action Officer",
+            "Action Officer",
             cls.campus,
             cls.other_department,
         )
@@ -872,7 +872,7 @@ class TicketReassignmentTests(APITestCase):
         )
         inactive_technician = make_user(
             "reassign.inactive",
-            "Campus Action Officer",
+            "Action Officer",
             self.campus,
             self.department,
         )
@@ -977,7 +977,7 @@ class TicketReassignmentTests(APITestCase):
     def test_concurrent_assignment_change_prevents_stale_reassignment(self):
         third_technician = make_user(
             "reassign.third",
-            "Campus Action Officer",
+            "Action Officer",
             self.campus,
             self.department,
         )
@@ -1006,7 +1006,7 @@ class TicketReassignmentTests(APITestCase):
     def test_concurrent_status_change_to_ineligible_status_blocks_reassignment(self):
         third_technician = make_user(
             "reassign.status.race",
-            "Campus Action Officer",
+            "Action Officer",
             self.campus,
             self.department,
         )

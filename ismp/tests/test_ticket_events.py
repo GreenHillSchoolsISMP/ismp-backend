@@ -64,8 +64,8 @@ def world():
     w = W()
     w.department, w.campus, w.category, w.sub = department, campus, category, sub
     w.requester = person("requester", "Staff", campus, department)
-    w.officer = person("officer", "Campus Action Officer", campus, department)
-    w.other_officer = person("other.officer", "Campus Action Officer", campus, department)
+    w.officer = person("officer", "Action Officer", campus, department)
+    w.other_officer = person("other.officer", "Action Officer", campus, department)
     w.supervisor = person("supervisor", "Department Supervisor", campus, department)
     w.admin = person("admin", "Administrator")
     return w

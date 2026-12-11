@@ -74,7 +74,7 @@ class TicketPriorityChangeTests(APITestCase):
         cls.requester = make_user("priority.requester", "Staff")
         cls.officer = make_user(
             "priority.officer",
-            "Campus Action Officer",
+            "Action Officer",
             cls.campus,
             cls.department,
         )

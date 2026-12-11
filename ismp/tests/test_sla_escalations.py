@@ -89,7 +89,7 @@ class SlaEscalationTests(APITestCase):
         )
         cls.officer = make_user(
             "sla.officer",
-            "Campus Action Officer",
+            "Action Officer",
             cls.campus,
             cls.department,
         )
@@ -1122,7 +1122,7 @@ class SlaEscalationTests(APITestCase):
         now = timezone.now()
         suggested = make_user(
             "sla.suggested.resolver",
-            "Campus Action Officer",
+            "Action Officer",
             self.campus,
             self.department,
         )
@@ -1172,7 +1172,7 @@ class SlaEscalationTests(APITestCase):
         now = timezone.now()
         inactive_resolver = make_user(
             "sla.inactive.resolver",
-            "Campus Action Officer",
+            "Action Officer",
             self.campus,
             self.department,
         )

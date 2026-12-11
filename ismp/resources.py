@@ -14,7 +14,7 @@ can never widen it:
 * a Department Head sees and manages their own department on every campus,
 * a Department Supervisor sees and manages their own campus and department,
   but cannot retire a resource,
-* a Campus Action Officer sees their own campus and department and can only
+* an Action Officer sees their own campus and department and can only
   send a unit for repair or take it back,
 * every other role is refused.
 """

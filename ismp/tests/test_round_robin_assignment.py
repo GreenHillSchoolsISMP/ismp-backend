@@ -26,7 +26,7 @@ from ismp.ticket_status import KIND_INCIDENT, KIND_SERVICE
 _ticket_numbers = count(1)
 
 
-def make_officer(username, campus, department, *, role="Campus Action Officer"):
+def make_officer(username, campus, department, *, role="Action Officer"):
     user = get_user_model().objects.create_user(username=username)
     UserProfile.objects.create(
         user=user,

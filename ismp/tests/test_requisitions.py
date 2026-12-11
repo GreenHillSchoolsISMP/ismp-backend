@@ -25,7 +25,7 @@ from ismp.models import (
 
 User = get_user_model()
 
-OFFICER_ROLE = "Campus Action Officer"
+OFFICER_ROLE = "Action Officer"
 
 
 def make_user(username, role, campus=None, department=None):

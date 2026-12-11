@@ -42,10 +42,10 @@ class RequestLifecycleTests(APITestCase):
         cls.campus = Campus.objects.create(name="Kibuli")
         cls.requester = make_user("requester", "Staff")
         cls.officer = make_user(
-            "officer", "Campus Action Officer", cls.campus, cls.department
+            "officer", "Action Officer", cls.campus, cls.department
         )
         cls.outsider = make_user(
-            "outsider", "Campus Action Officer", cls.campus, cls.other_department
+            "outsider", "Action Officer", cls.campus, cls.other_department
         )
         cls.plain_staff = make_user("plain", "Staff")
 

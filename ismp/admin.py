@@ -635,7 +635,7 @@ class ResolverAvailabilityAdmin(admin.ModelAdmin):
     list_select_related = ("user",)
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
-        # Only Campus Action Officers can be given availability settings.
+        # Only Action Officers can be given availability settings.
         if db_field.name == "user":
          
             kwargs["queryset"] = get_user_model().objects.filter(
@@ -748,3 +748,13 @@ class ServiceCertificateAdmin(admin.ModelAdmin):
         from ismp.certificates import is_altered
 
         return is_altered(certificate)
+
+
+from ismp.models import School  # noqa: E402
+
+
+@admin.register(School)
+class SchoolAdmin(admin.ModelAdmin):
+    list_display = ("name", "campus", "is_active")
+    list_filter = ("campus", "is_active")
+    search_fields = ("name",)

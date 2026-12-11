@@ -50,7 +50,7 @@ class CanSetAvailability(CanAssignTickets):
     """Availability is for the officers in the auto-assignment rotation only,
     even though supervisors and administrators may also pick up tickets."""
 
-    message = "Only a Campus Action Officer can set availability."
+    message = "Only an Action Officer can set availability."
 
     def has_permission(self, request, view):
         scope = get_queue_scope(request.user)
@@ -157,10 +157,10 @@ class ResolverAvailabilityView(APIView):
 
     @extend_schema(
         tags=["Tickets"],
-        summary="Show my availability (Campus Action Officer)",
+        summary="Show my availability (Action Officer)",
         responses={
             200: OpenApiTypes.OBJECT,
-            403: OpenApiResponse(description="Not a Campus Action Officer."),
+            403: OpenApiResponse(description="Not an Action Officer."),
         },
     )
     def get(self, request):
@@ -168,12 +168,12 @@ class ResolverAvailabilityView(APIView):
 
     @extend_schema(
         tags=["Tickets"],
-        summary="Mark myself available or unavailable (Campus Action Officer)",
+        summary="Mark myself available or unavailable (Action Officer)",
         request=AvailabilityUpdateSerializer,
         responses={
             200: OpenApiTypes.OBJECT,
             400: OpenApiResponse(description="is_available is missing or invalid."),
-            403: OpenApiResponse(description="Not a Campus Action Officer."),
+            403: OpenApiResponse(description="Not an Action Officer."),
         },
     )
     def patch(self, request):

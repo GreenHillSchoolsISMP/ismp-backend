@@ -44,13 +44,37 @@ class RoleMappingTests(SimpleTestCase):
     def test_every_code_maps_to_a_real_role_choice(self):
         labels = {value for value, _label in UserProfile.ROLE_CHOICES}
         self.assertEqual(set(ROLE_BY_CODE), set(ROLE_ORDER))
-        self.assertEqual(len(ROLE_ORDER), 8)
+        self.assertEqual(len(ROLE_ORDER), 7)
         for code, label in ROLE_BY_CODE.items():
             self.assertIn(label, labels, code)
 
     def test_every_code_maps_to_its_label(self):
         for code, label in ROLE_BY_CODE.items():
             self.assertEqual(role_from_claims({"roles": [code]}), label, code)
+
+    def test_new_role_codes(self):
+        self.assertEqual(
+            role_from_claims({"roles": ["ismp.action_officer"]}), "Action Officer"
+        )
+        self.assertEqual(
+            role_from_claims({"roles": ["ismp.public_reporter"]}), "Public Reporter"
+        )
+
+    def test_retired_officer_names_still_work(self):
+        for value in (
+            "ismp.campus_action_officer",
+            "Campus Action Officer",
+            "campus action officer",
+        ):
+            self.assertEqual(
+                role_from_claims({"roles": [value]}), "Action Officer", value
+            )
+
+    def test_retired_student_and_parent_names_become_public_reporter(self):
+        for value in ("ismp.student", "ismp.parent", "Student", "Parent"):
+            self.assertEqual(
+                role_from_claims({"roles": [value]}), "Public Reporter", value
+            )
 
     def test_nothing_usable_means_staff(self):
         for claims in (
@@ -77,7 +101,7 @@ class RoleMappingTests(SimpleTestCase):
         self.assertEqual(role_from_claims({"roles": ["Staff"]}), "Staff")
         self.assertEqual(
             role_from_claims({"roles": ["campus action officer"]}),
-            "Campus Action Officer",
+            "Action Officer",
         )
 
     def test_the_old_system_name_prefix_is_still_understood(self):
@@ -190,7 +214,7 @@ class SignInRoleSyncTests(TestCase):
     def test_a_new_profile_takes_the_label_from_the_claim(self):
         user = self._sign_in(roles=["ismp.campus_action_officer"])
 
-        self.assertEqual(user.profile.role, "Campus Action Officer")
+        self.assertEqual(user.profile.role, "Action Officer")
 
     def test_the_role_follows_the_claim_on_a_later_sign_in(self):
         user = self._sign_in(roles=["ismp.teacher"])

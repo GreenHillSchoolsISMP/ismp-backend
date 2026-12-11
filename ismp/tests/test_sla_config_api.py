@@ -204,7 +204,7 @@ class AuthRoleAccessTests(APITestCase):
             (
                 "Staff",
                 "Teacher",
-                "Campus Action Officer",
+                "Action Officer",
                 "Department Supervisor",
                 "Department Head",
             )

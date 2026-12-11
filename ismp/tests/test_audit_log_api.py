@@ -60,7 +60,7 @@ class AuditLogApiTests(APITestCase):
             "log.admin", "Administrator", "Ada Admin", is_staff=True
         )
         cls.officer = make_user(
-            "log.officer", "Campus Action Officer", "Olu Officer"
+            "log.officer", "Action Officer", "Olu Officer"
         )
         cls.staff = make_user("log.staff", "Staff", "Sam Staff")
 
@@ -129,7 +129,7 @@ class AuditLogApiTests(APITestCase):
         self.assertEqual(row["reason"], "Urgent")
         self.assertEqual(row["actor_id"], self.officer.pk)
         self.assertEqual(row["actor_name"], "Olu Officer")
-        self.assertEqual(row["actor_role"], "Campus Action Officer")
+        self.assertEqual(row["actor_role"], "Action Officer")
         self.assertIsNotNone(row["created_at"])
 
     def test_filter_by_ticket(self):
@@ -253,7 +253,7 @@ class AuditLogApiTests(APITestCase):
                 {
                     "id": self.officer.pk,
                     "name": "Olu Officer",
-                    "role": "Campus Action Officer",
+                    "role": "Action Officer",
                 },
             ],
         )

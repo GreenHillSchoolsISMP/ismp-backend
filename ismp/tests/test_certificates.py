@@ -81,9 +81,9 @@ def world():
             "department": facilities,
             "campus": campus,
             "other_campus": other_campus,
-            "officer": person("ada.officer", "Campus Action Officer"),
+            "officer": person("ada.officer", "Action Officer"),
             "other_officer": person(
-                "bole.officer", "Campus Action Officer", campus_obj=other_campus
+                "bole.officer", "Action Officer", campus_obj=other_campus
             ),
             "supervisor": person("sue.supervisor", "Department Supervisor"),
             "head": person("hank.head", "Department Head"),
@@ -415,7 +415,7 @@ def test_the_officer_signs_then_the_supervisor_and_head(world):
     # The typed text is only what is drawn; the name is the real account name.
     assert officer_signature.signed_name == "Ada Officer"
     assert officer_signature.typed_name == "A. Officer"
-    assert officer_signature.signer_role == "Campus Action Officer"
+    assert officer_signature.signer_role == "Action Officer"
     assert officer_signature.method == CertificateSignature.METHOD_TYPED
     assert Notification.objects.filter(
         user=world.supervisor, ticket_number="REQ-CC-0001"
@@ -494,7 +494,7 @@ def test_the_payload_names_the_signer_and_the_role_they_really_hold(world):
     )
     assert officer["signer_name"] == "Ada Officer"
     assert officer["typed_text"] == "A. Officer"
-    assert officer["signed_as"] == "Campus Action Officer"
+    assert officer["signed_as"] == "Action Officer"
     assert supervisor["signer_name"] == "Ann Admin"
     assert supervisor["signed_as"] == "Administrator"
     assert supervisor["on_behalf_of"] == "Department Supervisor"
@@ -706,7 +706,7 @@ def test_a_ticket_from_another_department_is_not_readable(world):
     other = User.objects.create_user(username="outsider", password="test-password")
     UserProfile.objects.create(
         user=other,
-        role="Campus Action Officer",
+        role="Action Officer",
         campus=world.campus,
         department=Department.objects.create(name="Catering"),
     )

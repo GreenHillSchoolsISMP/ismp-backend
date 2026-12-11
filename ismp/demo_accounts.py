@@ -15,7 +15,7 @@ FALLBACK_USERS = (
     ("demo.admin", "Demo Administrator", "Administrator", False),
     ("demo.head", "Demo Department Head", "Department Head", True),
     ("demo.supervisor", "Demo Department Supervisor", "Department Supervisor", True),
-    ("demo.officer", "Demo Campus Action Officer", "Campus Action Officer", True),
+    ("demo.officer", "Demo Action Officer", "Action Officer", True),
     ("demo.staff", "Demo Staff Member", "Staff", True),
 )
 
@@ -23,11 +23,10 @@ FALLBACK_USERS = (
 PLACED_ROLES = {
     "Department Head",
     "Department Supervisor",
-    "Campus Action Officer",
+    "Action Officer",
     "Staff",
     "Teacher",
-    "Student",
-    "Parent",
+    "Public Reporter",
 }
 
 

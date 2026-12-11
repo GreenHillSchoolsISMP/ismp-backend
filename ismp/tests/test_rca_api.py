@@ -126,7 +126,7 @@ def test_unauthenticated_user_cannot_use_rca_endpoints(world):
     assert response.status_code in (401, 403)
 
 
-@pytest.mark.parametrize("role", ["Staff", "Teacher", "Student", "Parent"])
+@pytest.mark.parametrize("role", ["Staff", "Teacher", "Public Reporter"])
 def test_roles_without_queue_access_are_refused(world, role):
     user = make_user(role, world.campus_a, world.ict.department)
 
@@ -137,7 +137,7 @@ def test_roles_without_queue_access_are_refused(world, role):
 
 def test_officer_can_read_but_not_write(world):
     officer = make_user(
-        "Campus Action Officer", world.campus_a, world.ict.department
+        "Action Officer", world.campus_a, world.ict.department
     )
     rca = make_rca(world.incident)
     client = client_for(officer)
@@ -413,7 +413,7 @@ def test_submitted_or_signed_off_rca_cannot_be_submitted(world, status):
 
 def test_officer_cannot_submit(world):
     officer = make_user(
-        "Campus Action Officer", world.campus_a, world.ict.department
+        "Action Officer", world.campus_a, world.ict.department
     )
     rca = make_complete_rca(world.incident)
 
@@ -491,7 +491,7 @@ def test_sign_off_comment_is_optional(world):
 
 @pytest.mark.parametrize(
     "role",
-    ["Campus Action Officer", "Department Supervisor", "Department Head"],
+    ["Action Officer", "Department Supervisor", "Department Head"],
 )
 def test_only_an_administrator_can_sign_off(world, role):
     user = make_user(role, world.campus_a, world.ict.department)
@@ -629,7 +629,7 @@ def test_administrator_returns_a_submitted_rca(world):
 
 @pytest.mark.parametrize(
     "role",
-    ["Campus Action Officer", "Department Supervisor", "Department Head"],
+    ["Action Officer", "Department Supervisor", "Department Head"],
 )
 def test_only_an_administrator_can_return(world, role):
     user = make_user(role, world.campus_a, world.ict.department)

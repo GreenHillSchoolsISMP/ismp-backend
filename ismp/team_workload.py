@@ -1,4 +1,4 @@
-"""Team workload: every Campus Action Officer and what is on their desk.
+"""Team workload: every Action Officer and what is on their desk.
 
 GET team-workload/
     One row per officer with their open tickets, tickets still waiting to be

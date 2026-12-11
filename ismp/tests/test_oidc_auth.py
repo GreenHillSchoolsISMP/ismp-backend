@@ -187,7 +187,7 @@ class EnforcedIdentityTests(TestCase):
         profile = UserProfile.objects.create(
             user=user,
             full_name="ISMP Name",
-            role="Campus Action Officer",
+            role="Action Officer",
             campus=campus,
             department=department,
         )

@@ -59,7 +59,7 @@ def world():
     category = ServiceCategory.objects.create(name="Support")
     officer = User.objects.create_user("proscovia", email="proscovia@example.com", password="pass12345")
     UserProfile.objects.create(
-        user=officer, role="Campus Action Officer", campus=campus, department=ict,
+        user=officer, role="Action Officer", campus=campus, department=ict,
         full_name="Proscovia Nakato", phone="+256700111222",
     )
     requester = User.objects.create_user("belinda", email="belinda@example.com", password="pass12345")

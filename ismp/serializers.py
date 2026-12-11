@@ -7,6 +7,7 @@ from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from ismp.schools import school_errors
 from ismp.audit import record_status_history_started, record_ticket_created
 from ismp.booking_availability import STATUS_TAKEN, check_availability
 from ismp.filevalidation import (
@@ -395,6 +396,11 @@ class IncidentSerializer(serializers.ModelSerializer):
         source="campus.name",
         read_only=True,
     )
+    school_name = serializers.CharField(
+        source="school.name",
+        read_only=True,
+        allow_null=True,
+    )
     attachments = serializers.ListField(
         child=serializers.FileField(allow_empty_file=False),
         required=False,
@@ -423,6 +429,8 @@ class IncidentSerializer(serializers.ModelSerializer):
             "subcategory_name",
             "campus",
             "campus_name",
+            "school",
+            "school_name",
             "reporter_name",
             "reporter_email",
             "reporter_phone",
@@ -528,6 +536,12 @@ class IncidentSerializer(serializers.ModelSerializer):
         return data
 
     def validate(self, attrs):
+        if "school" in attrs or "campus" in attrs:
+            _campus = attrs.get("campus", getattr(self.instance, "campus", None))
+            _school = attrs.get("school", getattr(self.instance, "school", None))
+            _school_errors = school_errors(_campus, _school)
+            if _school_errors:
+                raise serializers.ValidationError(_school_errors)
         # An anonymous report keeps no contact details, even if the
         # client sent some by mistake.
                 # Honeypot: real people never see this field, bots fill it in.
@@ -689,6 +703,11 @@ class TicketSerializer(serializers.ModelSerializer):
         read_only=True,
         allow_null=True,
     )
+    school_name = serializers.CharField(
+        source="school.name",
+        read_only=True,
+        allow_null=True,
+    )
     department = serializers.PrimaryKeyRelatedField(
         queryset=Department.objects.all(),
         required=False,
@@ -722,6 +741,8 @@ class TicketSerializer(serializers.ModelSerializer):
             "department",
             "campus",
             "campus_name",
+            "school",
+            "school_name",
             "required_by",
             "category",
             "description",
@@ -888,6 +909,12 @@ class TicketSerializer(serializers.ModelSerializer):
         return ticket
 
     def validate(self, attrs):
+        if "school" in attrs or "campus" in attrs:
+            _campus = attrs.get("campus", getattr(self.instance, "campus", None))
+            _school = attrs.get("school", getattr(self.instance, "school", None))
+            _school_errors = school_errors(_campus, _school)
+            if _school_errors:
+                raise serializers.ValidationError(_school_errors)
         if self.context.get("ticket_type") != "SERVICE":
             return attrs
 

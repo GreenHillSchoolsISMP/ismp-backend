@@ -2,7 +2,7 @@
 
 Runs right after a ticket is saved, once DH-02 routing has settled its
 campus. Tickets are handled per campus and per department, so the pool is
-the active Campus Action Officers whose profile has the ticket's campus and
+the active Action Officers whose profile has the ticket's campus and
 department (set by the authentication team).
 
 Within the pool, officers who marked themselves unavailable, and officers at
@@ -42,7 +42,7 @@ from ismp.ticket_status import KIND_INCIDENT, KIND_SERVICE, UPDATED_FIELD
 logger = logging.getLogger(__name__)
 
 NO_RESOLVER_REASON = (
-    "No active Campus Action Officer is set for this campus and department. "
+    "No active Action Officer is set for this campus and department. "
     "The ticket stays in the department queue."
 )
 

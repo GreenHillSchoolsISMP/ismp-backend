@@ -1,4 +1,4 @@
-"""Ticket status updates for Campus Action Officers (CA-03).
+"""Ticket status updates for Action Officers (CA-03).
 
 PATCH technician/tickets/<ticket_number>/status/ moves an incident or service
 request to In Progress, Pending Parts or Resolved. Like the queue (CA-01), it
@@ -78,7 +78,7 @@ MAX_SUMMARY_LENGTH = 2000
 
 class CanUpdateTicketStatus(BasePermission):
     message = (
-        "Only a Campus Action Officer, Department Supervisor or "
+        "Only an Action Officer, Department Supervisor or "
         "Administrator can update ticket status."
     )
 
@@ -385,14 +385,14 @@ class TicketStatusUpdateView(APIView):
 
     @extend_schema(
         tags=["Tickets"],
-        summary="Update a ticket's status (Campus Action Officer)",
+        summary="Update a ticket's status (Action Officer)",
         request=TicketStatusUpdateSerializer,
         responses={
             200: OpenApiTypes.OBJECT,
             400: OpenApiResponse(
                 description="Invalid status, or resolution summary missing."
             ),
-            403: OpenApiResponse(description="Not a Campus Action Officer."),
+            403: OpenApiResponse(description="Not an Action Officer."),
             404: OpenApiResponse(
                 description=(
                     "No such ticket in the officer's campus and department."

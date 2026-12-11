@@ -21,7 +21,7 @@ from ismp.models import (
 from ismp.ticket_status import KIND_INCIDENT, KIND_SERVICE
 
 User = get_user_model()
-OFFICER = "Campus Action Officer"
+OFFICER = "Action Officer"
 _numbers = itertools.count(1)
 
 
@@ -230,7 +230,7 @@ class AutoAssignmentTests(APITestCase):
             auto_assign(KIND_INCIDENT, incident), self.second_officer
         )
 
-    def test_only_campus_action_officers_are_tagged(self):
+    def test_only_action_officers_are_tagged(self):
         make_user(
             "supervisor", "Department Supervisor", self.campus, self.department
         )

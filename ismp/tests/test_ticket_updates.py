@@ -98,7 +98,7 @@ def updates_url(number):
     return reverse("ticket-updates", args=[number])
 
 
-def make_officer(data, username, role="Campus Action Officer"):
+def make_officer(data, username, role="Action Officer"):
     user = get_user_model().objects.create_user(username=username)
     UserProfile.objects.create(
         user=user,
@@ -354,7 +354,7 @@ def test_current_officer_can_read_and_send_messages_for_both_ticket_kinds(
 @pytest.mark.parametrize(
     "role",
     (
-        "Campus Action Officer",
+        "Action Officer",
         "Department Supervisor",
         "Department Head",
         "Administrator",
@@ -753,7 +753,7 @@ def test_status_endpoint_records_explicit_hold_reason(ticket_updates_data):
     )
     UserProfile.objects.create(
         user=officer,
-        role="Campus Action Officer",
+        role="Action Officer",
         department=data["department"],
         campus=data["campus"],
     )
@@ -797,7 +797,7 @@ def test_status_endpoint_rejects_hold_reason_for_non_hold_status(
     )
     UserProfile.objects.create(
         user=officer,
-        role="Campus Action Officer",
+        role="Action Officer",
         department=data["department"],
         campus=data["campus"],
     )
@@ -867,7 +867,7 @@ def test_work_notes_remain_available_only_through_staff_endpoint(
     )
     UserProfile.objects.create(
         user=officer,
-        role="Campus Action Officer",
+        role="Action Officer",
         department=data["department"],
         campus=data["campus"],
     )

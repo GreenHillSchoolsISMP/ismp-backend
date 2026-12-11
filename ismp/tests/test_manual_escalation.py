@@ -42,11 +42,11 @@ class ManualEscalationTests(APITestCase):
             sla="24 hours",
         )
         cls.officer = make_user(
-            "esc.officer", "Campus Action Officer", cls.campus, cls.department
+            "esc.officer", "Action Officer", cls.campus, cls.department
         )
         cls.other_campus_officer = make_user(
             "esc.officer.other",
-            "Campus Action Officer",
+            "Action Officer",
             cls.other_campus,
             cls.department,
         )

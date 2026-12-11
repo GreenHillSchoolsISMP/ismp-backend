@@ -50,7 +50,7 @@ from ismp.ticket_state import (
 
 # --- Roles ------------------------------------------------------------------
 
-ROLE_OFFICER = "Campus Action Officer"
+ROLE_OFFICER = "Action Officer"
 ROLE_SUPERVISOR = "Department Supervisor"
 ROLE_DEPARTMENT_HEAD = "Department Head"
 ROLE_ADMINISTRATOR = "Administrator"
@@ -805,12 +805,12 @@ class CampusQueueView(APIView):
     @extend_schema(
         tags=["Tickets"],
         summary=(
-            "Campus department queue (Campus Action Officer / "
+            "Campus department queue (Action Officer / "
             "Field Technician)"
         ),
         description=(
             "Tickets for the signed-in officer's own campus and department. "
-            "Used by Level 2 (Campus Action Officer, also called Field "
+            "Used by Level 2 (Action Officer, also called Field "
             "Technician); supervisors, department heads and administrators "
             "use the same endpoint with wider scope."
         ),

@@ -53,7 +53,7 @@ def world():
         category=category,
         subcategory=subcategory,
         requester=make_user("Staff"),
-        officer=make_user("Campus Action Officer", campus, department),
+        officer=make_user("Action Officer", campus, department),
     )
 
 

@@ -60,7 +60,7 @@ def ticket_progress_data():
     UserProfile.objects.create(
         user=assignee,
         full_name="Alex Technician",
-        role="Campus Action Officer",
+        role="Action Officer",
     )
     incident = Incident.objects.create(
         requester=requester,
