@@ -45,7 +45,7 @@ def test_an_administrator_and_a_head_may_open_it(world):
 
 
 @pytest.mark.parametrize(
-    "role", ["Campus Action Officer", "Department Supervisor", "Staff", "Teacher"]
+    "role", ["Action Officer", "Department Supervisor", "Staff", "Teacher"]
 )
 def test_everyone_else_is_refused(world, role):
     assert listed(make_user(role, world.campus_a, world.ict), "open").status_code == 403
@@ -69,7 +69,7 @@ def test_an_unknown_metric_kind_or_period_is_refused(world):
 
 
 def test_open_lists_the_open_tickets_of_every_officer(world):
-    other = make_user("Campus Action Officer", world.campus_b, world.ict, name="Eve Entebbe")
+    other = make_user("Action Officer", world.campus_b, world.ict, name="Eve Entebbe")
     mine = incident(world, world.officer)
     theirs = request_(world, other)
     finish(incident(world, world.officer), 1)
@@ -173,7 +173,7 @@ def test_a_kind_can_be_asked_for_alone(world):
 
 
 def test_a_head_is_shown_only_their_own_departments_tickets(world):
-    facilities = make_user("Campus Action Officer", world.campus_a, world.facilities)
+    facilities = make_user("Action Officer", world.campus_a, world.facilities)
     mine = incident(world, world.officer)
     incident(world, facilities, department=world.facilities)
     my_unassigned = incident(world, None)
@@ -186,7 +186,7 @@ def test_a_head_is_shown_only_their_own_departments_tickets(world):
 
 
 def test_a_head_cannot_widen_the_list_with_a_filter(world):
-    facilities = make_user("Campus Action Officer", world.campus_a, world.facilities)
+    facilities = make_user("Action Officer", world.campus_a, world.facilities)
     incident(world, facilities, department=world.facilities)
 
     response = listed(world.head, "open", department=world.facilities.pk)
@@ -196,7 +196,7 @@ def test_a_head_cannot_widen_the_list_with_a_filter(world):
 
 
 def test_the_officer_filters_narrow_the_lists(world):
-    away = make_user("Campus Action Officer", world.campus_b, world.facilities, name="Una Away")
+    away = make_user("Action Officer", world.campus_b, world.facilities, name="Una Away")
     ResolverAvailability.objects.create(user=away, is_available=False)
     mine = incident(world, world.officer)
     theirs = incident(world, away, department=world.facilities, campus=world.campus_b)
@@ -241,7 +241,7 @@ def test_unassigned_follows_the_campus_and_department_filters(world):
 )
 def test_each_card_number_matches_the_tickets_listed_for_it(world, metric, summary_key):
     """The number on a card and the list behind it can never disagree."""
-    other = make_user("Campus Action Officer", world.campus_b, world.ict, name="Eve Entebbe")
+    other = make_user("Action Officer", world.campus_b, world.ict, name="Eve Entebbe")
     for officer in (world.officer, other):
         incident(world, officer)
         request_(world, officer, accepted_at=None)
@@ -263,7 +263,7 @@ def listed_summary(user):
 
 
 def test_a_head_sees_the_same_numbers_in_the_card_and_the_list(world):
-    facilities = make_user("Campus Action Officer", world.campus_a, world.facilities)
+    facilities = make_user("Action Officer", world.campus_a, world.facilities)
     incident(world, world.officer)
     overdue(request_(world, world.officer))
     incident(world, facilities, department=world.facilities)

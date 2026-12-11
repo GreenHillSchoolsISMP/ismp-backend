@@ -48,9 +48,9 @@ def world():
                 "sup", "Department Supervisor", kibuli, facilities, "Sam Sup"
             ),
             "officer": make_user(
-                "off", "Campus Action Officer", kibuli, facilities, "Olive Officer"
+                "off", "Action Officer", kibuli, facilities, "Olive Officer"
             ),
-            "ict_officer": make_user("ictoff", "Campus Action Officer", kibuli, ict),
+            "ict_officer": make_user("ictoff", "Action Officer", kibuli, ict),
             "staff": make_user("staff", "Staff"),
         },
     )
@@ -555,7 +555,7 @@ def test_a_custodian_must_work_in_the_resources_department_and_campus(world):
     assert create(world.ict_officer).status_code == 400
     assert create(world.staff).status_code == 400
     assert create(world.admin).status_code == 400
-    far = make_user("far", "Campus Action Officer", world.buwaate, world.facilities)
+    far = make_user("far", "Action Officer", world.buwaate, world.facilities)
     assert create(far).status_code == 400
     # A head works on every campus of the department.
     assert create(world.head).status_code == 201

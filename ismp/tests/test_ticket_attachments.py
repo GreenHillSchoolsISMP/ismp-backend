@@ -47,10 +47,10 @@ def attachment_world(db):
     former_officer = User.objects.create_user(username="attachment_former")
     supervisor = User.objects.create_user(username="attachment_supervisor")
     UserProfile.objects.create(user=requester, role="Staff")
-    UserProfile.objects.create(user=officer, role="Campus Action Officer")
+    UserProfile.objects.create(user=officer, role="Action Officer")
     UserProfile.objects.create(
         user=former_officer,
-        role="Campus Action Officer",
+        role="Action Officer",
     )
     UserProfile.objects.create(user=supervisor, role="Department Supervisor")
     incident = Incident.objects.create(
@@ -407,13 +407,13 @@ def test_enforced_officer_reaches_the_queue_of_their_own_campus(
     incident = attachment_world["incident"]
     peer = scope_profile(
         User.objects.create_user(username="peer_officer"),
-        "Campus Action Officer",
+        "Action Officer",
         campus=incident.campus,
         department=incident.department,
     )
     outsider = scope_profile(
         User.objects.create_user(username="other_campus_officer"),
-        "Campus Action Officer",
+        "Action Officer",
         campus=Campus.objects.create(name="Other Campus", location="Gulu"),
         department=incident.department,
     )

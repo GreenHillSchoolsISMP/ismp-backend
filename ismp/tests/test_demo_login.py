@@ -47,7 +47,7 @@ def test_the_session_endpoint_then_knows_who_is_signed_in(demo_users):
     session = client.get(reverse("sso-session")).data
 
     assert session["signed_in"] is True
-    assert session["user"]["role"] == "Campus Action Officer"
+    assert session["user"]["role"] == "Action Officer"
 
 
 def test_a_wrong_password_is_refused(demo_users):

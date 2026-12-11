@@ -69,7 +69,7 @@ def world():
             "admin": make_user("admin", "Administrator"),
             "head": make_user("head", "Department Head", None, facilities),
             "supervisor": make_user("super", "Department Supervisor", kibuli, facilities),
-            "officer": make_user("officer", "Campus Action Officer", kibuli, facilities),
+            "officer": make_user("officer", "Action Officer", kibuli, facilities),
             "ict_head": make_user("icthead", "Department Head", None, ict),
             "staff": make_user("plain", "Staff", kibuli, facilities),
         },

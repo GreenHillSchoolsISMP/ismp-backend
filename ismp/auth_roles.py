@@ -28,7 +28,7 @@ A claim may name a role three ways, all compared case-insensitively:
 * a code prefixed with an older system name -- the system was once called
   "Incident Service Management", so ``incident_service_management.administrator``
   has to keep working (see :func:`ismp.auth_systems.ismp_system_names`);
-* the bare role name Auth shows -- ``Administrator``, ``Campus Action Officer``.
+* the bare role name Auth shows -- ``Administrator``, ``Action Officer``.
 """
 
 from django.utils.text import slugify
@@ -45,9 +45,8 @@ DEFAULT_ROLE = "Staff"
 ROLE_BY_CODE = {
     "ismp.staff": "Staff",
     "ismp.teacher": "Teacher",
-    "ismp.student": "Student",
-    "ismp.parent": "Parent",
-    "ismp.campus_action_officer": "Campus Action Officer",
+    "ismp.public_reporter": "Public Reporter",
+    "ismp.action_officer": "Action Officer",
     "ismp.department_supervisor": "Department Supervisor",
     "ismp.department_head": "Department Head",
     "ismp.administrator": "Administrator",
@@ -59,9 +58,8 @@ ROLE_BY_CODE = {
 ROLE_ORDER = (
     "ismp.staff",
     "ismp.teacher",
-    "ismp.student",
-    "ismp.parent",
-    "ismp.campus_action_officer",
+    "ismp.public_reporter",
+    "ismp.action_officer",
     "ismp.department_supervisor",
     "ismp.department_head",
     "ismp.administrator",
@@ -69,7 +67,7 @@ ROLE_ORDER = (
 
 
 def _name_key(text):
-    """The key a role name and a code suffix share: "Campus Action Officer"."""
+    """The key a role name and a code suffix share: "Action Officer"."""
     return slugify(text).replace("-", "_").strip("_")
 
 
@@ -89,7 +87,7 @@ def _system_prefixes():
     return prefixes
 
 
-def _code(value):
+def _find_code(value):
     """The code a claim value names, or ``None`` when it names none of ours."""
     if not isinstance(value, str):
         return None
@@ -104,6 +102,30 @@ def _code(value):
             if code is not None:
                 return code
     return _CODE_BY_ROLE_NAME.get(_name_key(key))
+
+
+# Role names used before the rename. A token issued earlier, or an Auth
+# deployment that has not switched yet, may still send them. They land on the
+# new roles so nobody is locked out whichever system is updated first.
+LEGACY_ROLE_KEYS = {
+    "campus_action_officer": "ismp.action_officer",
+    "student": "ismp.public_reporter",
+    "parent": "ismp.public_reporter",
+}
+
+
+def _code(value):
+    """The code a claim value names, with the retired role names mapped across."""
+    if isinstance(value, str):
+        key = value.strip().lower()
+        candidates = [_name_key(key)]
+        for prefix in _system_prefixes():
+            if key.startswith(prefix):
+                candidates.append(_name_key(key[len(prefix):]))
+        for candidate in candidates:
+            if candidate in LEGACY_ROLE_KEYS:
+                return LEGACY_ROLE_KEYS[candidate]
+    return _find_code(value)
 
 
 def codes_from_claims(claims):

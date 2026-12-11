@@ -149,7 +149,7 @@ def world():
         services=services,
         admin=make_user("Administrator", name="Ada Admin"),
         head=make_user("Department Head", None, ict, name="Hana Head"),
-        officer=make_user("Campus Action Officer", campus_a, ict, name="Olivia Officer"),
+        officer=make_user("Action Officer", campus_a, ict, name="Olivia Officer"),
     )
 
 
@@ -178,7 +178,7 @@ def test_a_department_head_may_open_it(world):
 
 @pytest.mark.parametrize(
     "role",
-    ["Campus Action Officer", "Department Supervisor", "Staff", "Teacher", "Student", "Parent"],
+    ["Action Officer", "Department Supervisor", "Staff", "Teacher", "Public Reporter"],
 )
 def test_everyone_else_is_refused(world, role):
     user = make_user(role, world.campus_a, world.ict)
@@ -246,7 +246,7 @@ def test_an_officer_with_nothing_assigned_is_listed_with_zeros(world):
 
 
 def test_other_peoples_tickets_do_not_count_for_an_officer(world):
-    other = make_user("Campus Action Officer", world.campus_a, world.ict)
+    other = make_user("Action Officer", world.campus_a, world.ict)
     incident(world, other)
 
     assert row_of(get(world.admin), world.officer)["open"]["total"] == 0
@@ -254,7 +254,7 @@ def test_other_peoples_tickets_do_not_count_for_an_officer(world):
 
 
 def test_a_busier_officer_comes_first(world):
-    busy = make_user("Campus Action Officer", world.campus_a, world.ict, name="Zed Busy")
+    busy = make_user("Action Officer", world.campus_a, world.ict, name="Zed Busy")
     for _ in range(3):
         incident(world, busy)
     incident(world, world.officer)
@@ -354,7 +354,7 @@ def test_the_overall_average_weighs_each_kind_by_its_tickets(world):
 
 
 def test_availability_and_the_ticket_cap_are_shown(world):
-    unavailable = make_user("Campus Action Officer", world.campus_a, world.ict, name="Una Away")
+    unavailable = make_user("Action Officer", world.campus_a, world.ict, name="Una Away")
     ResolverAvailability.objects.create(user=unavailable, is_available=False, ticket_cap=2)
     incident(world, unavailable)
     incident(world, unavailable)
@@ -375,17 +375,17 @@ def test_availability_and_the_ticket_cap_are_shown(world):
 # --------------------------------------------------------------- who is listed
 
 
-def test_only_active_campus_action_officers_are_listed(world):
+def test_only_active_action_officers_are_listed(world):
     make_user("Department Supervisor", world.campus_a, world.ict, name="Sam Supervisor")
     make_user("Staff", world.campus_a, world.ict, name="Stan Staff")
-    make_user("Campus Action Officer", world.campus_a, world.ict, name="Ina Inactive", active=False)
+    make_user("Action Officer", world.campus_a, world.ict, name="Ina Inactive", active=False)
 
     assert names(get(world.admin)) == ["Olivia Officer"]
 
 
 def test_an_administrator_sees_every_campus_and_department(world):
-    other_dept = make_user("Campus Action Officer", world.campus_b, world.facilities, name="Fay Facilities")
-    other_campus = make_user("Campus Action Officer", world.campus_b, world.ict, name="Eve Entebbe")
+    other_dept = make_user("Action Officer", world.campus_b, world.facilities, name="Fay Facilities")
+    other_campus = make_user("Action Officer", world.campus_b, world.ict, name="Eve Entebbe")
 
     response = get(world.admin)
 
@@ -396,8 +396,8 @@ def test_an_administrator_sees_every_campus_and_department(world):
 
 
 def test_a_department_head_sees_only_their_own_department_on_every_campus(world):
-    entebbe = make_user("Campus Action Officer", world.campus_b, world.ict, name="Eve Entebbe")
-    facilities = make_user("Campus Action Officer", world.campus_a, world.facilities, name="Fay Facilities")
+    entebbe = make_user("Action Officer", world.campus_b, world.ict, name="Eve Entebbe")
+    facilities = make_user("Action Officer", world.campus_a, world.facilities, name="Fay Facilities")
     incident(world, facilities, department=world.facilities)
 
     response = get(world.head)
@@ -409,7 +409,7 @@ def test_a_department_head_sees_only_their_own_department_on_every_campus(world)
 
 
 def test_a_head_cannot_widen_their_view_with_a_filter(world):
-    make_user("Campus Action Officer", world.campus_a, world.facilities, name="Fay Facilities")
+    make_user("Action Officer", world.campus_a, world.facilities, name="Fay Facilities")
 
     asked_for_facilities = get(world.head, department=world.facilities.pk)
 
@@ -421,7 +421,7 @@ def test_a_head_cannot_widen_their_view_with_a_filter(world):
 
 
 def test_the_list_can_be_narrowed(world):
-    away = make_user("Campus Action Officer", world.campus_b, world.facilities, name="Una Away")
+    away = make_user("Action Officer", world.campus_b, world.facilities, name="Una Away")
     ResolverAvailability.objects.create(user=away, is_available=False)
 
     assert names(get(world.admin, campus=world.campus_b.pk)) == ["Una Away"]
@@ -441,7 +441,7 @@ def test_a_filter_that_is_not_a_number_is_refused(world):
 
 
 def test_the_summary_adds_up_the_officers(world):
-    second = make_user("Campus Action Officer", world.campus_b, world.ict, name="Eve Entebbe")
+    second = make_user("Action Officer", world.campus_b, world.ict, name="Eve Entebbe")
     incident(world, world.officer)
     request_(world, world.officer)
     request_(world, second)
@@ -483,7 +483,7 @@ def test_a_head_is_told_only_about_their_own_departments_unassigned_tickets(worl
 
 
 def test_a_head_is_told_only_about_their_own_departments_numbers(world):
-    facilities = make_user("Campus Action Officer", world.campus_a, world.facilities)
+    facilities = make_user("Action Officer", world.campus_a, world.facilities)
     for _ in range(4):
         incident(world, facilities, department=world.facilities)
     incident(world, world.officer)
@@ -567,7 +567,7 @@ def test_a_head_may_open_an_officer_of_their_department(world):
 
 
 def test_a_head_cannot_open_an_officer_of_another_department(world):
-    facilities = make_user("Campus Action Officer", world.campus_a, world.facilities)
+    facilities = make_user("Action Officer", world.campus_a, world.facilities)
     incident(world, facilities, department=world.facilities)
 
     assert tickets(world.head, facilities).status_code == 404

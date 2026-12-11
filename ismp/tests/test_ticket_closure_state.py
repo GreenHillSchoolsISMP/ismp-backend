@@ -63,7 +63,7 @@ def closure_world(db):
     )
     UserProfile.objects.create(
         user=officer,
-        role="Campus Action Officer",
+        role="Action Officer",
         campus=campus,
         department=department,
     )

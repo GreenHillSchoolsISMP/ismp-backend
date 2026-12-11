@@ -48,12 +48,12 @@ class SearchTestBase(TestCase):
             category=cls.est_cat, name="Door", priority="P3", sla="24h"
         )
 
-        cls.officer = cls._user("officer", "Campus Action Officer", cls.main, cls.it)
-        cls.officer2 = cls._user("officer2", "Campus Action Officer", cls.main, cls.it)
+        cls.officer = cls._user("officer", "Action Officer", cls.main, cls.it)
+        cls.officer2 = cls._user("officer2", "Action Officer", cls.main, cls.it)
         cls.supervisor = cls._user("supervisor", "Department Supervisor", cls.main, cls.it)
         cls.head = cls._user("head", "Department Head", None, cls.it)
         cls.admin = cls._user("admin", "Administrator", None, None)
-        cls.student = cls._user("student", "Student", cls.main, None)
+        cls.student = cls._user("student", "Public Reporter", cls.main, None)
 
     @staticmethod
     def _user(name, role, campus, department):

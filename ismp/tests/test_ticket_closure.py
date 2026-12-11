@@ -355,7 +355,7 @@ class ResolvedTicketClosureTests(TestCase):
         officer = User.objects.create_user("officer", password="x")
         UserProfile.objects.create(
             user=officer,
-            role="Campus Action Officer",
+            role="Action Officer",
             campus=self.campus,
             department=self.department,
         )

@@ -235,7 +235,7 @@ def test_the_approve_dialog_lists_the_other_requests_waiting_for_the_same_bus(wo
 
     officer = get_user_model().objects.create_user("officer", password="pass12345")
     UserProfile.objects.create(
-        user=officer, role="Campus Action Officer", campus=world.campus, department=world.transport,
+        user=officer, role="Action Officer", campus=world.campus, department=world.transport,
         full_name="Officer",
     )
 

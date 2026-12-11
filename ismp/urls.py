@@ -2,6 +2,7 @@
 from django.urls import path
 
 from ismp import eid_api
+from ismp import schools
 from ismp.audit_log_api import (
     AuditLogActionsView,
     AuditLogActorsView,
@@ -206,6 +207,11 @@ urlpatterns = [
         "campuses/",
         CampusListView.as_view(),
         name="campus-list",
+    ),
+    path(
+        "campuses/<int:campus_id>/schools/",
+        schools.CampusSchoolListView.as_view(),
+        name="campus-school-list",
     ),
     path(
         "incidents/",

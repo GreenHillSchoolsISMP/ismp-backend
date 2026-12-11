@@ -100,7 +100,7 @@ LIFECYCLE_ROLES = STATUS_UPDATE_ROLES | {ROLE_DEPARTMENT_HEAD}
 
 class CanActOnRequests(BasePermission):
     message = (
-        "Only a Campus Action Officer, Department Supervisor, Department Head "
+        "Only an Action Officer, Department Supervisor, Department Head "
         "or Administrator can approve, provide or complete a request."
     )
 

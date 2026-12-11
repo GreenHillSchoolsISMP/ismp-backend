@@ -27,7 +27,7 @@ from ismp.models import (
 from ismp.ticket_status import KIND_INCIDENT, KIND_SERVICE
 
 User = get_user_model()
-OFFICER = "Campus Action Officer"
+OFFICER = "Action Officer"
 _numbers = itertools.count(1)
 
 
@@ -587,7 +587,7 @@ class AvailabilityEndpointTests(AvailabilityBase):
             response = self.patch_availability(self.first_officer, payload)
             self.assertEqual(response.status_code, 400)
 
-    def test_only_campus_action_officers_can_use_it(self):
+    def test_only_action_officers_can_use_it(self):
         for user in (self.supervisor, self.requester):
             self.assertEqual(self.get_availability(user).status_code, 403)
             self.assertEqual(

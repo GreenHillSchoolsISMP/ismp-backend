@@ -3,7 +3,7 @@
     python manage.py seed_certificate_demo --password "choose-one"
 
 It makes one department's worth of people in one campus -- a Staff member, a
-Campus Action Officer, a Department Supervisor, a Head of Department, an
+Action Officer, a Department Supervisor, a Head of Department, an
 Administrator and a Deputy Headteacher (a second Administrator) -- and one
 service request raised by the Staff member, assigned to the officer and in
 progress.
@@ -32,7 +32,7 @@ MIN_PASSWORD = 8
 # (short name, full name, ISMP role, does this role work inside one campus?)
 PEOPLE = (
     ("staff", "Sara Staff", "Staff", True),
-    ("officer", "Otto Officer", "Campus Action Officer", True),
+    ("officer", "Otto Officer", "Action Officer", True),
     ("supervisor", "Sue Supervisor", "Department Supervisor", True),
     ("head", "Hank Head", "Department Head", True),
     ("administrator", "Anne Administrator", "Administrator", False),

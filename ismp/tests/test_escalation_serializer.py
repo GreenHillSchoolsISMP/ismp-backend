@@ -48,7 +48,7 @@ class EscalationSerializerOwnerTests(TestCase):
         cls.owner = User.objects.create_user("owner", password="test-password")
         UserProfile.objects.create(
             user=cls.owner,
-            role="Campus Action Officer",
+            role="Action Officer",
             campus=cls.campus,
             department=cls.department,
         )

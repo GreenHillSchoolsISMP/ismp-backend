@@ -60,11 +60,11 @@ def world():
         {
             "facilities": facilities, "ict": ict, "kibuli": kibuli, "buwaate": buwaate,
             "projectors": projectors, "hall": hall, "requester": requester,
-            "officer": make_user("officer", "Campus Action Officer", kibuli, facilities),
+            "officer": make_user("officer", "Action Officer", kibuli, facilities),
             "supervisor": make_user("super", "Department Supervisor", kibuli, facilities),
             "head": make_user("head", "Department Head", None, facilities),
             "admin": make_user("admin", "Administrator"),
-            "ict_officer": make_user("ictoff", "Campus Action Officer", kibuli, ict),
+            "ict_officer": make_user("ictoff", "Action Officer", kibuli, ict),
             "staff": make_user("plain", "Staff"),
         },
     )

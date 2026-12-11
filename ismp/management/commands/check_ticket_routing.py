@@ -107,7 +107,7 @@ class Command(BaseCommand):
         for (campus_id, department_id), (campus, department, tickets) in sorted(
             places.items(), key=lambda item: (item[1][0], item[1][1])
         ):
-            officers = count("Campus Action Officer", campus_id=campus_id, department_id=department_id)
+            officers = count("Action Officer", campus_id=campus_id, department_id=department_id)
             supervisors = count("Department Supervisor", campus_id=campus_id, department_id=department_id)
             heads = count("Department Head", department_id=department_id)
             missing = [

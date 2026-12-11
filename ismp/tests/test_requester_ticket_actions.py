@@ -59,7 +59,7 @@ def requester_action_tickets(db):
     )
     UserProfile.objects.create(
         user=resolver,
-        role="Campus Action Officer",
+        role="Action Officer",
         campus=campus,
         department=department,
     )

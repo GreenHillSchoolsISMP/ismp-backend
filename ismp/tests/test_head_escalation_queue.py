@@ -50,7 +50,7 @@ class HeadEscalationQueueTests(APITestCase):
             "q.sup", "Department Supervisor", cls.campus, cls.department
         )
         cls.officer = make_user(
-            "q.officer", "Campus Action Officer", cls.campus, cls.department
+            "q.officer", "Action Officer", cls.campus, cls.department
         )
         cls.admin = make_user("q.admin", "Administrator")
 

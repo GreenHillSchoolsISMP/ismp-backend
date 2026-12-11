@@ -77,7 +77,7 @@ def world():
             "buwaate": buwaate,
             "requester": requester,
             "projectors": projectors,
-            "officer": make_user("officer", "Campus Action Officer", kibuli, facilities),
+            "officer": make_user("officer", "Action Officer", kibuli, facilities),
             "supervisor": make_user("super", "Department Supervisor", kibuli, facilities),
             "head": make_user("head", "Department Head", None, facilities),
             "admin": make_user("admin", "Administrator"),
@@ -695,7 +695,7 @@ def test_nothing_is_needed_for_a_request_with_no_stock(world):
 
 def test_the_options_are_only_for_requests_in_the_queue(world):
     ticket = make_request(world)
-    outsider = make_user("outsider", "Campus Action Officer", world.kibuli, world.ict)
+    outsider = make_user("outsider", "Action Officer", world.kibuli, world.ict)
 
     response = client_for(outsider).get(
         reverse("ticket-resource-options", args=[ticket.ticketNumber])

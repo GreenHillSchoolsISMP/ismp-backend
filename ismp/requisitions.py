@@ -516,7 +516,7 @@ class TicketRequisitionView(APIView):
         tags=["Tickets"],
         summary=(
             "Raise a purchase requisition and set the ticket to Pending "
-            "Parts (Campus Action Officer)"
+            "Parts (Action Officer)"
         ),
         request=RequisitionSerializer,
         responses={
@@ -524,7 +524,7 @@ class TicketRequisitionView(APIView):
             400: OpenApiResponse(
                 description="A required field is missing or invalid."
             ),
-            403: OpenApiResponse(description="Not a Campus Action Officer."),
+            403: OpenApiResponse(description="Not an Action Officer."),
             404: OpenApiResponse(
                 description=(
                     "No such ticket in the officer's campus and department."

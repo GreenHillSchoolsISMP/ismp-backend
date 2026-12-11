@@ -59,7 +59,7 @@ class TicketStatusUpdateTests(APITestCase):
         )
         cls.requester = make_user("requester", "Staff")
         cls.officer = make_user(
-            "officer", "Campus Action Officer", cls.campus, cls.department
+            "officer", "Action Officer", cls.campus, cls.department
         )
 
     def setUp(self):

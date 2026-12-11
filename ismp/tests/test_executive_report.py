@@ -53,9 +53,8 @@ def test_administrator_can_open_the_report():
     [
         "Staff",
         "Teacher",
-        "Student",
-        "Parent",
-        "Campus Action Officer",
+        "Public Reporter",
+        "Action Officer",
         "Department Supervisor",
     ],
 )

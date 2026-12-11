@@ -118,12 +118,12 @@ class TicketWorkNoteView(APIView):
 
     @extend_schema(
         tags=["Tickets"],
-        summary="Add an internal work note (Campus Action Officer)",
+        summary="Add an internal work note (Action Officer)",
         request=WorkNoteSerializer,
         responses={
             201: WorkNoteSerializer,
             400: OpenApiResponse(description="The note is blank or too long."),
-            403: OpenApiResponse(description="Not a Campus Action Officer."),
+            403: OpenApiResponse(description="Not an Action Officer."),
             404: OpenApiResponse(
                 description=(
                     "No such ticket in the officer's campus and department."

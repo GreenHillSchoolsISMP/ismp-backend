@@ -53,7 +53,7 @@ class RequisitionAuditTests(APITestCase):
             status="PENDING_PARTS",
         )
         cls.officer = make_user(
-            "req.officer", "Campus Action Officer",
+            "req.officer", "Action Officer",
             cls.campus, cls.department,
         )
         cls.supervisor = make_user(
@@ -102,7 +102,7 @@ class RequisitionAuditTests(APITestCase):
             action=TicketAuditEntry.ACTION_REQUISITION_RAISED,
         )
         self.assertEqual(entry.actor, self.officer)
-        self.assertEqual(entry.actor_role, "Campus Action Officer")
+        self.assertEqual(entry.actor_role, "Action Officer")
         self.assertEqual(entry.ticket_number, "INC-20261110-7001")
         self.assertIn("Light bulb", entry.new_value)
         self.assertEqual(entry.reason, "Needed to replace broken bulbs")

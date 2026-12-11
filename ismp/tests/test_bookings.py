@@ -75,12 +75,12 @@ def world():
             "buwaate": buwaate,
             "hall": hall,
             "requester": make_user("requester", "Staff"),
-            "officer": make_user("officer", "Campus Action Officer", kibuli, facilities),
-            "other_officer": make_user("officer2", "Campus Action Officer", kibuli, facilities),
+            "officer": make_user("officer", "Action Officer", kibuli, facilities),
+            "other_officer": make_user("officer2", "Action Officer", kibuli, facilities),
             "supervisor": make_user("super", "Department Supervisor", kibuli, facilities),
             "head": make_user("head", "Department Head", None, facilities),
             "admin": make_user("admin", "Administrator"),
-            "ict_officer": make_user("ictoff", "Campus Action Officer", kibuli, ict),
+            "ict_officer": make_user("ictoff", "Action Officer", kibuli, ict),
         },
     )
 
@@ -453,7 +453,7 @@ def test_the_calendar_needs_a_sensible_range(world):
 
 
 def test_the_calendar_tells_the_page_what_the_viewer_may_do(world):
-    assert calendar(world.officer).data["scope"] == {"role": "Campus Action Officer", "can_book": True, "can_override": False}
+    assert calendar(world.officer).data["scope"] == {"role": "Action Officer", "can_book": True, "can_override": False}
     assert calendar(world.head).data["scope"]["can_override"] is True
 
 

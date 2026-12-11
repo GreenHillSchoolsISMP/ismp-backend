@@ -3,6 +3,7 @@ from django.db import transaction
 
 from ismp.incident_title_defaults import INCIDENT_TITLE_DEFAULTS
 from ismp.models import (
+    School,
     Campus,
     Category,
     Department,
@@ -248,6 +249,19 @@ SUBCATEGORY_RENAMES = {
     "Boarder wellbeing or conflict": "Boarder Welfare/Conflict",
 }
 
+
+INITIAL_SCHOOLS = {
+    "Greenhill Kibuli": (
+        "Greenhill Academy Nursery - Kibuli",
+        "Greenhill Academy Primary - Kibuli",
+        "Greenhill Academy Secondary - Kibuli",
+    ),
+    "Greenhill Buwaate": (
+        "Greenhill Academy Nursery - Buwaate",
+        "Greenhill Academy Primary - Buwaate",
+    ),
+    "Greenhill International": ("Greenhill International School",),
+}
 
 INITIAL_CAMPUSES = [
     {
@@ -520,6 +534,12 @@ class Command(BaseCommand):
                         "location": campus_data["location"],
                     },
                 )
+            for campus_name, school_names in INITIAL_SCHOOLS.items():
+                campus = Campus.objects.filter(name=campus_name).first()
+                if campus is None:
+                    continue
+                for school_name in school_names:
+                    School.objects.get_or_create(campus=campus, name=school_name)
             self.apply_priority_changes()
             titles_created = self.seed_title_options()
 

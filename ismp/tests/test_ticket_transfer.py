@@ -102,19 +102,19 @@ class TicketTransferTests(APITestCase):
         )
         cls.officer = make_user(
             "transfer.officer",
-            "Campus Action Officer",
+            "Action Officer",
             cls.campus,
             cls.department,
         )
         cls.other_officer = make_user(
             "transfer.other.officer",
-            "Campus Action Officer",
+            "Action Officer",
             cls.campus,
             cls.other_department,
         )
         cls.technician = make_user(
             "transfer.technician",
-            "Campus Action Officer",
+            "Action Officer",
             cls.campus,
             cls.department,
         )
@@ -579,7 +579,7 @@ class TicketTransferTests(APITestCase):
     def test_campus_only_transfer_notifies_the_other_campus_team(self):
         other_campus_officer = make_user(
             "transfer.kansanga.officer",
-            "Campus Action Officer",
+            "Action Officer",
             self.other_campus,
             self.department,
         )

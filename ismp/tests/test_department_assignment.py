@@ -185,7 +185,7 @@ def test_other_roles_and_unscoped_supervisors_cannot_configure_method(
     department, _other_department, campus = department_scope
     officer = create_scoped_user(
         "assignment-api-officer",
-        "Campus Action Officer",
+        "Action Officer",
         campus,
         department,
     )
@@ -376,9 +376,8 @@ def test_enforced_other_roles_are_refused(department_scope):
     roles = (
         "Staff",
         "Teacher",
-        "Student",
-        "Parent",
-        "Campus Action Officer",
+        "Public Reporter",
+        "Action Officer",
     )
 
     for number, role in enumerate(roles):

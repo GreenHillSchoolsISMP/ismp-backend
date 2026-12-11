@@ -125,9 +125,8 @@ def ids(response):
     [
         "Staff",
         "Teacher",
-        "Student",
-        "Parent",
-        "Campus Action Officer",
+        "Public Reporter",
+        "Action Officer",
         "Department Supervisor",
         "Department Head",
     ],

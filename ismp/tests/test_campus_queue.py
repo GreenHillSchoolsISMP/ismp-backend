@@ -158,7 +158,7 @@ def world():
         campus_b=campus_b,
         catalogue=catalogue,
         services=services,
-        officer=make_user("Campus Action Officer", campus_a, ict),
+        officer=make_user("Action Officer", campus_a, ict),
     )
 
 
@@ -174,7 +174,7 @@ def test_unauthenticated_user_cannot_open_the_queue(world):
     assert response.status_code in (401, 403)
 
 
-@pytest.mark.parametrize("role", ["Staff", "Teacher", "Student", "Parent"])
+@pytest.mark.parametrize("role", ["Staff", "Teacher", "Public Reporter"])
 def test_roles_without_queue_access_are_refused(world, role):
     user = make_user(role, world.campus_a, world.ict)
 
@@ -192,7 +192,7 @@ def test_user_without_a_profile_is_refused(world):
 
 
 @pytest.mark.parametrize(
-    "role", ["Campus Action Officer", "Department Supervisor"]
+    "role", ["Action Officer", "Department Supervisor"]
 )
 def test_scoped_role_with_missing_campus_or_department_is_refused(world, role):
     no_campus = make_user(role, None, world.ict)
@@ -299,7 +299,7 @@ def test_scope_summary_names_the_officers_campus_and_department(
     response = get_queue(officer_client)
 
     assert response.data["scope"] == {
-        "role": "Campus Action Officer",
+        "role": "Action Officer",
         "campus": "QT Kibuli",
         "department": "QT ICT",
     }
@@ -667,7 +667,7 @@ def test_unassigned_ticket_has_empty_ownership_fields(world, officer_client):
 
 
 def test_assigned_ticket_shows_the_assignee_and_acceptance(world, officer_client):
-    colleague = make_user("Campus Action Officer", world.campus_a, world.ict)
+    colleague = make_user("Action Officer", world.campus_a, world.ict)
     UserProfile.objects.filter(user=colleague).update(full_name="Grace Akello")
     accepted = timezone.now()
     incident = make_incident(world, assigned_to=colleague, accepted_at=accepted)
@@ -687,7 +687,7 @@ def test_assigned_ticket_shows_the_assignee_and_acceptance(world, officer_client
 
 def test_assignee_name_falls_back_to_the_username(world, officer_client):
     no_profile = make_user("Staff", with_profile=False)
-    blank_name = make_user("Campus Action Officer", world.campus_a, world.ict)
+    blank_name = make_user("Action Officer", world.campus_a, world.ict)
     incident = make_incident(world, assigned_to=no_profile)
     service = make_service(world, assigned_to=blank_name)
 
@@ -700,7 +700,7 @@ def test_assignee_name_falls_back_to_the_username(world, officer_client):
 
 # Assigned filter
 def test_assigned_me_returns_only_my_tickets(world, officer_client):
-    colleague = make_user("Campus Action Officer", world.campus_a, world.ict)
+    colleague = make_user("Action Officer", world.campus_a, world.ict)
     mine_incident = make_incident(world, assigned_to=world.officer)
     mine_service = make_service(world, assigned_to=world.officer)
     make_incident(world, assigned_to=colleague)
@@ -716,7 +716,7 @@ def test_assigned_me_returns_only_my_tickets(world, officer_client):
 
 
 def test_assigned_unassigned_returns_only_unclaimed_tickets(world, officer_client):
-    colleague = make_user("Campus Action Officer", world.campus_a, world.ict)
+    colleague = make_user("Action Officer", world.campus_a, world.ict)
     unclaimed_incident = make_incident(world)
     unclaimed_service = make_service(world)
     make_incident(world, assigned_to=world.officer)
@@ -972,7 +972,7 @@ def test_summary_requires_queue_access():
     assert response.status_code in (401, 403)
 
 def test_queue_shows_whether_a_ticket_was_auto_assigned(world, officer_client):
-    resolver = make_user("Campus Action Officer", world.campus_a, world.ict)
+    resolver = make_user("Action Officer", world.campus_a, world.ict)
     reason = (
         "Auto-assigned using the department responsibility for "
         "QT Kibuli, QT ICT (priority 1)."
@@ -1000,7 +1000,7 @@ def test_queue_shows_whether_a_ticket_was_auto_assigned(world, officer_client):
 def test_unassigned_filter_includes_tickets_that_are_only_tagged(
     world, officer_client
 ):
-    resolver = make_user("Campus Action Officer", world.campus_a, world.ict)
+    resolver = make_user("Action Officer", world.campus_a, world.ict)
     plain = make_incident(world)
     tagged = make_incident(world, assigned_to=resolver, auto_assigned=True)
     make_incident(
@@ -1022,7 +1022,7 @@ def test_unassigned_filter_includes_tickets_that_are_only_tagged(
 def test_queue_shows_who_a_waiting_ticket_is_suggested_for(
     world, officer_client
 ):
-    colleague = make_user("Campus Action Officer", world.campus_a, world.ict)
+    colleague = make_user("Action Officer", world.campus_a, world.ict)
     waiting = make_incident(world)
     untouched = make_incident(world)
     SuggestedResolver.objects.create(incident=waiting, resolver=world.officer)
@@ -1046,7 +1046,7 @@ def test_queue_shows_who_a_waiting_ticket_is_suggested_for(
 def test_a_ticket_suggested_for_a_colleague_is_not_suggested_for_me(
     world, officer_client
 ):
-    colleague = make_user("Campus Action Officer", world.campus_a, world.ict)
+    colleague = make_user("Action Officer", world.campus_a, world.ict)
     waiting = make_incident(world)
     SuggestedResolver.objects.create(incident=waiting, resolver=colleague)
 
@@ -1061,7 +1061,7 @@ def test_a_ticket_suggested_for_a_colleague_is_not_suggested_for_me(
 def test_suggested_filter_returns_only_tickets_suggested_for_me(
     world, officer_client
 ):
-    colleague = make_user("Campus Action Officer", world.campus_a, world.ict)
+    colleague = make_user("Action Officer", world.campus_a, world.ict)
     mine = make_incident(world)
     mine_service = make_service(world)
     theirs = make_incident(world)
@@ -1085,7 +1085,7 @@ def test_suggested_filter_rejects_unknown_values(world, officer_client):
 
 
 def test_picked_up_means_assigned_and_accepted(world, officer_client):
-    resolver = make_user("Campus Action Officer", world.campus_a, world.ict)
+    resolver = make_user("Action Officer", world.campus_a, world.ict)
     picked = make_incident(
         world, assigned_to=resolver, accepted_at=timezone.now()
     )
@@ -1104,7 +1104,7 @@ def test_picked_up_means_assigned_and_accepted(world, officer_client):
     assert by_number[number_of(service)]["picked_up"] is True
 
 def test_summary_counts_tickets_suggested_for_me(world, officer_client):
-    colleague = make_user("Campus Action Officer", world.campus_a, world.ict)
+    colleague = make_user("Action Officer", world.campus_a, world.ict)
     mine = make_incident(world)
     mine_service = make_service(world)
     theirs = make_incident(world)

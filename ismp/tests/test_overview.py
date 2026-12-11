@@ -61,9 +61,9 @@ def world():
             "admin": make_user("admin", "Administrator"),
             "head": make_user("head", "Department Head", None, facilities, "Hana Head"),
             "supervisor": make_user("super", "Department Supervisor", kibuli, facilities),
-            "officer": make_user("officer", "Campus Action Officer", kibuli, facilities),
-            "far_officer": make_user("officer2", "Campus Action Officer", buwaate, facilities),
-            "ict_officer": make_user("ictoff", "Campus Action Officer", kibuli, ict),
+            "officer": make_user("officer", "Action Officer", kibuli, facilities),
+            "far_officer": make_user("officer2", "Action Officer", buwaate, facilities),
+            "ict_officer": make_user("ictoff", "Action Officer", kibuli, ict),
             "staff": make_user("plain", "Staff", kibuli, admin_dept, "Mary Akello"),
         },
     )

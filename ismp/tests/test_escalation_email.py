@@ -108,7 +108,7 @@ class EscalationEmailTests(TestCase):
 
     def test_manual_escalation_names_who_and_why_and_escapes_html(self):
         officer = make_user(
-            "mail.officer", "Campus Action Officer", department=self.department
+            "mail.officer", "Action Officer", department=self.department
         )
         event = self.make_event(
             "MANUAL_TIER2",

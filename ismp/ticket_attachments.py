@@ -69,7 +69,7 @@ def user_can_access_ticket(user, ticket):
 
     ``UserProfile.role`` — synced from GreenHill Auth — decides: the requester,
     the officer the ticket is assigned to, anyone who can see the ticket's
-    campus and department queue (the Campus Action Officers there, its
+    campus and department queue (the Action Officers there, its
     Department Supervisor and its Department Head), and any Administrator.
 
     Django's ``is_staff`` flag is not a role, so while sign-in is enforced it

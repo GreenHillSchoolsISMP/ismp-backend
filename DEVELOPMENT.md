@@ -105,7 +105,7 @@ storage URLs, and server-side encryption. Keep S3 Block Public Access enabled
 and use least-privilege IAM.
 
 Authenticated requesters may manage attachments on their own tickets.
-Currently assigned Campus Action Officers may manage attachments only on
+Currently assigned Action Officers may manage attachments only on
 tickets assigned to them, and administrators retain access. Supervisors and
 former assignees are not granted access solely by role.
 
@@ -182,7 +182,7 @@ valid campus and department profile scope, and may only update their
 profile's department. Administrators can configure any department.
 
 Round-robin rotation is tracked independently for each department and campus.
-Only active Campus Action Officers who pass the existing availability and
+Only active Action Officers who pass the existing availability and
 ticket-cap checks are considered. The cursor advances only when ticket
 assignment and its audit/notification work commit successfully. PostgreSQL
 row locks serialize assignments sharing the same department/campus cursor;
@@ -398,7 +398,7 @@ Example tracker fields:
 
 ## Ticket updates
 
-The requester and the ticket's currently assigned Campus Action Officer can
+The requester and the ticket's currently assigned Action Officer can
 list and add public messages for incidents and service requests at
 `GET` and `POST /api/v1/tickets/<ticket_number>/updates/`. Requests for
 missing, deleted, or inaccessible tickets return the same `404`. Supervisors,
@@ -554,7 +554,7 @@ no certificate, and an incident never gets one. The rules are in
 
 ### Signing order
 
-1. `AWAITING_OFFICER`. The Campus Action Officer who did the work can still fix
+1. `AWAITING_OFFICER`. The Action Officer who did the work can still fix
    the work-done rows, then signs. A comment is optional here.
 2. `AWAITING_SUPERVISOR`. The Department Supervisor signs with a comment
    (satisfactory, or needs follow-up, which returns the certificate to the
@@ -632,7 +632,7 @@ in-progress service request assigned to the officer:
 | Sign in as | Role |
 | --- | --- |
 | `staff@certificate.demo.greenhill.invalid` | Staff, the person who asked |
-| `officer@certificate.demo.greenhill.invalid` | Campus Action Officer |
+| `officer@certificate.demo.greenhill.invalid` | Action Officer |
 | `supervisor@certificate.demo.greenhill.invalid` | Department Supervisor |
 | `head@certificate.demo.greenhill.invalid` | Department Head |
 | `administrator@certificate.demo.greenhill.invalid` | Administrator (stands in) |

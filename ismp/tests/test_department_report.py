@@ -61,7 +61,7 @@ def report_context(db):
         department=department,
     )
     technician = make_user(
-        "Campus Action Officer",
+        "Action Officer",
         campus=campus,
         department=department,
         full_name="Alex Technician",
@@ -395,7 +395,7 @@ def test_only_scoped_department_supervisors_can_view_report(report_context):
     client = report_context["client"]
     client.force_authenticate(
         make_user(
-            "Campus Action Officer",
+            "Action Officer",
             campus=report_context["campus"],
             department=report_context["department"],
         )

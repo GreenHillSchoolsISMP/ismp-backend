@@ -29,7 +29,7 @@ def test_it_creates_one_account_per_role_with_that_role(placement):
         f"demo.admin@{DOMAIN}": "Administrator",
         f"demo.head@{DOMAIN}": "Department Head",
         f"demo.supervisor@{DOMAIN}": "Department Supervisor",
-        f"demo.officer@{DOMAIN}": "Campus Action Officer",
+        f"demo.officer@{DOMAIN}": "Action Officer",
         f"demo.staff@{DOMAIN}": "Staff",
     }
     admin = User.objects.get(username=f"demo.admin@{DOMAIN}")

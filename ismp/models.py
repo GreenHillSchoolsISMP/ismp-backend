@@ -294,6 +294,29 @@ class Campus(models.Model):
         return self.name
 
 
+class School(models.Model):
+    """A school that belongs to one campus."""
+
+    campus = models.ForeignKey(
+        Campus,
+        on_delete=models.PROTECT,
+        related_name="schools",
+    )
+    name = models.CharField(max_length=150)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["campus", "name"], name="unique_school_name_per_campus"
+            )
+        ]
+
+    def __str__(self):
+        return self.name
+
+
 class Incident(models.Model):
     STATUS_CHOICES = (
         ("OPEN", "Open"),
@@ -360,6 +383,13 @@ class Incident(models.Model):
         Campus,
         on_delete=models.PROTECT,
         related_name="incidents",
+    )
+    school = models.ForeignKey(
+        School,
+        on_delete=models.PROTECT,
+        related_name="incidents",
+        null=True,
+        blank=True,
     )
 
     title = models.CharField(max_length=200)
@@ -639,6 +669,13 @@ class ServiceRequest(models.Model):
     )
     campus = models.ForeignKey(
         Campus,
+        on_delete=models.PROTECT,
+        related_name="tickets",
+        null=True,
+        blank=True,
+    )
+    school = models.ForeignKey(
+        School,
         on_delete=models.PROTECT,
         related_name="tickets",
         null=True,
@@ -981,7 +1018,7 @@ class CertificateSignature(models.Model):
     )
     # Snapshot of who signed, so the certificate stays readable afterwards.
     signed_name = models.CharField(max_length=150, blank=True)
-    # The ISMP role the signer actually holds ("Campus Action Officer",
+    # The ISMP role the signer actually holds ("Action Officer",
     # "Department Supervisor", "Department Head", "Administrator"). Kept
     # separately from ``role`` so an Administrator who signs in place of the
     # supervisor is still named as an Administrator on the certificate.
@@ -1130,7 +1167,7 @@ class TicketPublicMessage(models.Model):
 class PurchaseRequisition(models.Model):
     """A request to buy parts or supplies for a ticket (CA-05).
 
-    Created by a Campus Action Officer. It is routed to the Department
+    Created by an Action Officer. It is routed to the Department
     Supervisor of the ticket's campus and department.
     """
 
@@ -1434,10 +1471,9 @@ class UserProfile(models.Model):
     ROLE_CHOICES = (
         ("Staff", "Staff"),
         ("Teacher", "Teacher"),
-        ("Student", "Student"),
-        ("Parent", "Parent"),
+        ("Public Reporter", "Public Reporter"),
         ("Administrator", "Administrator"),
-        ("Campus Action Officer", "Campus Action Officer"),
+        ("Action Officer", "Action Officer"),
         ("Department Supervisor", "Department Supervisor"),
         ("Department Head", "Department Head"),
     )

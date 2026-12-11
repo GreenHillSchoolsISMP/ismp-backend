@@ -55,7 +55,7 @@ def run(*args):
 
 def staffed(place):
     department, campus, *_ = place
-    person("officer", "Campus Action Officer", campus, department)
+    person("officer", "Action Officer", campus, department)
     person("supervisor", "Department Supervisor", campus, department)
     person("head", "Department Head", None, department)
 

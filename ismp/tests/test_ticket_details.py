@@ -42,8 +42,8 @@ def world():
     w.sub = Subcategory.objects.create(category=category, name="Wi-Fi", priority="P3", sla="24 hours")
     w.category = category
     w.requester = person("requester", "Staff", w.campus, w.department)
-    w.officer = person("officer", "Campus Action Officer", w.campus, w.department)
-    w.outsider = person("outsider", "Campus Action Officer", w.campus, w.other_department)
+    w.officer = person("officer", "Action Officer", w.campus, w.department)
+    w.outsider = person("outsider", "Action Officer", w.campus, w.other_department)
     w.admin = person("admin", "Administrator")
     w.incident = Incident.objects.create(
         requester=w.requester, category=category, subcategory=w.sub, campus=w.campus,

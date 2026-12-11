@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 
 EVENT_TEMPLATE = "ismp/emails/requester_event.html"
 
-OFFICER = "Campus Action Officer"
+OFFICER = "Action Officer"
 HIERARCHY = {"Department Supervisor", "Department Head", "Administrator"}
 
 STATUS_WORDS = {

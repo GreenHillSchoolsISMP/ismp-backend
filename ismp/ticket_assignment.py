@@ -102,7 +102,7 @@ MAX_REASSIGNMENT_REASON_LENGTH = 2000
 
 class CanAssignTickets(BasePermission):
     message = (
-        "Only a Campus Action Officer, Department Supervisor or "
+        "Only an Action Officer, Department Supervisor or "
         "Administrator can assign or accept tickets."
     )
 
@@ -445,7 +445,7 @@ class ReassignTicketView(ReassignTicketBaseView):
             return Response(
                 {
                     "technician_id": [
-                        ("Select an active Campus Action Officer in this "
+                        ("Select an active Action Officer in this "
                         "ticket's campus and department.")
                     ]
                 },
@@ -550,11 +550,11 @@ class ReassignTicketView(ReassignTicketBaseView):
 class SelfAssignTicketView(TicketAssignmentBaseView):
     @extend_schema(
         tags=["Tickets"],
-        summary="Assign an unassigned ticket to me (Campus Action Officer)",
+        summary="Assign an unassigned ticket to me (Action Officer)",
         request=None,
         responses={
             200: OpenApiTypes.OBJECT,
-            403: OpenApiResponse(description="Not a Campus Action Officer."),
+            403: OpenApiResponse(description="Not an Action Officer."),
             404: OpenApiResponse(
                 description=(
                     "No such ticket in the officer's campus and department."
@@ -676,11 +676,11 @@ class SelfAssignTicketView(TicketAssignmentBaseView):
 class AcceptTicketView(TicketAssignmentBaseView):
     @extend_schema(
         tags=["Tickets"],
-        summary="Accept a ticket assigned to me (Campus Action Officer)",
+        summary="Accept a ticket assigned to me (Action Officer)",
         request=None,
         responses={
             200: OpenApiTypes.OBJECT,
-            403: OpenApiResponse(description="Not a Campus Action Officer."),
+            403: OpenApiResponse(description="Not an Action Officer."),
             404: OpenApiResponse(
                 description=(
                     "No such ticket in the officer's campus and department."

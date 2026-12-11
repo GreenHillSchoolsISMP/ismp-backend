@@ -16,7 +16,7 @@ pytestmark = pytest.mark.django_db
 
 PROFILE_URL = "/api/v1/profile/"
 QUEUE_ROLES = [
-    "Campus Action Officer",
+    "Action Officer",
     "Department Supervisor",
     "Department Head",
     "Administrator",
@@ -136,7 +136,7 @@ def test_queue_role_holder_cannot_change_their_own_role(role):
 
 def test_officer_cannot_move_to_another_campus():
     campus_a, campus_b, ict, _ = make_scene()
-    client, user = make_client("Campus Action Officer", campus_a, ict)
+    client, user = make_client("Action Officer", campus_a, ict)
 
     response = patch(client, {"campus": campus_b.pk})
 
@@ -147,7 +147,7 @@ def test_officer_cannot_move_to_another_campus():
 
 def test_officer_cannot_move_to_another_department():
     campus_a, _, ict, facilities = make_scene()
-    client, user = make_client("Campus Action Officer", campus_a, ict)
+    client, user = make_client("Action Officer", campus_a, ict)
 
     response = patch(client, {"department": facilities.pk})
 
@@ -158,7 +158,7 @@ def test_officer_cannot_move_to_another_department():
 
 def test_officer_cannot_clear_their_campus_or_department():
     campus_a, _, ict, _ = make_scene()
-    client, user = make_client("Campus Action Officer", campus_a, ict)
+    client, user = make_client("Action Officer", campus_a, ict)
 
     assert patch(client, {"campus": None}).status_code == 403
     assert patch(client, {"department": None}).status_code == 403
@@ -168,12 +168,12 @@ def test_officer_cannot_clear_their_campus_or_department():
 
 def test_officer_can_resubmit_unchanged_values_and_edit_other_fields():
     campus_a, _, ict, _ = make_scene()
-    client, user = make_client("Campus Action Officer", campus_a, ict)
+    client, user = make_client("Action Officer", campus_a, ict)
 
     response = patch(
         client,
         {
-            "role": "Campus Action Officer",
+            "role": "Action Officer",
             "campus": campus_a.pk,
             "department": ict.pk,
             "bio": "On site at Kibuli",
@@ -184,5 +184,5 @@ def test_officer_can_resubmit_unchanged_values_and_edit_other_fields():
     assert response.status_code == 200
     profile = stored(user)
     assert profile.bio == "On site at Kibuli"
-    assert profile.role == "Campus Action Officer"
+    assert profile.role == "Action Officer"
     assert profile.campus_id == campus_a.pk

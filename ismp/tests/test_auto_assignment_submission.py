@@ -24,7 +24,7 @@ from ismp.tests.test_service_request_submission import (
 )
 from ismp.tests.signed_in import signed_in_client
 
-OFFICER = "Campus Action Officer"
+OFFICER = "Action Officer"
 
 
 def make_officer(username, campus, department):
