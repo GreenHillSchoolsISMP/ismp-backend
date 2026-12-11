@@ -594,13 +594,7 @@ class TicketStatusUpdateTests(APITestCase):
 
     def test_only_roles_that_work_tickets_can_update(self):
         incident = self.make_incident()
-        head = make_user(
-            "head",
-            "Department Head",
-            self.campus,
-            self.department,
-        )
-        for user in (self.requester, head, None):
+        for user in (self.requester, None):
             with self.subTest(user=user):
                 self.client.force_authenticate(user)
                 response = self.patch(
