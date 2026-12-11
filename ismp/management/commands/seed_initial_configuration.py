@@ -252,13 +252,13 @@ SUBCATEGORY_RENAMES = {
 
 INITIAL_SCHOOLS = {
     "Greenhill Kibuli": (
-        "Greenhill Academy Nursery - Kibuli",
-        "Greenhill Academy Primary - Kibuli",
-        "Greenhill Academy Secondary - Kibuli",
+        "Greenhill Nursery School",
+        "Greenhill Primary School",
+        "Greenhill Secondary School",
     ),
     "Greenhill Buwaate": (
-        "Greenhill Academy Nursery - Buwaate",
-        "Greenhill Academy Primary - Buwaate",
+        "Greenhill Nursery School",
+        "Greenhill Primary School",
     ),
     "Greenhill International": ("Greenhill International School",),
 }
