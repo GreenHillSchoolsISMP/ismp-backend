@@ -28,6 +28,7 @@ from ismp.campus_queue import (
     ROLE_OFFICER,
     ROLE_SUPERVISOR,
     get_queue_scope,
+    role_for,
 )
 from ismp.models import WorkNote
 from ismp.oidc_auth import ISMPBearerRequired
@@ -51,7 +52,7 @@ class CanUseWorkNotes(BasePermission):
             return False
         if request.method in SAFE_METHODS:
             return True
-        return scope[0].role in NOTE_WRITE_ROLES
+        return role_for(request.user) in NOTE_WRITE_ROLES
 
 
 class WorkNoteSerializer(serializers.ModelSerializer):
