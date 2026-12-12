@@ -47,6 +47,7 @@ from ismp.ticket_status import (
     NOT_STARTED_STATUSES,
     UPDATED_FIELD,
     find_ticket,
+    OWN_TICKET_MESSAGE,
     notify_requester,
 )
 
@@ -584,6 +585,8 @@ class SelfAssignTicketView(TicketAssignmentBaseView):
         if found is None:
             return self._not_found()
         kind, ticket = found
+        if ticket.requester_id is not None and ticket.requester_id == request.user.pk:
+            return _conflict(OWN_TICKET_MESSAGE)
         role = role_for(request.user)
         resolver = last_resolver(kind, ticket)
         may_take_reopened = role == ROLE_SUPERVISOR and (
@@ -708,6 +711,8 @@ class AcceptTicketView(TicketAssignmentBaseView):
         if found is None:
             return self._not_found()
         kind, ticket = found
+        if ticket.requester_id is not None and ticket.requester_id == request.user.pk:
+            return _conflict(OWN_TICKET_MESSAGE)
 
         now = timezone.now()
         was_tagged = ticket.auto_assigned

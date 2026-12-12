@@ -64,19 +64,21 @@ def ticket_number(kind, ticket):
 
 
 def pool_profiles(ticket):
-    """Active officers of the ticket's campus and department."""
+    """Active officers of the ticket's campus and department.
+
+    Whoever raised the ticket is left out: nobody works their own ticket.
+    """
     if not ticket.campus_id or not ticket.department_id:
         return UserProfile.objects.none()
-    return (
-        UserProfile.objects.filter(
-            role=ROLE_OFFICER,
-            campus_id=ticket.campus_id,
-            department_id=ticket.department_id,
-            user__is_active=True,
-        )
-        .select_related("user")
-        .order_by("user_id")
+    profiles = UserProfile.objects.filter(
+        role=ROLE_OFFICER,
+        campus_id=ticket.campus_id,
+        department_id=ticket.department_id,
+        user__is_active=True,
     )
+    if ticket.requester_id is not None:
+        profiles = profiles.exclude(user_id=ticket.requester_id)
+    return profiles.select_related("user").order_by("user_id")
 
 
 def active_ticket_counts(user_ids):
