@@ -61,6 +61,7 @@ from ismp.models import (
     ServiceTitleOption,
     SsoSession,
 )
+from ismp.notifications import visible_queryset
 from ismp.oidc_auth import (
     ConditionalGreenHillTokenAuthentication,
     ISMPAdminRequired,
@@ -1965,6 +1966,10 @@ class ProfilePasswordView(APIView):
 '''
 This view allows users to retrieve their notifications, including both 
 personal notifications and broadcast notifications.
+
+A notification names a ticket, so it is authorized under the acting context as
+well as under the account: see ``ismp.notifications``. A response that nought
+about a ticket the current scope cannot open is worse than a missing one.
 '''
 class NotificationListView(APIView):
 
@@ -1976,6 +1981,7 @@ class NotificationListView(APIView):
         user = current_user(request)
         ensure_profile(user)
         notifications = Notification.objects.filter(Q(user=user) | Q(user__isnull=True))
+        notifications = visible_queryset(user, notifications)
         return Response(NotificationSerializer(notifications, many=True).data)
 
     @extend_schema(tags=["Notifications"], request=None, responses={204: None})
@@ -1998,9 +2004,12 @@ class NotificationReadView(APIView):
     )
     def post(self, request, pk):
         user = current_user(request)
-        notification = get_object_or_404(
-            Notification, Q(user=user) | Q(user__isnull=True), pk=pk
+        # A notification the acting context may not see must be a 404 here too,
+        # otherwise marking it read would confirm that it exists.
+        visible = visible_queryset(
+            user, Notification.objects.filter(Q(user=user) | Q(user__isnull=True))
         )
+        notification = get_object_or_404(visible, pk=pk)
         if not notification.read:
             notification.read = True
             notification.save(update_fields=["read"])
@@ -2020,7 +2029,8 @@ class NotificationReadAllView(APIView):
     )
     def post(self, request):
         user = current_user(request)
-        updated = Notification.objects.filter(user=user, read=False).update(read=True)
+        visible = visible_queryset(user, Notification.objects.filter(user=user))
+        updated = visible.filter(read=False).update(read=True)
         return Response({"updated": updated})
 
 
@@ -2033,7 +2043,8 @@ class NotificationClearView(APIView):
     @extend_schema(tags=["Notifications"], request=None, responses={204: None})
     def post(self, request):
         user = current_user(request)
-        Notification.objects.filter(user=user).delete()
+        visible = visible_queryset(user, Notification.objects.filter(user=user))
+        visible.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 '''
