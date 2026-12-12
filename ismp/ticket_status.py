@@ -33,6 +33,7 @@ from ismp.campus_queue import (
     ROLE_OFFICER,
     ROLE_SUPERVISOR,
     get_queue_scope,
+    role_for,
 )
 from ismp.models import (
     Incident,
@@ -90,7 +91,7 @@ class CanUpdateTicketStatus(BasePermission):
 
     def has_permission(self, request, view):
         scope = get_queue_scope(request.user)
-        return scope is not None and scope[0].role in STATUS_UPDATE_ROLES
+        return scope is not None and role_for(request.user) in STATUS_UPDATE_ROLES
 
 
 class TicketStatusUpdateSerializer(serializers.Serializer):
