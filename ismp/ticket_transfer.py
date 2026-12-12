@@ -32,12 +32,14 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ismp.audit import record_audit
+from ismp import access
 from ismp.campus_queue import (
     ROLE_ADMINISTRATOR,
     ROLE_DEPARTMENT_HEAD,
     ROLE_OFFICER,
     ROLE_SUPERVISOR,
     get_queue_scope,
+    role_for,
 )
 from ismp.models import (
     Campus,
@@ -83,7 +85,7 @@ class CanTransferTickets(BasePermission):
 
     def has_permission(self, request, view):
         scope = get_queue_scope(request.user)
-        return scope is not None and scope[0].role in TRANSFER_ROLES
+        return scope is not None and role_for(request.user) in TRANSFER_ROLES
 
 
 def _model_for(kind):
@@ -115,6 +117,23 @@ def _team_user_ids(campus_id, department_id, exclude_user_id=None):
 
     if campus_id is None or department_id is None:
         return []
+    if access.placements_enabled():
+        holders = set()
+        for role_code in (
+            access.ROLE_OFFICER,
+            access.ROLE_SUPERVISOR,
+        ):
+            holders.update(
+                access.role_holders_q(
+                    role_code,
+                    department_id=department_id,
+                    campus_id=campus_id,
+                )
+                .filter(user__is_active=True)
+                .values_list("user_id", flat=True)
+            )
+        holders.discard(exclude_user_id)
+        return sorted(holders)
     profiles = UserProfile.objects.filter(
         role__in=TEAM_ROLES,
         campus_id=campus_id,
