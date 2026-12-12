@@ -718,6 +718,21 @@ def wants_everything(request):
         and sees_every_incident(request.user)
     )
 
+def _with_assignment(rows, tickets, viewer):
+    """Add ``is_assigned`` and ``assigned_to_name`` to each serialized row.
+
+    The history lists feed the My tickets page, which shows who is working on
+    each ticket. The rule is the one the tracking payload already uses
+    (``_assignment_fields``): the name appears only once an officer has accepted
+    the ticket, and only for the requester or queue staff.
+    """
+
+    return [
+        {**row, **_assignment_fields(ticket, viewer)}
+        for row, ticket in zip(rows, tickets, strict=True)
+    ]
+
+
 class IncidentHistoryView(APIView):
     """Return the authenticated user's incident history."""
 
@@ -741,6 +756,7 @@ class IncidentHistoryView(APIView):
             "campus",
             "department",
             "school",
+            "assigned_to__profile",
         ).prefetch_related(
             "attachments",
         ).order_by("-created_at", "-id")
@@ -804,7 +820,9 @@ class IncidentHistoryView(APIView):
             view=self,
         )
         serializer = IncidentSerializer(page, many=True)
-        return paginator.get_paginated_response(serializer.data)
+        return paginator.get_paginated_response(
+            _with_assignment(serializer.data, page, request.user)
+        )
 
 
 class ServiceRequestHistoryView(APIView):
@@ -830,6 +848,7 @@ class ServiceRequestHistoryView(APIView):
         service_requests = service_requests.select_related(
             "service",
             "campus",
+            "assigned_to__profile",
         ).annotate(
             attachment_count=Count("attachments"),
         ).order_by("-createdAt", "-id")
@@ -870,7 +889,9 @@ class ServiceRequestHistoryView(APIView):
             page,
             many=True,
         )
-        return paginator.get_paginated_response(serializer.data)
+        return paginator.get_paginated_response(
+            _with_assignment(serializer.data, page, request.user)
+        )
     
 '''
 Incident submission view. This view allows users to submit new incidents. 

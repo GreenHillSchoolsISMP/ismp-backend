@@ -3,7 +3,16 @@ from django.contrib.auth.models import User
 from django.test import override_settings
 from rest_framework.test import APIClient
 
-from ismp.models import Campus, Category, Incident, Subcategory, UserProfile
+from django.utils import timezone
+
+from ismp.models import (
+    Campus,
+    Category,
+    Incident,
+    ServiceRequest,
+    Subcategory,
+    UserProfile,
+)
 
 HISTORY_URL = "/api/v1/incidents/history/"
 
@@ -359,3 +368,127 @@ def test_without_enforcement_a_superuser_still_sees_every_incident(
 
     assert response.status_code == 200
     assert response.data["count"] == 14
+
+
+SERVICE_HISTORY_URL = "/api/v1/service-requests/"
+
+
+def _row(response, ticket_number, key="ticket_number"):
+    return next(
+        item for item in response.data["results"] if item[key] == ticket_number
+    )
+
+
+@pytest.mark.django_db
+def test_incident_history_names_the_officer_who_accepted_the_ticket(history_data):
+    officer = User.objects.create_user(username="accepting.officer", password="x")
+    incident = history_data["user_incidents"][0]
+    incident.assigned_to = officer
+    incident.auto_assigned = True
+    incident.accepted_at = timezone.now()
+    incident.save()
+
+    client = APIClient()
+    client.force_authenticate(user=history_data["user"])
+    response = client.get(HISTORY_URL, {"page_size": 20})
+
+    row = _row(response, incident.ticket_number)
+    assert row["is_assigned"] is True
+    assert row["assigned_to_name"] == "accepting.officer"
+
+
+@pytest.mark.django_db
+def test_incident_history_hides_an_auto_assignment_nobody_accepted(history_data):
+    officer = User.objects.create_user(username="suggested.officer", password="x")
+    incident = history_data["user_incidents"][1]
+    incident.assigned_to = officer
+    incident.auto_assigned = True
+    incident.accepted_at = None
+    incident.save()
+
+    client = APIClient()
+    client.force_authenticate(user=history_data["user"])
+    response = client.get(HISTORY_URL, {"page_size": 20})
+
+    row = _row(response, incident.ticket_number)
+    assert row["is_assigned"] is False
+    assert row["assigned_to_name"] is None
+
+
+@pytest.mark.django_db
+def test_incident_history_marks_an_unassigned_ticket_as_unassigned(history_data):
+    client = APIClient()
+    client.force_authenticate(user=history_data["user"])
+    response = client.get(HISTORY_URL, {"page_size": 20})
+
+    assert response.data["results"]
+    for row in response.data["results"]:
+        assert row["is_assigned"] is False
+        assert row["assigned_to_name"] is None
+
+
+@pytest.mark.django_db
+def test_incident_history_does_not_query_per_row_for_the_officer(
+    history_data, django_assert_max_num_queries
+):
+    officer = User.objects.create_user(username="busy.officer", password="x")
+    for incident in history_data["user_incidents"]:
+        incident.assigned_to = officer
+        incident.accepted_at = timezone.now()
+        incident.save()
+
+    client = APIClient()
+    client.force_authenticate(user=history_data["user"])
+    # The cost must not grow with the number of tickets on the page.
+    with django_assert_max_num_queries(25):
+        response = client.get(HISTORY_URL, {"page_size": 20})
+
+    assert response.status_code == 200
+    assert all(row["assigned_to_name"] == "busy.officer" for row in response.data["results"])
+
+
+@pytest.mark.django_db
+def test_service_request_history_names_the_officer_who_accepted_it(history_data):
+    requester = history_data["user"]
+    officer = User.objects.create_user(username="service.officer", password="x")
+    accepted = ServiceRequest.objects.create(
+        ticketNumber="REQ-HISTORY-0001",
+        ticket_type="SERVICE",
+        requester=requester,
+        campus=history_data["campus"],
+        category="Transport",
+        title="Book a bus",
+        service_location="Main reception",
+        description="Please book a bus.",
+        urgency="HIGH",
+        status="IN_PROGRESS",
+        reportedBy="History User",
+        assigned_to=officer,
+        auto_assigned=False,
+        accepted_at=timezone.now(),
+    )
+    waiting = ServiceRequest.objects.create(
+        ticketNumber="REQ-HISTORY-0002",
+        ticket_type="SERVICE",
+        requester=requester,
+        campus=history_data["campus"],
+        category="Transport",
+        title="Book a minibus",
+        service_location="Main reception",
+        description="Please book a minibus.",
+        urgency="HIGH",
+        status="SUBMITTED",
+        reportedBy="History User",
+    )
+
+    client = APIClient()
+    client.force_authenticate(user=requester)
+    response = client.get(SERVICE_HISTORY_URL, {"page_size": 20})
+
+    assert response.status_code == 200
+    taken = _row(response, accepted.ticketNumber, key="ticketNumber")
+    assert taken["is_assigned"] is True
+    assert taken["assigned_to_name"] == "service.officer"
+    open_row = _row(response, waiting.ticketNumber, key="ticketNumber")
+    assert open_row["is_assigned"] is False
+    assert open_row["assigned_to_name"] is None
