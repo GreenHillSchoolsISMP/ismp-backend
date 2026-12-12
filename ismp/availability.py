@@ -35,7 +35,7 @@ from ismp.models import (
     TicketAuditEntry,
 )
 from ismp.suggestions import set_suggested
-from ismp.campus_queue import ROLE_OFFICER, get_queue_scope
+from ismp.campus_queue import ROLE_OFFICER, get_queue_scope, role_for
 from ismp.ticket_assignment import NOT_STARTED_STATUSES, CanAssignTickets
 from ismp.ticket_status import KIND_INCIDENT, KIND_SERVICE, UPDATED_FIELD
 
@@ -54,7 +54,7 @@ class CanSetAvailability(CanAssignTickets):
 
     def has_permission(self, request, view):
         scope = get_queue_scope(request.user)
-        return scope is not None and scope[0].role == ROLE_OFFICER
+        return scope is not None and role_for(request.user) == ROLE_OFFICER
 
 
 class AvailabilityUpdateSerializer(serializers.Serializer):
