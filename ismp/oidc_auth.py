@@ -19,7 +19,7 @@ from rest_framework.authentication import CSRFCheck
 from rest_framework.permissions import BasePermission, IsAdminUser
 
 from ismp import auth_identity, bff
-from ismp.auth_roles import role_from_claims, sync_placement, sync_role
+from ismp.auth_roles import role_from_claims, sync_grants, sync_placement, sync_role
 from ismp.auth_systems import DEFAULT_ISMP_SYSTEM_NAMES, ismp_system_names
 from ismp.bff import AUTH_ISSUER
 from ismp.models import UserProfile
@@ -67,6 +67,11 @@ class ISMPAdminRequired(IsAdminUser):
 
     With enforcement off there is no identity provider to ask, so the old
     Django-staff check stands for local development.
+
+    When the placement engine is switched on, "Administrator" stops being a
+    word on a profile and becomes an organisation-wide placement, so the check
+    is delegated to :mod:`ismp.permissions` and there is exactly one place that
+    decides who an Administrator is.
     """
 
     def has_permission(self, request, view):
@@ -74,6 +79,11 @@ class ISMPAdminRequired(IsAdminUser):
             return super().has_permission(request, view)
         if not ISMPBearerRequired().has_permission(request, view):
             return False
+        from ismp import access
+        from ismp.permissions import administrator_placements
+
+        if access.placements_enabled():
+            return bool(administrator_placements(request.user))
         try:
             return request.user.profile.role == "Administrator"
         except UserProfile.DoesNotExist:
@@ -261,6 +271,9 @@ def _link_auth_subject(claims, email, subject):
 
     if not user.is_active:
         raise exceptions.AuthenticationFailed("Account is inactive.")
+    # A sign-in is a real claims fetch, so this is one of the two places
+    # allowed to withdraw a grant: everything else leaves the table alone.
+    sync_grants(profile, claims)
     sync_placement(profile, claims)
     return user
 
