@@ -472,7 +472,7 @@ def _with_suggestions(queryset, params):
 
 def _incident_queryset(scope, params, now):
     queryset = Incident.objects.select_related(
-        "department", "category", "subcategory", "campus", "requester", "assigned_to__profile"
+        "department", "category", "subcategory", "campus", "school", "requester", "assigned_to__profile"
     ).prefetch_related(
         Prefetch(
             "sla_escalations",
@@ -506,7 +506,7 @@ def _service_queryset(scope, params, now):
     # Legacy ticket_type="INCIDENT" rows are left out: incidents live in the
     # Incident table, so including them would duplicate tickets.
     queryset = ServiceRequest.objects.select_related(
-        "service", "department", "campus", "requester", "assigned_to__profile"
+        "service", "department", "campus", "school", "requester", "assigned_to__profile"
     ).filter(ticket_type="SERVICE", deleted_at__isnull=True, **scope)
     queryset = queryset.prefetch_related("allocations__resource")
     queryset = annotate_reopened(queryset, "service")
@@ -614,6 +614,8 @@ def _serialize_incident(incident, now, viewer_id=None):
         "location": incident.location,
         "campus_id": incident.campus_id,
         "campus": incident.campus.name,
+        "school_id": incident.school_id,
+        "school": incident.school.name if incident.school_id else "",
         "department_id": incident.department_id,
         "department": (
             incident.department.name if incident.department_id else ""
@@ -712,6 +714,8 @@ def _serialize_service(ticket, now, viewer_id=None):
         "location": ticket.service_location,
         "campus_id": ticket.campus_id,
         "campus": ticket.campus.name if ticket.campus_id else "",
+        "school_id": ticket.school_id,
+        "school": ticket.school.name if ticket.school_id else "",
         "department_id": ticket.department_id,
         "department": (
             ticket.department.name if ticket.department_id else ""
@@ -797,6 +801,8 @@ QueueResponseSerializer = inline_serializer(
                 "location": serializers.CharField(),
                 "campus_id": serializers.IntegerField(allow_null=True),
                 "campus": serializers.CharField(),
+                "school_id": serializers.IntegerField(allow_null=True),
+                "school": serializers.CharField(),
                 "department_id": serializers.IntegerField(allow_null=True),
                 "department": serializers.CharField(),
                 "reported_by": serializers.CharField(),

@@ -3,11 +3,11 @@ from django.db import transaction
 
 from ismp.incident_title_defaults import INCIDENT_TITLE_DEFAULTS
 from ismp.models import (
-    School,
     Campus,
     Category,
     Department,
     IncidentTitleOption,
+    School,
     Subcategory,
 )
 
