@@ -28,12 +28,14 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp import access
 from ismp.campus_queue import (
     ROLE_ADMINISTRATOR,
     ROLE_DEPARTMENT_HEAD,
     ROLE_OFFICER,
     ROLE_SUPERVISOR,
     get_queue_scope,
+    role_for,
 )
 from ismp.models import Campus, Department, UserProfile, WorkOrder, WorkOrderEvent
 from ismp.oidc_auth import ISMPBearerRequired
@@ -124,6 +126,12 @@ def _queryset(scope):
 
 def _within_scope(profile, department_id, campus_id):
     """May this person raise a work order in this department and campus?"""
+    if access.placements_enabled():
+        scope = access.scope_or_none(profile.user)
+        return bool(
+            scope is not None
+            and scope.allow(department_id=department_id, campus_id=campus_id)
+        )
     if profile.role == ROLE_ADMINISTRATOR:
         return True
     if profile.role == ROLE_DEPARTMENT_HEAD:
@@ -207,6 +215,18 @@ class CompleteSerializer(serializers.Serializer):
 def _check_assignee(user, department_id, campus_id):
     """A work order is given to someone who works in its department."""
     if user is None:
+        return
+    if access.placements_enabled():
+        covered = any(
+            placement.covers(
+                campus_id=campus_id, department_id=department_id, school_id=None
+            )
+            for placement in access.live_placements(user)
+        )
+        if not covered:
+            raise ValidationError(
+                {"assigned_to": ["Choose someone who works in this department."]}
+            )
         return
     profile = getattr(user, "profile", None)
     if profile is None or profile.role not in ASSIGNEE_ROLES or profile.department_id != department_id:
@@ -297,7 +317,7 @@ class WorkOrderListView(APIView):
                     "urgent": len(urgent),
                     "overdue": sum(1 for row in rows if row["overdue"]),
                 },
-                "scope": {"role": profile.role, "can_create": True},
+                "scope": {"role": role_for(request.user) or profile.role, "can_create": True},
                 "results": rows,
             }
         )
@@ -317,7 +337,7 @@ class WorkOrderListView(APIView):
         if not _within_scope(profile, department.pk, campus.pk):
             raise PermissionDenied(
                 "You can only raise work orders for your own department"
-                + ("." if profile.role == ROLE_DEPARTMENT_HEAD else " and campus.")
+                + ("." if role_for(request.user) == ROLE_DEPARTMENT_HEAD else " and campus.")
             )
         due = data.get("due_date")
         if due is not None and due < timezone.localdate():
