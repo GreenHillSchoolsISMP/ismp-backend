@@ -15,7 +15,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ismp.oidc_auth import ISMPBearerRequired
-from ismp.campus_queue import ROLE_SUPERVISOR, get_queue_scope
+from ismp.campus_queue import ROLE_SUPERVISOR, get_queue_scope, role_for
 from ismp.executive_report import parse_period, period_filter
 from ismp.models import Incident, ServiceRequest
 
@@ -32,7 +32,7 @@ class CanViewDepartmentReport(BasePermission):
 
     def has_permission(self, request, view):
         scope = get_queue_scope(request.user)
-        return scope is not None and scope[0].role == ROLE_SUPERVISOR
+        return scope is not None and role_for(request.user) == ROLE_SUPERVISOR
 
 
 class StatusCountSerializer(serializers.Serializer):
@@ -92,11 +92,18 @@ class DepartmentReportSerializer(serializers.Serializer):
     service_requests = ItemStatisticsSerializer(allow_null=True)
 
 
-def _base_queryset(model, profile, date_field, start, end, **extra):
+def _base_queryset(model, scope, date_field, start, end, **extra):
+    """The report's rows: the department scope, and nothing wider.
+
+    ``scope`` is the filter dict from :func:`get_queue_scope`, which names
+    ``campus_id`` and ``department_id`` in both authorization worlds. Reading it
+    here means the report follows the acting role's placements instead of the
+    two profile columns, which would be stale the moment somebody switched role.
+    """
+
     return model.objects.filter(
         deleted_at__isnull=True,
-        campus_id=profile.campus_id,
-        department_id=profile.department_id,
+        **scope,
         **extra,
         **period_filter(date_field, start, end),
     )
@@ -276,7 +283,7 @@ class DepartmentReportView(APIView):
         },
     )
     def get(self, request):
-        profile, _ = get_queue_scope(request.user)
+        _profile, scope = get_queue_scope(request.user)
         start, end, errors = parse_period(request.query_params)
         if errors:
             return Response(errors, status=status.HTTP_400_BAD_REQUEST)
@@ -302,7 +309,7 @@ class DepartmentReportView(APIView):
         if item_type in {"all", "incident"}:
             incident_queryset = _base_queryset(
                 Incident,
-                profile,
+                scope,
                 "created_at",
                 start,
                 end,
@@ -317,7 +324,7 @@ class DepartmentReportView(APIView):
         if item_type in {"all", "service_request"}:
             service_request_queryset = _base_queryset(
                 ServiceRequest,
-                profile,
+                scope,
                 "createdAt",
                 start,
                 end,
