@@ -34,14 +34,16 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp import access
 from ismp.auto_assignment import ticket_number, ticket_title
 from ismp.campus_queue import (
     ROLE_ADMINISTRATOR,
     ROLE_DEPARTMENT_HEAD,
     ROLE_OFFICER,
     get_queue_scope,
+    role_for,
 )
-from ismp.models import Incident, ServiceRequest
+from ismp.models import Department, Incident, ServiceRequest
 from ismp.oidc_auth import ISMPBearerRequired
 from ismp.sla_config import load_calendar
 from ismp.sla_display import sla_display_fields
@@ -79,7 +81,10 @@ class CanViewTeamWorkload(BasePermission):
 
     def has_permission(self, request, view):
         scope = get_queue_scope(request.user)
-        return scope is not None and scope[0].role in WORKLOAD_ROLES
+        # role_for reads the acting role once placements are on, so a
+        # Supervisor who is currently working as an Action Officer cannot open
+        # the team view just because of the role their profile remembers.
+        return scope is not None and role_for(request.user) in WORKLOAD_ROLES
 
 
 def _tickets(model, **filters):
@@ -111,27 +116,73 @@ def _int_param(params, name):
         raise ValidationError({name: "Use a number."}) from None
 
 
+def _department_name(department_id, profile):
+    """The department's name for the payload, without trusting the profile row.
+
+    The id comes from the scope, so it is the department being reported on; the
+    profile is only consulted to save a query in the common case where they
+    happen to agree.
+    """
+
+    if not department_id:
+        return None
+    if profile is not None and profile.department_id == department_id:
+        return profile.department.name if profile.department_id else None
+    return (
+        Department.objects.filter(pk=department_id)
+        .values_list("name", flat=True)
+        .first()
+    )
+
+
 def _officers(user, params):
     """The officers this person may see, narrowed by the page's filters."""
     profile, scope = get_queue_scope(user)
 
-    officers = (
-        get_user_model()
-        .objects.filter(is_active=True, profile__role=ROLE_OFFICER)
-        .select_related("profile__campus", "profile__department", "availability")
+    if access.placements_enabled():
+        # Who counts as an officer is a placement question now, not a profile
+        # label: somebody who holds the role here belongs on this roster even if
+        # their profile still remembers a stronger role. The location filters go
+        # through the placements too, because a placed officer's profile columns
+        # record where they *sit*, not where they work.
+        scope_department = scope.get("department_id")
+        requested = _int_param(params, "department")
+        if (
+            scope_department is not None
+            and requested is not None
+            and requested != scope_department
+        ):
+            # A department outside the scope is not shown, and is not an error:
+            # the page asked to narrow, and there is nothing here to narrow to.
+            return profile, scope, get_user_model().objects.none()
+
+        officers = get_user_model().objects.filter(
+            is_active=True,
+            pk__in=access.role_holders_q(
+                access.ROLE_OFFICER,
+                department_id=(
+                    scope_department if scope_department is not None else requested
+                ),
+                campus_id=_int_param(params, "campus"),
+            ),
+        )
+    else:
+        officers = get_user_model().objects.filter(
+            is_active=True, profile__role=ROLE_OFFICER
+        )
+        # The scope comes from the role; filters can only narrow it further.
+        if "department_id" in scope:
+            officers = officers.filter(profile__department_id=scope["department_id"])
+        department = _int_param(params, "department")
+        if department is not None:
+            officers = officers.filter(profile__department_id=department)
+        campus = _int_param(params, "campus")
+        if campus is not None:
+            officers = officers.filter(profile__campus_id=campus)
+
+    officers = officers.select_related(
+        "profile__campus", "profile__department", "availability"
     )
-
-    # The scope comes from the role; filters can only narrow it further.
-    if "department_id" in scope:
-        officers = officers.filter(profile__department_id=scope["department_id"])
-
-    department = _int_param(params, "department")
-    if department is not None:
-        officers = officers.filter(profile__department_id=department)
-
-    campus = _int_param(params, "campus")
-    if campus is not None:
-        officers = officers.filter(profile__campus_id=campus)
 
     available = params.get("available")
     if available in ("true", "false"):
@@ -350,12 +401,10 @@ class TeamWorkloadView(APIView):
                 "period": period,
                 "generated_at": now,
                 "scope": {
-                    "role": profile.role,
+                    "role": role_for(request.user) or profile.role,
                     "department_id": scope.get("department_id"),
-                    "department": (
-                        profile.department.name
-                        if scope.get("department_id") and profile.department_id
-                        else None
+                    "department": _department_name(
+                        scope.get("department_id"), profile
                     ),
                 },
                 "summary": {
