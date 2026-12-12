@@ -23,12 +23,14 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp import access
 from ismp.oidc_auth import ISMPBearerRequired
 from ismp.campus_queue import (
     ROLE_ADMINISTRATOR,
     ROLE_DEPARTMENT_HEAD,
     ROLE_SUPERVISOR,
     get_queue_scope,
+    role_for,
 )
 from ismp.models import Incident, RootCauseAnalysis
 
@@ -47,7 +49,7 @@ class CanViewRcas(BasePermission):
 
 
 def _require_author(profile):
-    if profile.role not in RCA_AUTHOR_ROLES:
+    if role_for(profile.user) not in RCA_AUTHOR_ROLES:
         raise PermissionDenied("Your role cannot write root cause analyses.")
 
 
@@ -308,6 +310,12 @@ class RcaSubmitView(APIView):
 
 
 def _require_administrator(profile):
+    if access.placements_enabled():
+        from ismp.permissions import administrator_placements
+
+        if administrator_placements(profile.user):
+            return
+        raise PermissionDenied("Only an Administrator can do this.")
     if profile.role != ROLE_ADMINISTRATOR:
         raise PermissionDenied("Only an Administrator can do this.")
 
