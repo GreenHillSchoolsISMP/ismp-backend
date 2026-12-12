@@ -29,6 +29,7 @@ from ismp.campus_queue import (
     ROLE_OFFICER,
     ROLE_SUPERVISOR,
     get_queue_scope,
+    role_for,
 )
 from ismp.models import (
     Incident,
@@ -113,7 +114,7 @@ class CanAssignTickets(BasePermission):
 
     def has_permission(self, request, view):
         scope = get_queue_scope(request.user)
-        return scope is not None and scope[0].role in ASSIGN_ROLES
+        return scope is not None and role_for(request.user) in ASSIGN_ROLES
 
 
 REASSIGN_ROLES = {ROLE_SUPERVISOR, ROLE_DEPARTMENT_HEAD, ROLE_ADMINISTRATOR}
@@ -151,7 +152,7 @@ class CanReassignTickets(BasePermission):
 
     def has_permission(self, request, view):
         scope = get_queue_scope(request.user)
-        return scope is not None and scope[0].role in REASSIGN_ROLES
+        return scope is not None and role_for(request.user) in REASSIGN_ROLES
 
 
 def _display_name(user):
@@ -319,7 +320,7 @@ class EligibleTechniciansView(ReassignTicketBaseView):
             return self._not_found()
         kind, ticket = found
         profiles = self._eligible_profiles(
-            ticket, get_queue_scope(request.user)[0].role, kind
+            ticket, role_for(request.user), kind
         )
         technician_ids = list(
             profiles.values_list("user_id", flat=True)
@@ -407,7 +408,7 @@ class ReassignTicketView(ReassignTicketBaseView):
             return self._not_found()
         kind, ticket = found
 
-        role = get_queue_scope(request.user)[0].role
+        role = role_for(request.user)
         if (
             role == ROLE_ADMINISTRATOR
             and ticket.assigned_to_id is not None
@@ -583,7 +584,7 @@ class SelfAssignTicketView(TicketAssignmentBaseView):
         if found is None:
             return self._not_found()
         kind, ticket = found
-        role = get_queue_scope(request.user)[0].role
+        role = role_for(request.user)
         resolver = last_resolver(kind, ticket)
         may_take_reopened = role == ROLE_SUPERVISOR and (
             resolver is None or resolver.pk != request.user.pk
