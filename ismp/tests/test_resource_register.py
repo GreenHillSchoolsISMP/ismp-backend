@@ -573,3 +573,263 @@ def test_the_custodian_can_be_changed_and_cleared(world):
     assert clear.data["custodian_id"] is None and clear.data["custodian"] == ""
     assert bad.status_code == 400
     assert chairs.adjustments.filter(kind=ResourceAdjustment.KIND_EDITED).count() == 2
+
+
+# --------------------------------------------- what identifies an item, by type
+
+
+def register(user, world, **overrides):
+    return client_for(user).post(
+        reverse("resource-list"), payload(world, **overrides), format="json"
+    )
+
+
+def edit(user, resource, **body):
+    return client_for(user).patch(
+        reverse("resource-detail", args=[resource.pk]), body, format="json"
+    )
+
+
+def test_a_vehicle_is_registered_with_its_number_plate(world):
+    response = register(
+        world.admin, world, name="School bus", resource_type="VEHICLE",
+        total_quantity=1, number_plate="  uax 123b ",
+    )
+
+    assert response.status_code == 201, response.data
+    # One spelling for a plate: capitals, single spaces.
+    assert response.data["number_plate"] == "UAX 123B"
+    assert response.data["serial_number"] == ""
+    assert response.data["seating_capacity"] is None
+    assert Resource.objects.get(pk=response.data["id"]).number_plate == "UAX 123B"
+
+
+@pytest.mark.parametrize(
+    "kind", ["FURNITURE", "AV_EQUIPMENT", "IT_EQUIPMENT", "KITCHEN_EQUIPMENT"]
+)
+def test_equipment_and_furniture_take_a_serial_number(world, kind):
+    response = register(
+        world.admin, world, name=f"Item {kind}", resource_type=kind,
+        total_quantity=1, serial_number=" SN-104 ",
+    )
+
+    assert response.status_code == 201, response.data
+    assert response.data["serial_number"] == "SN-104"
+
+
+def test_a_venue_takes_a_seating_capacity(world):
+    response = register(
+        world.admin, world, name="Main hall", resource_type="VENUE",
+        total_quantity=1, is_bookable=True, seating_capacity=450,
+    )
+
+    assert response.status_code == 201, response.data
+    assert response.data["seating_capacity"] == 450
+
+
+@pytest.mark.parametrize("kind", ["TEACHING_AIDS", "SHARED_SERVICE", "OTHER"])
+def test_the_details_are_optional_and_blank_is_fine_for_every_type(world, kind):
+    response = register(
+        world.admin, world, name=f"Plain {kind}", resource_type=kind,
+        serial_number="", number_plate="", seating_capacity=None,
+    )
+
+    assert response.status_code == 201, response.data
+
+
+def test_a_detail_the_type_does_not_have_is_refused(world):
+    plate_on_chairs = register(
+        world.admin, world, name="Chairs", resource_type="FURNITURE", number_plate="UAX 1"
+    )
+    serial_on_bus = register(
+        world.admin, world, name="Bus", resource_type="VEHICLE", serial_number="SN-1"
+    )
+    seats_on_aids = register(
+        world.admin, world, name="Maps", resource_type="TEACHING_AIDS", seating_capacity=30
+    )
+
+    assert plate_on_chairs.status_code == 400
+    assert "number_plate" in plate_on_chairs.data
+    assert serial_on_bus.status_code == 400
+    assert "serial_number" in serial_on_bus.data
+    assert seats_on_aids.status_code == 400
+    assert "seating_capacity" in seats_on_aids.data
+    assert not Resource.objects.filter(name__in=["Chairs", "Bus", "Maps"]).exists()
+
+
+def test_a_number_plate_belongs_to_one_vehicle(world):
+    first = register(
+        world.admin, world, name="Bus", resource_type="VEHICLE", number_plate="UAX 123B"
+    )
+    # Same plate on another campus, in different letters: still the same plate.
+    second = register(
+        world.admin, world, name="Van", resource_type="VEHICLE",
+        campus=world.buwaate.pk, number_plate="uax  123b",
+    )
+
+    assert first.status_code == 201
+    assert second.status_code == 400
+    assert first.data["code"] in second.data["number_plate"][0]
+
+
+def test_a_serial_number_is_used_once_in_a_department(world):
+    register(world.admin, world, name="Laptop A", resource_type="IT_EQUIPMENT", serial_number="SN-9")
+    again = register(
+        world.admin, world, name="Laptop B", resource_type="IT_EQUIPMENT", serial_number="sn-9"
+    )
+    other_department = register(
+        world.admin, world, name="Laptop C", resource_type="IT_EQUIPMENT",
+        department=world.ict.pk, serial_number="SN-9",
+    )
+
+    assert again.status_code == 400
+    assert "serial_number" in again.data
+    assert other_department.status_code == 201
+
+
+def test_a_manager_sets_and_changes_a_detail_and_it_is_recorded(world):
+    bus = make_resource(world, name="Bus", resource_type=Resource.TYPE_VEHICLE, total=1)
+
+    response = edit(world.supervisor, bus, number_plate="uah 777k")
+
+    assert response.status_code == 200, response.data
+    assert response.data["number_plate"] == "UAH 777K"
+    entry = bus.adjustments.get(kind=ResourceAdjustment.KIND_EDITED)
+    assert "number plate" in entry.reason
+
+
+def test_saving_a_plate_unchanged_is_not_a_clash_with_itself(world):
+    bus = make_resource(
+        world, name="Bus", resource_type=Resource.TYPE_VEHICLE, total=1, number_plate="UAX 1"
+    )
+
+    response = edit(world.supervisor, bus, number_plate="uax 1", name="School bus")
+
+    assert response.status_code == 200, response.data
+
+
+def test_changing_the_type_drops_the_details_the_new_type_does_not_have(world):
+    bus = make_resource(
+        world, name="Thing", resource_type=Resource.TYPE_VEHICLE, total=1, number_plate="UAX 1"
+    )
+
+    response = edit(world.head, bus, resource_type="FURNITURE", serial_number="SN-5")
+
+    assert response.status_code == 200, response.data
+    assert response.data["number_plate"] == ""
+    assert response.data["serial_number"] == "SN-5"
+    entry = bus.adjustments.get(kind=ResourceAdjustment.KIND_EDITED)
+    assert "number plate" in entry.reason
+
+
+def test_an_edit_cannot_add_a_detail_the_type_does_not_have(world):
+    chairs = make_resource(world)
+
+    response = edit(world.head, chairs, number_plate="UAX 1")
+
+    assert response.status_code == 400
+    chairs.refresh_from_db()
+    assert chairs.number_plate == ""
+
+
+def test_the_register_search_finds_a_plate_or_a_serial_number(world):
+    make_resource(world, name="Bus", resource_type=Resource.TYPE_VEHICLE, total=1, number_plate="UAX 123B")
+    make_resource(world, name="Laptop", resource_type=Resource.TYPE_IT, total=1, serial_number="SN-ABC-77")
+    make_resource(world, name="Chairs")
+
+    by_plate = client_for(world.admin).get(reverse("resource-list"), {"search": "123b"})
+    by_serial = client_for(world.admin).get(reverse("resource-list"), {"search": "abc-77"})
+
+    assert names(by_plate) == ["Bus"]
+    assert names(by_serial) == ["Laptop"]
+
+
+def test_the_list_and_the_detail_carry_the_details(world):
+    bus = make_resource(
+        world, name="Bus", resource_type=Resource.TYPE_VEHICLE, total=1, number_plate="UAX 1"
+    )
+
+    listed = client_for(world.admin).get(reverse("resource-list")).data["results"][0]
+    detail = client_for(world.admin).get(reverse("resource-detail", args=[bus.pk])).data
+
+    assert listed["number_plate"] == detail["number_plate"] == "UAX 1"
+    assert detail["serial_number"] == "" and detail["seating_capacity"] is None
+
+
+def test_other_takes_a_description_and_a_labelled_identifier(world):
+    response = register(
+        world.admin, world, name="Projector cart", resource_type="OTHER",
+        total_quantity=1, item_description="  Trolley with  two shelves ",
+        identifier_label="  Asset  tag ", identifier_value=" AT-0042 ",
+    )
+
+    assert response.status_code == 201, response.data
+    assert response.data["item_description"] == "Trolley with two shelves"
+    assert response.data["identifier_label"] == "Asset tag"
+    assert response.data["identifier_value"] == "AT-0042"
+
+
+def test_other_may_have_just_a_description(world):
+    response = register(
+        world.admin, world, name="Cart", resource_type="OTHER",
+        total_quantity=1, item_description="Trolley",
+    )
+
+    assert response.status_code == 201, response.data
+    assert response.data["identifier_value"] == ""
+
+
+def test_an_identifier_needs_both_its_kind_and_its_value(world):
+    no_kind = register(
+        world.admin, world, name="Cart", resource_type="OTHER",
+        total_quantity=1, identifier_value="AT-1",
+    )
+    no_value = register(
+        world.admin, world, name="Cart 2", resource_type="OTHER",
+        total_quantity=1, identifier_label="Asset tag",
+    )
+
+    assert no_kind.status_code == 400 and "identifier_label" in no_kind.data
+    assert no_value.status_code == 400 and "identifier_value" in no_value.data
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"item_description": "Yellow"}, {"identifier_label": "Asset tag", "identifier_value": "AT-1"}],
+)
+def test_the_other_details_are_refused_on_a_type_with_its_own(world, extra):
+    response = register(
+        world.admin, world, name="Bus", resource_type="VEHICLE", total_quantity=1, **extra
+    )
+
+    assert response.status_code == 400
+
+
+def test_the_same_typed_identifier_cannot_be_used_twice_in_a_department(world):
+    first = register(
+        world.admin, world, name="Cart", resource_type="OTHER",
+        total_quantity=1, identifier_label="Asset tag", identifier_value="AT-1",
+    )
+    again = register(
+        world.admin, world, name="Cart two", resource_type="OTHER",
+        total_quantity=1, identifier_label="asset tag", identifier_value="at-1",
+    )
+
+    assert first.status_code == 201
+    assert again.status_code == 400
+    assert "already registered" in str(again.data["identifier_value"])
+
+
+def test_the_other_details_are_dropped_when_the_type_changes(world):
+    created = register(
+        world.admin, world, name="Cart", resource_type="OTHER",
+        total_quantity=1, item_description="Trolley",
+        identifier_label="Asset tag", identifier_value="AT-1",
+    )
+    resource = Resource.objects.get(pk=created.data["id"])
+
+    response = edit(world.admin, resource, resource_type="FURNITURE")
+
+    assert response.status_code == 200, response.data
+    resource.refresh_from_db()
+    assert (resource.item_description, resource.identifier_label, resource.identifier_value) == ("", "", "")

@@ -2542,6 +2542,28 @@ class Resource(models.Model):
         (TYPE_OTHER, "Other"),
     )
 
+    # What identifies the item, by type. A vehicle is told apart by its number
+    # plate, equipment and furniture by a serial number, a venue by how many it
+    # seats. Stock counted by the piece (teaching aids, kitchen supplies) and
+    # shared services have nothing of the kind.
+    FIELD_NUMBER_PLATE = "number_plate"
+    FIELD_SERIAL_NUMBER = "serial_number"
+    FIELD_SEATING_CAPACITY = "seating_capacity"
+    # "Other" has no fixed kind of detail: the person describes what it is, and
+    # may say what identifies it (a serial number, an asset tag...) and its value.
+    FIELD_ITEM_DESCRIPTION = "item_description"
+    FIELD_IDENTIFIER_LABEL = "identifier_label"
+    FIELD_IDENTIFIER_VALUE = "identifier_value"
+    IDENTIFIER_FIELDS = {
+        TYPE_FURNITURE: (FIELD_SERIAL_NUMBER,),
+        TYPE_AV: (FIELD_SERIAL_NUMBER,),
+        TYPE_IT: (FIELD_SERIAL_NUMBER,),
+        TYPE_KITCHEN: (FIELD_SERIAL_NUMBER,),
+        TYPE_VEHICLE: (FIELD_NUMBER_PLATE,),
+        TYPE_VENUE: (FIELD_SEATING_CAPACITY,),
+        TYPE_OTHER: (FIELD_ITEM_DESCRIPTION, FIELD_IDENTIFIER_LABEL, FIELD_IDENTIFIER_VALUE),
+    }
+
     name = models.CharField(max_length=150)
     resource_type = models.CharField(max_length=20, choices=TYPE_CHOICES)
     department = models.ForeignKey(
@@ -2562,6 +2584,12 @@ class Resource(models.Model):
         blank=True,
     )
     storage_location = models.CharField(max_length=150, blank=True)
+    number_plate = models.CharField(max_length=30, blank=True)
+    serial_number = models.CharField(max_length=100, blank=True)
+    seating_capacity = models.PositiveIntegerField(null=True, blank=True)
+    item_description = models.CharField(max_length=150, blank=True)
+    identifier_label = models.CharField(max_length=40, blank=True)
+    identifier_value = models.CharField(max_length=100, blank=True)
     notes = models.TextField(blank=True)
     # Setup time kept clear before and after a booking of a venue. Empty means
     # "use the department's rule".

@@ -7,6 +7,12 @@ PATCH resources/<id>/            change its details (not its counts)
 POST  resources/<id>/adjust/     change a count, always with the reason kept
 POST  resources/<id>/retire/     retire or restore a resource
 
+Some types carry one identifying detail: a vehicle its number plate, furniture
+and equipment a serial number, a venue its seating capacity, and "Other" a
+description the person types, with an optional labelled identifier (see
+``Resource.IDENTIFIER_FIELDS``). It is optional, and refused for a type that
+does not have it.
+
 Who may do what is decided here, from the role on the profile, and the client
 can never widen it:
 
@@ -269,6 +275,12 @@ def serialize_resource(resource, usage, profile):
         "custodian_id": resource.custodian_id,
         "custodian": _name_of(resource.custodian),
         "storage_location": resource.storage_location,
+        "number_plate": resource.number_plate,
+        "serial_number": resource.serial_number,
+        "seating_capacity": resource.seating_capacity,
+        "item_description": resource.item_description,
+        "identifier_label": resource.identifier_label,
+        "identifier_value": resource.identifier_value,
         "notes": resource.notes,
         "buffer_before_minutes": resource.buffer_before_minutes,
         "buffer_after_minutes": resource.buffer_after_minutes,
@@ -362,6 +374,116 @@ def _check_custodian(user, department_id, campus_id):
         raise ValidationError({"custodian": ["Choose someone who works on this campus."]})
 
 
+# --- What identifies an item ------------------------------------------------
+
+IDENTIFIER_LABELS = {
+    Resource.FIELD_NUMBER_PLATE: "number plate",
+    Resource.FIELD_SERIAL_NUMBER: "serial number",
+    Resource.FIELD_SEATING_CAPACITY: "seating capacity",
+    Resource.FIELD_ITEM_DESCRIPTION: "description",
+    Resource.FIELD_IDENTIFIER_LABEL: "custom identifier",
+    Resource.FIELD_IDENTIFIER_VALUE: "custom identifier",
+}
+
+
+def _tidy_plate(value):
+    """One spelling for a plate: capitals, single spaces."""
+    return " ".join(value.upper().split())
+
+
+def _identifiers_for(resource_type):
+    return Resource.IDENTIFIER_FIELDS.get(resource_type, ())
+
+
+def _check_identifiers(resource_type, data, department_id, exclude_pk=None):
+    """Refuse a detail the type does not have, and a plate or serial used twice."""
+
+    allowed = _identifiers_for(resource_type)
+    type_label = dict(Resource.TYPE_CHOICES).get(resource_type, "resource").lower()
+    errors = {}
+    for field, label in IDENTIFIER_LABELS.items():
+        value = data.get(field)
+        if value in (None, ""):
+            continue
+        if field not in allowed:
+            errors[field] = [f"A {type_label} does not have a {label}."]
+
+    plate = data.get(Resource.FIELD_NUMBER_PLATE)
+    if plate and Resource.FIELD_NUMBER_PLATE not in errors:
+        taken = Resource.objects.filter(number_plate__iexact=plate)
+        if exclude_pk:
+            taken = taken.exclude(pk=exclude_pk)
+        other = taken.first()
+        if other:
+            errors[Resource.FIELD_NUMBER_PLATE] = [
+                f"This number plate is already registered to {other.code}."
+            ]
+
+    serial = data.get(Resource.FIELD_SERIAL_NUMBER)
+    if serial and Resource.FIELD_SERIAL_NUMBER not in errors:
+        taken = Resource.objects.filter(
+            department_id=department_id, serial_number__iexact=serial
+        )
+        if exclude_pk:
+            taken = taken.exclude(pk=exclude_pk)
+        other = taken.first()
+        if other:
+            errors[Resource.FIELD_SERIAL_NUMBER] = [
+                f"This serial number is already registered to {other.code}."
+            ]
+
+
+    label = data.get(Resource.FIELD_IDENTIFIER_LABEL)
+    value = data.get(Resource.FIELD_IDENTIFIER_VALUE)
+    if not errors and (label or value):
+        if value and not label:
+            errors[Resource.FIELD_IDENTIFIER_LABEL] = [
+                "Say what kind of identifier this is."
+            ]
+        elif label and not value:
+            errors[Resource.FIELD_IDENTIFIER_VALUE] = [f"Enter the {label.lower()}."]
+        else:
+            taken = Resource.objects.filter(
+                department_id=department_id,
+                identifier_label__iexact=label,
+                identifier_value__iexact=value,
+            )
+            if exclude_pk:
+                taken = taken.exclude(pk=exclude_pk)
+            other = taken.first()
+            if other:
+                errors[Resource.FIELD_IDENTIFIER_VALUE] = [
+                    f"This {label.lower()} is already registered to {other.code}."
+                ]
+    if errors:
+        raise ValidationError(errors)
+
+
+def _identifier_fields():
+    """The three optional details, as serializer fields."""
+
+    return {
+        Resource.FIELD_NUMBER_PLATE: serializers.CharField(
+            max_length=30, required=False, allow_blank=True
+        ),
+        Resource.FIELD_SERIAL_NUMBER: serializers.CharField(
+            max_length=100, required=False, allow_blank=True
+        ),
+        Resource.FIELD_SEATING_CAPACITY: serializers.IntegerField(
+            min_value=1, max_value=100_000, required=False, allow_null=True
+        ),
+        Resource.FIELD_ITEM_DESCRIPTION: serializers.CharField(
+            max_length=150, required=False, allow_blank=True
+        ),
+        Resource.FIELD_IDENTIFIER_LABEL: serializers.CharField(
+            max_length=40, required=False, allow_blank=True
+        ),
+        Resource.FIELD_IDENTIFIER_VALUE: serializers.CharField(
+            max_length=100, required=False, allow_blank=True
+        ),
+    }
+
+
 # --- Input ------------------------------------------------------------------
 
 
@@ -382,6 +504,12 @@ class ResourceSerializer(serializers.Serializer):
     storage_location = serializers.CharField(
         max_length=150, required=False, allow_blank=True
     )
+    number_plate = _identifier_fields()[Resource.FIELD_NUMBER_PLATE]
+    serial_number = _identifier_fields()[Resource.FIELD_SERIAL_NUMBER]
+    seating_capacity = _identifier_fields()[Resource.FIELD_SEATING_CAPACITY]
+    item_description = _identifier_fields()[Resource.FIELD_ITEM_DESCRIPTION]
+    identifier_label = _identifier_fields()[Resource.FIELD_IDENTIFIER_LABEL]
+    identifier_value = _identifier_fields()[Resource.FIELD_IDENTIFIER_VALUE]
     notes = serializers.CharField(required=False, allow_blank=True)
 
     def validate_name(self, value):
@@ -389,6 +517,21 @@ class ResourceSerializer(serializers.Serializer):
         if not name:
             raise serializers.ValidationError("Enter a name for this resource.")
         return name
+
+    def validate_number_plate(self, value):
+        return _tidy_plate(value)
+
+    def validate_serial_number(self, value):
+        return value.strip()
+
+    def validate_identifier_label(self, value):
+        return " ".join(value.split())
+
+    def validate_identifier_value(self, value):
+        return value.strip()
+
+    def validate_item_description(self, value):
+        return " ".join(value.split())
 
 
 class ResourceEditSerializer(serializers.Serializer):
@@ -403,6 +546,12 @@ class ResourceEditSerializer(serializers.Serializer):
     storage_location = serializers.CharField(
         max_length=150, required=False, allow_blank=True
     )
+    number_plate = _identifier_fields()[Resource.FIELD_NUMBER_PLATE]
+    serial_number = _identifier_fields()[Resource.FIELD_SERIAL_NUMBER]
+    seating_capacity = _identifier_fields()[Resource.FIELD_SEATING_CAPACITY]
+    item_description = _identifier_fields()[Resource.FIELD_ITEM_DESCRIPTION]
+    identifier_label = _identifier_fields()[Resource.FIELD_IDENTIFIER_LABEL]
+    identifier_value = _identifier_fields()[Resource.FIELD_IDENTIFIER_VALUE]
     notes = serializers.CharField(required=False, allow_blank=True)
     # Setup time around a booking. Empty means "use the department's rule".
     buffer_before_minutes = serializers.IntegerField(
@@ -417,6 +566,21 @@ class ResourceEditSerializer(serializers.Serializer):
         if not name:
             raise serializers.ValidationError("Enter a name for this resource.")
         return name
+
+    def validate_number_plate(self, value):
+        return _tidy_plate(value)
+
+    def validate_serial_number(self, value):
+        return value.strip()
+
+    def validate_identifier_label(self, value):
+        return " ".join(value.split())
+
+    def validate_identifier_value(self, value):
+        return value.strip()
+
+    def validate_item_description(self, value):
+        return " ".join(value.split())
 
 
 class AdjustSerializer(serializers.Serializer):
@@ -462,6 +626,9 @@ def _filters(params):
         query &= (
             Q(name__icontains=search)
             | Q(storage_location__icontains=search)
+            | Q(number_plate__icontains=search)
+            | Q(serial_number__icontains=search)
+            | Q(identifier_value__icontains=search)
             | Q(campus__name__icontains=search)
             | Q(department__name__icontains=search)
         )
@@ -537,6 +704,7 @@ class ResourceListView(APIView):
                 + (" and campus." if profile.role == ROLE_SUPERVISOR else ".")
             )
         _check_custodian(data.get("custodian"), department.pk, campus.pk)
+        _check_identifiers(data["resource_type"], data, department.pk)
         if Resource.objects.filter(
             department=department, campus=campus, name__iexact=data["name"]
         ).exists():
@@ -553,6 +721,12 @@ class ResourceListView(APIView):
                 total_quantity=data.get("total_quantity", 0),
                 custodian=data.get("custodian"),
                 storage_location=data.get("storage_location", "").strip(),
+                number_plate=data.get("number_plate", ""),
+                serial_number=data.get("serial_number", ""),
+                seating_capacity=data.get("seating_capacity"),
+                item_description=data.get("item_description", ""),
+                identifier_label=data.get("identifier_label", ""),
+                identifier_value=data.get("identifier_value", ""),
                 notes=data.get("notes", "").strip(),
                 created_by=request.user,
             )
@@ -623,6 +797,10 @@ class ResourceDetailView(APIView):
             )
         if "custodian" in data:
             _check_custodian(data["custodian"], resource.department_id, resource.campus_id)
+        final_type = data.get("resource_type", resource.resource_type)
+        _check_identifiers(
+            final_type, data, resource.department_id, exclude_pk=resource.pk
+        )
         if (
             "buffer_before_minutes" in data or "buffer_after_minutes" in data
         ) and profile.role not in RETIRE_ROLES:
@@ -638,6 +816,12 @@ class ResourceDetailView(APIView):
                 "is_bookable",
                 "custodian",
                 "storage_location",
+                "number_plate",
+                "serial_number",
+                "seating_capacity",
+                "item_description",
+                "identifier_label",
+                "identifier_value",
                 "notes",
                 "buffer_before_minutes",
                 "buffer_after_minutes",
@@ -649,6 +833,15 @@ class ResourceDetailView(APIView):
                     if getattr(resource, field) != value:
                         setattr(resource, field, value)
                         changed.append(field.replace("_", " "))
+            # Changing the type drops the details the new type does not have.
+            for field in IDENTIFIER_LABELS:
+                if field in _identifiers_for(resource.resource_type):
+                    continue
+                if getattr(resource, field) not in ("", None):
+                    setattr(resource, field, None if field == Resource.FIELD_SEATING_CAPACITY else "")
+                    label = IDENTIFIER_LABELS[field]
+                    if label not in changed:
+                        changed.append(label)
             if changed:
                 resource.save()
                 _record(
