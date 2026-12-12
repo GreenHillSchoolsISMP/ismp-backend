@@ -31,11 +31,13 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp import access
 from ismp.campus_queue import (
     ROLE_ADMINISTRATOR,
     ROLE_DEPARTMENT_HEAD,
     ROLE_SUPERVISOR,
     get_queue_scope,
+    role_for,
 )
 from ismp.models import Department, Resource, ResourceAllocation, SchedulingRule
 from ismp.oidc_auth import ISMPBearerRequired
@@ -220,9 +222,9 @@ class BookingCalendarView(APIView):
                 "from": start,
                 "to": end,
                 "scope": {
-                    "role": profile.role,
+                    "role": role_for(request.user) or profile.role,
                     "can_book": bool(resources),
-                    "can_override": profile.role in OVERRIDE_ROLES,
+                    "can_override": role_for(request.user) in OVERRIDE_ROLES,
                 },
                 "venues": venues,
                 "bookings": [
@@ -295,7 +297,7 @@ class BookingCreateView(APIView):
             over = held + 1 > usable_units(resource)
             override_reason = data["override_reason"]
             if over:
-                can_override = profile.role in OVERRIDE_ROLES
+                can_override = role_for(request.user) in OVERRIDE_ROLES
                 body = {
                     "detail": f"{resource.name} is already booked at those times.",
                     "clashes": clash_summary(clashes),
@@ -355,7 +357,7 @@ class BookingCancelView(APIView):
                 )
             if booking.status != ResourceAllocation.STATUS_RESERVED:
                 raise ValidationError({"detail": ["This booking is already over or cancelled."]})
-            if booking.reserved_by_id != request.user.pk and profile.role not in CANCEL_ANY_ROLES:
+            if booking.reserved_by_id != request.user.pk and role_for(request.user) not in CANCEL_ANY_ROLES:
                 raise PermissionDenied("Only whoever made the booking, or a supervisor, can cancel it.")
             booking.status = ResourceAllocation.STATUS_RELEASED
             booking.return_note = reason
@@ -378,12 +380,21 @@ class RuleSerializer(serializers.Serializer):
     buffer_after_minutes = serializers.IntegerField(min_value=0, max_value=MAX_BUFFER_MINUTES)
 
 
-def _rule_row(department, profile):
+def _rule_row(department, profile, scope=None):
     rule = SchedulingRule.objects.filter(department=department).first()
     before, after = department_buffers(department.pk)
-    can_edit = profile.role == ROLE_ADMINISTRATOR or (
-        profile.role == ROLE_DEPARTMENT_HEAD and profile.department_id == department.pk
-    )
+    if access.placements_enabled():
+        acting = role_for(profile.user)
+        if acting == ROLE_ADMINISTRATOR:
+            can_edit = True
+        elif acting == ROLE_DEPARTMENT_HEAD:
+            can_edit = bool(scope is not None and scope.allow(department_id=department.pk))
+        else:
+            can_edit = False
+    else:
+        can_edit = profile.role == ROLE_ADMINISTRATOR or (
+            profile.role == ROLE_DEPARTMENT_HEAD and profile.department_id == department.pk
+        )
     return {
         "department_id": department.pk,
         "department": department.name,
@@ -399,14 +410,30 @@ class SchedulingRuleListView(APIView):
 
     @extend_schema(tags=["Resources"], summary="Setup time around bookings", responses=OpenApiTypes.OBJECT)
     def get(self, request):
-        profile, _ = get_queue_scope(request.user)
+        profile, scope = get_queue_scope(request.user)
         departments = Department.objects.all()
-        if profile.role != ROLE_ADMINISTRATOR:
+        if access.placements_enabled():
+            acting_scope = access.scope_or_none(request.user)
+            covered = []
+            if acting_scope is not None:
+                covered = sorted(
+                    {
+                        placement.department_id
+                        for placement in acting_scope.placements
+                        if placement.department_id is not None
+                    }
+                )
+            if not (acting_scope is not None and acting_scope.is_organisation):
+                departments = departments.filter(pk__in=covered)
+        elif profile.role != ROLE_ADMINISTRATOR:
             departments = departments.filter(pk=profile.department_id)
         return Response(
             {
                 "default_minutes": DEFAULT_BUFFER,
-                "results": [_rule_row(department, profile) for department in departments.order_by("name")],
+                "results": [
+                    _rule_row(department, profile, scope)
+                    for department in departments.order_by("name")
+                ],
             }
         )
 
@@ -421,9 +448,9 @@ class SchedulingRuleView(APIView):
         responses=OpenApiTypes.OBJECT,
     )
     def patch(self, request, department_id):
-        profile, _ = get_queue_scope(request.user)
+        profile, scope = get_queue_scope(request.user)
         department = get_object_or_404(Department, pk=department_id)
-        row = _rule_row(department, profile)
+        row = _rule_row(department, profile, scope)
         if not row["can_edit"]:
             raise PermissionDenied("Only an administrator or the department's head can change this.")
         serializer = RuleSerializer(data=request.data)
@@ -432,4 +459,4 @@ class SchedulingRuleView(APIView):
             department=department,
             defaults={**serializer.validated_data, "updated_by": request.user},
         )
-        return Response(_rule_row(department, profile))
+        return Response(_rule_row(department, profile, scope))

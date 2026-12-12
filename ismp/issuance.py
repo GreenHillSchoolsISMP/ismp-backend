@@ -26,7 +26,12 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ismp.campus_queue import ROLE_ADMINISTRATOR, ROLE_DEPARTMENT_HEAD, get_queue_scope
+from ismp.campus_queue import (
+    ROLE_ADMINISTRATOR,
+    ROLE_DEPARTMENT_HEAD,
+    get_queue_scope,
+    role_for,
+)
 from ismp.models import Resource, ResourceAllocation
 from ismp.oidc_auth import ISMPBearerRequired
 from ismp.resource_allocation import (
@@ -207,9 +212,9 @@ class IssueListView(APIView):
                     "reserved": sum(1 for row in rows if row["status"] == STATUS_RESERVED),
                 },
                 "scope": {
-                    "role": profile.role,
+                    "role": role_for(request.user) or profile.role,
                     "can_issue": True,
-                    "can_override": profile.role in OVERRIDE_ROLES,
+                    "can_override": role_for(request.user) in OVERRIDE_ROLES,
                 },
                 "results": rows,
             }
@@ -243,7 +248,7 @@ class IssueListView(APIView):
             override_reason = data["override_reason"]
             short = quantity > free
             if short:
-                can_override = profile.role in OVERRIDE_ROLES
+                can_override = role_for(request.user) in OVERRIDE_ROLES
                 body = {
                     "detail": (
                         f"Only {free} of {usable_units(resource)} {resource.name} are free "

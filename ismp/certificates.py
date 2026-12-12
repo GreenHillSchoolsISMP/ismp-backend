@@ -23,6 +23,7 @@ from django.core.files.base import ContentFile
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from ismp import access
 from ismp.audit import record_audit
 from ismp.campus_queue import (
     ROLE_ADMINISTRATOR,
@@ -524,7 +525,23 @@ def scan_signature(upload):
 
 
 def _scope_covers(user, ticket):
-    """True when the ticket sits in this user's campus and department."""
+    """True when the ticket sits inside what this user may reach.
+
+    With placements enabled the question is answered by the placements, so it
+    keeps working for somebody whose selection covers several places at once --
+    the flat filter dictionary cannot express those, and refusing them here
+    would hide a certificate from the very person asked to sign it.
+    """
+
+    if access.placements_enabled():
+        scope = access.scope_or_none(user)
+        if scope is None:
+            return False
+        return scope.allow(
+            campus_id=ticket.campus_id,
+            department_id=ticket.department_id,
+            school_id=ticket.school_id,
+        )
 
     scope = get_queue_scope(user)
     if scope is None:
@@ -710,7 +727,36 @@ def can_change_public_enabled(user):
 
 
 def _role_people(role, ticket, campus_scoped=False):
-    """Active people holding ``role`` for this ticket's department and campus."""
+    """Active people holding ``role`` for this ticket's department and campus.
+
+    With placements enabled the roster comes from the placements themselves.
+    That matters in both directions: somebody who holds the role only as a
+    second role is still found, and somebody whose profile remembers the role
+    but whose placement was withdrawn is not asked to sign a certificate they
+    are no longer entitled to.
+    """
+
+    if access.placements_enabled():
+        code = access.role_code_for_label(role)
+        if code is None:
+            return []
+        if code == access.ADMINISTRATOR_ROLE_CODE:
+            # An Administrator signs anywhere; the placement is the whole school.
+            holders = access.role_holders_q(code)
+        else:
+            if not ticket.department_id:
+                return []
+            holders = access.role_holders_q(
+                code,
+                department_id=ticket.department_id,
+                campus_id=ticket.campus_id if campus_scoped else None,
+            )
+        return list(
+            get_user_model()
+            .objects.filter(pk__in=holders, is_active=True)
+            .exclude(pk=ticket.requester_id)
+            .order_by("pk")
+        )
 
     profiles = UserProfile.objects.filter(role=role)
     if role != ROLE_ADMINISTRATOR:
@@ -730,6 +776,16 @@ def _role_people(role, ticket, campus_scoped=False):
     )
 
 
+def _signed_user_ids(certificate):
+    """Who has already put a signature on this certificate."""
+
+    return set(
+        certificate.signatures.exclude(user_id=None).values_list(
+            "user_id", flat=True
+        )
+    )
+
+
 def step_recipients(certificate, step):
     """Who signs this step next, and who must be told it is their turn.
 
@@ -738,6 +794,12 @@ def step_recipients(certificate, step):
     the school has nobody in that role for the department, an Administrator
     signs instead. If every Administrator is away the certificate still goes to
     all of them rather than to nobody.
+
+    Nobody who has already signed is ever a recipient. One person puts one
+    signature on a certificate, so offering a step to somebody who has signed an
+    earlier one produces a notification they cannot act on -- and, when they are
+    the only candidate, a certificate that nobody can ever move past that step.
+    The ladder is therefore filtered by who may still sign, not just by role.
     """
 
     ticket = certificate.service_request
@@ -745,18 +807,38 @@ def step_recipients(certificate, step):
     if owner is None or owner == ROLE_OFFICER:
         return []
 
-    people = _role_people(owner, ticket, campus_scoped=owner == ROLE_SUPERVISOR)
+    signed = _signed_user_ids(certificate)
+
+    def eligible(people):
+        return [person for person in people if person.pk not in signed]
+
+    people = eligible(
+        _role_people(owner, ticket, campus_scoped=owner == ROLE_SUPERVISOR)
+    )
     if owner == ROLE_SUPERVISOR and not people:
         # Nobody on that campus: the department's supervisor wherever they sit.
-        people = _role_people(owner, ticket)
+        people = eligible(_role_people(owner, ticket))
     available = [person for person in people if not is_away(person)]
     if available:
         return available
 
-    administrators = _role_people(ROLE_ADMINISTRATOR, ticket)
+    administrators = eligible(_role_people(ROLE_ADMINISTRATOR, ticket))
     free = [person for person in administrators if not is_away(person)]
     if free or administrators:
         return free or administrators
+
+    if people:
+        # The role holders exist but every one of them has already signed this
+        # certificate, or is away, and no Administrator can step in. Say so
+        # plainly instead of logging a "nobody holds the role" that is untrue.
+        logger.warning(
+            "Certificate %s cannot move past the %s step: every %s has already "
+            "signed it or is away, and no Administrator is available.",
+            certificate.certificate_no,
+            step,
+            owner,
+        )
+        return []
 
     logger.warning(
         "Certificate %s has nobody to sign it as %s.",

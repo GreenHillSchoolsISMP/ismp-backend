@@ -14,6 +14,7 @@ from ismp.campus_queue import (
     ROLE_DEPARTMENT_HEAD,
     ROLE_SUPERVISOR,
     get_queue_scope,
+    role_for,
 )
 from ismp.models import (
     Incident,
@@ -40,7 +41,7 @@ class CanChangeTicketPriority(BasePermission):
 
     def has_permission(self, request, view):
         scope = get_queue_scope(request.user)
-        return scope is not None and scope[0].role in {
+        return scope is not None and role_for(request.user) in {
             ROLE_SUPERVISOR,
             ROLE_DEPARTMENT_HEAD,
         }

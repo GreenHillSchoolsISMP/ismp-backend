@@ -33,6 +33,7 @@ from ismp.campus_queue import (
     ROLE_OFFICER,
     ROLE_SUPERVISOR,
     get_queue_scope,
+    role_for,
 )
 from ismp.models import (
     Incident,
@@ -90,7 +91,7 @@ class CanUpdateTicketStatus(BasePermission):
 
     def has_permission(self, request, view):
         scope = get_queue_scope(request.user)
-        return scope is not None and scope[0].role in STATUS_UPDATE_ROLES
+        return scope is not None and role_for(request.user) in STATUS_UPDATE_ROLES
 
 
 class TicketStatusUpdateSerializer(serializers.Serializer):
@@ -386,6 +387,12 @@ def apply_status_transition(
     return None
 
 
+OWN_TICKET_MESSAGE = (
+    "You raised this ticket, so you cannot work it yourself. "
+    "Another officer, supervisor or head needs to take it up."
+)
+
+
 class TicketStatusUpdateView(APIView):
     permission_classes = [ISMPBearerRequired, CanUpdateTicketStatus]
 
@@ -422,6 +429,12 @@ class TicketStatusUpdateView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
         kind, ticket = found
+
+        if ticket.requester_id is not None and ticket.requester_id == request.user.pk:
+            return Response(
+                {"detail": OWN_TICKET_MESSAGE},
+                status=status.HTTP_409_CONFLICT,
+            )
 
         serializer = TicketStatusUpdateSerializer(
             data=request.data,

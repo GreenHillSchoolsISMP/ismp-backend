@@ -20,6 +20,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp import access
 from ismp.campus_queue import ROLE_ADMINISTRATOR, ROLE_DEPARTMENT_HEAD, get_queue_scope
 from ismp.issuance import STATUS_DUE_TODAY, STATUS_OVERDUE, issue_status
 from ismp.models import Campus, Department, Resource, ResourceAllocation, ServiceRequest, WorkOrder
@@ -48,11 +49,38 @@ def _number(params, key):
 
 
 def _scope(request):
-    """The profile, the filters its role is held to, and what it may narrow."""
+    """The profile, the filters its role is held to, and what it may narrow.
+
+    ``department`` and ``campus`` are query parameters, so they are a request to
+    *narrow*, never to widen: each is applied on top of the role's own filters.
+    Who may narrow by what comes from the role the account is acting as, not
+    from ``UserProfile.role``, because with placements enabled the profile only
+    records the strongest role somebody holds and says nothing about the one
+    they are currently in.
+    """
+
     profile, base = get_queue_scope(request.user)
     scope = dict(base)
-    picks_department = profile.role == ROLE_ADMINISTRATOR
-    picks_campus = profile.role in (ROLE_ADMINISTRATOR, ROLE_DEPARTMENT_HEAD)
+
+    if access.placements_enabled():
+        # The scope already knows exactly which places it covers, so the
+        # parameters are filtered through it rather than trusted. A stale
+        # bookmark that names another campus is ignored, which shows the person
+        # their own scope -- never somebody else's.
+        acting_scope = access.scope_for_user(request.user)
+        picks_department = acting_scope.is_organisation
+        picks_campus = acting_scope.is_organisation
+        department = _number(request.query_params, "department")
+        if department and acting_scope.allow(department_id=department):
+            scope["department_id"] = department
+        campus = _number(request.query_params, "campus")
+        if campus and acting_scope.allow(campus_id=campus):
+            scope["campus_id"] = campus
+        return profile, scope, picks_department, picks_campus
+
+    role = profile.role
+    picks_department = role == ROLE_ADMINISTRATOR
+    picks_campus = role in (ROLE_ADMINISTRATOR, ROLE_DEPARTMENT_HEAD)
     if picks_department:
         department = _number(request.query_params, "department")
         if department:

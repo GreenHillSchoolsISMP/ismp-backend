@@ -4,11 +4,114 @@ Entries are append-only: this module only ever creates them. Other stories
 (status changes, reassignment, priority changes) can reuse ``record_audit``.
 """
 
-from ismp.models import TicketAuditEntry
+import logging
+
+from ismp.models import (
+    SCOPE_CAMPUS,
+    SCOPE_DEPARTMENT,
+    SCOPE_SCHOOL,
+    TicketAuditEntry,
+)
 from ismp.status_email import notify_status_change
+
+logger = logging.getLogger(__name__)
 
 PENDING_PARTS = "PENDING_PARTS"
 MAX_HOLD_REASON_LENGTH = 1000
+
+
+def _short(value):
+    return (value or "")[:150]
+
+
+def _placement_labels(placement):
+    """Campus, school and department names for one placement.
+
+    The location is read through the offering, because that is where a campus
+    or school placement keeps it: the placement row deliberately has no campus
+    or department column of its own to disagree with.
+    """
+
+    if placement is None:
+        return "", "", ""
+    if placement.scope_kind == SCOPE_SCHOOL:
+        offering = placement.school_offering
+        if offering is None:
+            return "", "", ""
+        school = offering.school
+        campus = school.campus if school is not None else None
+        return (
+            _short(campus.name if campus is not None else ""),
+            _short(school.name if school is not None else ""),
+            _short(offering.department.name),
+        )
+    if placement.scope_kind == SCOPE_CAMPUS:
+        offering = placement.campus_offering
+        if offering is None:
+            return "", "", ""
+        return (
+            _short(offering.campus.name),
+            "",
+            _short(offering.department.name),
+        )
+    if placement.scope_kind == SCOPE_DEPARTMENT:
+        department = placement.department
+        return "", "", _short(department.name if department is not None else "")
+    return "", "", ""
+
+
+def _context_snapshot(actor):
+    """The authorization facts behind this action.
+
+    ``actor_role`` reads "Department Head" and cannot say which department, and
+    it comes from a profile column that is no longer an authority. These values
+    come from the live context row instead, so an entry written by somebody
+    acting as a campus supervisor records the campus.
+
+    Returns ``{}`` when the placement engine is off or the account has no live
+    context. An audit snapshot must never stop a ticket from being saved.
+    """
+
+    from ismp import access
+
+    if actor is None or not access.placements_enabled():
+        return {}
+    try:
+        context = access.live_context_row(actor)
+        if context is None:
+            return {}
+        placement = context.placement
+        campus, school, department = _placement_labels(placement)
+        return {
+            "actor_role_code": context.role_code,
+            "actor_scope": _acting_scope_kind(context, placement),
+            "actor_campus": campus,
+            "actor_school": school,
+            "actor_department": department,
+            "actor_source": placement.source if placement is not None else "",
+        }
+    except Exception:  # pragma: no cover - a snapshot is never worth a failure
+        logger.exception("Could not snapshot the acting context for an audit entry")
+        return {}
+
+
+def _acting_scope_kind(context, placement):
+    """ONE names its placement; ALL spans every placement of the role."""
+
+    if placement is not None:
+        return placement.scope_kind
+    from ismp import access
+
+    try:
+        kinds = {
+            ref.scope_kind
+            for ref in access.live_placements(context.user, context.role_code)
+        }
+    except Exception:  # pragma: no cover - defensive
+        return ""
+    if len(kinds) == 1:
+        return kinds.pop()
+    return "MIXED" if kinds else ""
 
 
 def validate_status_transition_reason(old_status, new_status, reason=""):
@@ -78,6 +181,7 @@ def record_audit(
         old_value=old_value or "",
         new_value=new_value or "",
         reason=reason,
+        **_context_snapshot(actor),
         **owner,
         **extra,
     )

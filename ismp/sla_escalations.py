@@ -11,6 +11,7 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp import access
 from ismp.accounts import create_sla_escalation_notification
 from ismp.audit import record_audit
 from ismp.campus_queue import (
@@ -19,6 +20,7 @@ from ismp.campus_queue import (
     ROLE_OFFICER,
     ROLE_SUPERVISOR,
     get_queue_scope,
+    role_for,
 )
 from ismp.escalation_email import send_in_background
 from ismp.models import (
@@ -43,22 +45,45 @@ class CanManageSlaEscalations(BasePermission):
 
     def has_permission(self, request, view):
         scope = get_queue_scope(request.user)
-        return scope is not None and scope[0].role in {
+        return scope is not None and role_for(request.user) in {
             ROLE_SUPERVISOR,
             ROLE_DEPARTMENT_HEAD,
             ROLE_ADMINISTRATOR,
         }
 
 
-def scoped_escalations(profile):
+def scoped_escalations(profile, scope=None):
     """Current-episode escalations of live, unresolved incidents that
-    the profile's role may see."""
+    the profile's role may see.
+
+    ``scope`` is the filter dict from :func:`get_queue_scope`. It is used, and
+    the profile columns are not, whenever placements are enabled: the acting
+    role decides both the tiers somebody receives and the places they receive
+    them from, so a Head acting as an officer sees nothing here.
+    """
 
     escalations = IncidentSlaEscalation.objects.filter(
         incident__deleted_at__isnull=True,
         incident__status__in=ACTIVE_INCIDENT_STATUSES,
         episode=F("incident__sla_escalation_episode"),
     )
+
+    if access.placements_enabled():
+        acting = role_for(profile.user) if profile is not None else None
+        if acting == ROLE_ADMINISTRATOR:
+            return escalations
+        if not scope:
+            return escalations.none()
+        narrowed = escalations.filter(
+            **{f"incident__{key}": value for key, value in scope.items()}
+        )
+        if acting == ROLE_DEPARTMENT_HEAD:
+            # Tier 3 is the Head's tier, across every campus of the department.
+            return narrowed.filter(tier__gte=3)
+        if acting == ROLE_SUPERVISOR:
+            return narrowed
+        return escalations.none()
+
     if profile.role == ROLE_SUPERVISOR:
         return escalations.filter(
             incident__campus_id=profile.campus_id,
@@ -183,9 +208,9 @@ class SlaEscalationQueueView(APIView):
         responses={200: SlaEscalationSerializer(many=True)},
     )
     def get(self, request):
-        profile, _ = get_queue_scope(request.user)
+        profile, scope = get_queue_scope(request.user)
         escalations = (
-            scoped_escalations(profile)
+            scoped_escalations(profile, scope)
             .select_related(
                 "incident",
                 "incident__campus",
@@ -224,8 +249,8 @@ class SlaEscalationAcknowledgeView(APIView):
         },
     )
     def post(self, request, pk):
-        profile, _ = get_queue_scope(request.user)
-        scoped = scoped_escalations(profile).filter(pk=pk)
+        profile, scope = get_queue_scope(request.user)
+        scoped = scoped_escalations(profile, scope).filter(pk=pk)
         now = timezone.now()
         with transaction.atomic():
             acknowledged = scoped.filter(
@@ -288,7 +313,7 @@ class CanEscalateTickets(BasePermission):
 
     def has_permission(self, request, view):
         scope = get_queue_scope(request.user)
-        return scope is not None and scope[0].role in {
+        return scope is not None and role_for(request.user) in {
             ROLE_OFFICER,
             ROLE_SUPERVISOR,
             ROLE_ADMINISTRATOR,
@@ -352,7 +377,7 @@ class EscalateTicketView(APIView):
         serializer.is_valid(raise_exception=True)
         reason = serializer.validated_data["reason"].strip()
 
-        if profile.role == ROLE_ADMINISTRATOR:
+        if role_for(request.user) == ROLE_ADMINISTRATOR:
             tier = serializer.validated_data.get("tier")
             if tier is None:
                 return Response(
@@ -361,7 +386,12 @@ class EscalateTicketView(APIView):
                 )
         else:
             # Officers escalate to Tier 2, supervisors to Tier 3.
-            tier = ROLE_DEFAULT_TIER[profile.role]
+            tier = ROLE_DEFAULT_TIER.get(role_for(request.user) or profile.role)
+            if tier is None:
+                return Response(
+                    {"detail": "Your role cannot escalate tickets."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
 
         found = find_ticket(ticket_number, scope)
         if found is None or found[0] != KIND_INCIDENT:

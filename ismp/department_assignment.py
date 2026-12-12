@@ -9,6 +9,7 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp import access
 from ismp.campus_queue import (
     ROLE_ADMINISTRATOR,
     ROLE_DEPARTMENT_HEAD,
@@ -46,6 +47,9 @@ class CanConfigureDepartmentAssignment(BasePermission):
         ):
             return True
 
+        if access.placements_enabled():
+            return _may_configure_under_context(request, view)
+
         try:
             profile = user.profile
         except UserProfile.DoesNotExist:
@@ -65,6 +69,32 @@ class CanConfigureDepartmentAssignment(BasePermission):
             return True
 
         return profile.campus_id is not None
+
+
+def _may_configure_under_context(request, view):
+    """The same rule, answered from the acting role's placements.
+
+    Two questions, in this order: may this role configure assignment at all,
+    and do their placements reach the department in the URL? Being *allowed* to
+    configure a department is not the same as being able to see it -- an Action
+    Officer placed there still may not -- so the role is checked first.
+    """
+
+    try:
+        department_id = int(view.kwargs["pk"])
+    except (KeyError, TypeError, ValueError):
+        return False
+
+    scope = access.scope_or_none(request.user)
+    if scope is None:
+        return False
+    if scope.role_label not in (
+        ROLE_ADMINISTRATOR,
+        ROLE_SUPERVISOR,
+        ROLE_DEPARTMENT_HEAD,
+    ):
+        return False
+    return scope.allow(department_id=department_id)
 
 
 class DepartmentAssignmentMethodView(APIView):

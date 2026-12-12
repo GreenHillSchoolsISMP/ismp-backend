@@ -1,13 +1,11 @@
 """Helpers for the suggested-resolver list on unassigned tickets."""
 
-from ismp.tiers import tier_user_ids
-from ismp.campus_queue import ROLE_OFFICER
 from ismp.models import (
     Incident,
     Notification,
     SuggestedResolver,
-    UserProfile,
 )
+from ismp.tiers import tier_user_ids
 
 
 def _owner(ticket):

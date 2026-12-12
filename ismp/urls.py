@@ -2,6 +2,7 @@
 from django.urls import path
 
 from ismp import eid_api
+from ismp import placement_api
 from ismp import schools
 from ismp import service_escalation_api
 from ismp.audit_log_api import (
@@ -21,6 +22,7 @@ from ismp.bookings import (
     SchedulingRuleView,
 )
 from ismp.campus_queue import CampusQueueView
+from ismp.context_api import RoleContextView
 from ismp.capital_approvals import CapitalRequisitionListView
 from ismp.certificate_api import (
     CertificateDetailView,
@@ -726,6 +728,24 @@ urlpatterns = [
     path("auth/session/", SsoSessionView.as_view(), name="sso-session"),
     path("auth/logout/", SsoLogoutView.as_view(), name="sso-logout"),
     path("auth/demo-login/", DemoLoginView.as_view(), name="demo-login"),
+    # The role/placement the browser is working as. Inert while
+    # ISMP_PLACEMENTS_ENABLED is off, which is how the rollout starts.
+    path("auth/context/", RoleContextView.as_view(), name="role-context"),
+    # Where an Administrator records who holds what, and which department
+    # actually runs on which campus or in which school. These answer while the
+    # flag is off, so the data can be entered before the switch is thrown.
+    path(
+        "admin/placements/",
+        placement_api.PlacementAdminView.as_view(),
+        name="admin-placements"),
+    path(
+        "admin/grants/",
+        placement_api.GrantAdminView.as_view(),
+        name="admin-grants"),
+    path(
+        "admin/offerings/",
+        placement_api.OfferingAdminView.as_view(),
+        name="admin-offerings"),
     path(
         "operations/incidents/dashboard/",
         eid_api.IncidentDashboardView.as_view(),

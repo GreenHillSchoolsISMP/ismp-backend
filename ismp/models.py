@@ -1463,6 +1463,17 @@ class TicketAuditEntry(models.Model):
     # even if the profile or ticket later changes.
     actor_name = models.CharField(max_length=150, blank=True)
     actor_role = models.CharField(max_length=30, blank=True)
+    # The authorization facts at the moment of the action. ``actor_role`` alone
+    # stopped meaning one thing once a person could hold several roles: it says
+    # "Department Head" without saying which department. These snapshots are
+    # written from the active context, and an Administrator acting with
+    # Department Head-equivalent capability is recorded as an Administrator.
+    actor_role_code = models.CharField(max_length=40, blank=True)
+    actor_scope = models.CharField(max_length=12, blank=True)
+    actor_campus = models.CharField(max_length=150, blank=True)
+    actor_school = models.CharField(max_length=150, blank=True)
+    actor_department = models.CharField(max_length=150, blank=True)
+    actor_source = models.CharField(max_length=16, blank=True)
     ticket_number = models.CharField(max_length=50, blank=True)
     action = models.CharField(max_length=40)
     field = models.CharField(max_length=60, blank=True)
@@ -2911,3 +2922,528 @@ class WorkOrderEvent(models.Model):
 
     class Meta:
         ordering = ["-created_at", "-id"]
+
+
+# ---------------------------------------------------------------------------
+# Multi-role, multi-placement authorization (WP1)
+# ---------------------------------------------------------------------------
+#
+# ISMP used to keep one role, one campus and one department on the profile.
+# That cannot describe a person who is a Supervisor on one campus and an
+# Action Officer on another, so authority now lives in three tables:
+#
+#   RoleGrant      -- which roles this person holds at all (from Auth).
+#   RolePlacement  -- where each of those roles applies.
+#   UserContext    -- which single role and placement selection is active.
+#
+# The profile's role/campus/department stay for display and for the legacy
+# code path while ``ISMP_PLACEMENTS_ENABLED`` is off. They are never the
+# authority once the flag is on.
+#
+# Every invariant that has to survive two concurrent requests is a database
+# constraint, not a check in a view: a partial unique index is the only thing
+# that can stop two switches racing each other.
+
+SCOPE_SCHOOL = "SCHOOL"
+SCOPE_CAMPUS = "CAMPUS"
+SCOPE_DEPARTMENT = "DEPARTMENT"
+SCOPE_ORGANISATION = "ORGANISATION"
+SCOPE_KIND_CHOICES = (
+    (SCOPE_SCHOOL, "School"),
+    (SCOPE_CAMPUS, "Campus"),
+    (SCOPE_DEPARTMENT, "Department"),
+    (SCOPE_ORGANISATION, "Organisation"),
+)
+
+SELECTION_ONE = "ONE"
+SELECTION_ALL = "ALL"
+SELECTION_CHOICES = (
+    (SELECTION_ONE, "One placement"),
+    (SELECTION_ALL, "All placements for this role"),
+)
+
+ADMINISTRATOR_ROLE_CODE = "ismp.administrator"
+
+
+class CampusDepartmentOffering(models.Model):
+    """A department that genuinely runs on a campus.
+
+    A placement may only name a campus and a department that appear here, so
+    "ICT at Buwaate" is a fact somebody recorded rather than a pair a caller
+    made up from two independent claims.
+    """
+
+    campus = models.ForeignKey(
+        Campus,
+        on_delete=models.PROTECT,
+        related_name="department_offerings",
+    )
+    department = models.ForeignKey(
+        Department,
+        on_delete=models.PROTECT,
+        related_name="campus_offerings",
+    )
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        verbose_name = "Campus department offering"
+        verbose_name_plural = "Campus department offerings"
+        ordering = ["campus__name", "department__name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["campus", "department"],
+                name="unique_campus_department_offering",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.department} at {self.campus}"
+
+
+class SchoolDepartmentOffering(models.Model):
+    """A department that genuinely runs in a school.
+
+    The campus is reached through ``school.campus``, which is why a school
+    placement never carries a campus of its own -- a school cannot be moved
+    without its placements moving with it.
+    """
+
+    school = models.ForeignKey(
+        School,
+        on_delete=models.PROTECT,
+        related_name="department_offerings",
+    )
+    department = models.ForeignKey(
+        Department,
+        on_delete=models.PROTECT,
+        related_name="school_offerings",
+    )
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        verbose_name = "School department offering"
+        verbose_name_plural = "School department offerings"
+        ordering = ["school__name", "department__name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["school", "department"],
+                name="unique_school_department_offering",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.department} in {self.school}"
+
+
+class RoleGrant(models.Model):
+    """A role Auth says this person holds. The only authority for eligibility.
+
+    Lifecycle is ``revoked_at`` rather than a delete: an audit entry that says
+    "Supervisor" has to keep meaning something after the grant is withdrawn.
+    """
+
+    SOURCE_AUTH = "AUTH"
+    SOURCE_ADMIN = "ADMIN"
+    SOURCE_MIGRATION = "MIGRATION"
+    SOURCE_CHOICES = (
+        (SOURCE_AUTH, "GreenHill Auth"),
+        (SOURCE_ADMIN, "Administrator"),
+        (SOURCE_MIGRATION, "Data migration"),
+    )
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="role_grants",
+    )
+    role_code = models.CharField(max_length=40)
+    source = models.CharField(max_length=12, choices=SOURCE_CHOICES, default=SOURCE_AUTH)
+    granted_at = models.DateTimeField(default=timezone.now)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    revocation_reason = models.CharField(max_length=64, blank=True)
+
+    class Meta:
+        verbose_name = "Role grant"
+        verbose_name_plural = "Role grants"
+        ordering = ["user_id", "role_code"]
+        indexes = [
+            models.Index(fields=["user", "role_code"], name="grant_user_role_idx"),
+        ]
+        constraints = [
+            # One live grant per role. A withdrawn grant may be re-granted
+            # later, which is why the row is not simply updated back to live.
+            models.UniqueConstraint(
+                fields=["user", "role_code"],
+                condition=models.Q(revoked_at__isnull=True),
+                name="unique_live_grant_per_role",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(revoked_at__isnull=True)
+                    | ~models.Q(revocation_reason="")
+                ),
+                name="grant_revocation_has_reason",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.role_code} for {self.user_id}"
+
+
+class RolePlacement(models.Model):
+    """Where a role applies: a school, a campus, a whole department, or ISMP.
+
+    Exactly one of the four shapes is legal, and each names only the columns it
+    needs (see ``placement_shape_valid``). The effective department is therefore
+    an annotation over the offering, never a stored column -- a generated column
+    cannot reach a joined table.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="role_placements",
+    )
+    role_code = models.CharField(max_length=40)
+    scope_kind = models.CharField(max_length=12, choices=SCOPE_KIND_CHOICES)
+
+    # Where the placement came from. Only an AUTH-sourced placement may be
+    # withdrawn by a later claims sync; one an administrator created by hand
+    # must survive every sign-in.
+    source = models.CharField(
+        max_length=12,
+        choices=RoleGrant.SOURCE_CHOICES,
+        default=RoleGrant.SOURCE_AUTH,
+    )
+
+    campus = models.ForeignKey(
+        Campus,
+        on_delete=models.PROTECT,
+        related_name="role_placements",
+        null=True,
+        blank=True,
+    )
+    school = models.ForeignKey(
+        School,
+        on_delete=models.PROTECT,
+        related_name="role_placements",
+        null=True,
+        blank=True,
+    )
+    department = models.ForeignKey(
+        Department,
+        on_delete=models.PROTECT,
+        related_name="role_placements",
+        null=True,
+        blank=True,
+    )
+    campus_offering = models.ForeignKey(
+        CampusDepartmentOffering,
+        on_delete=models.PROTECT,
+        related_name="role_placements",
+        null=True,
+        blank=True,
+    )
+    school_offering = models.ForeignKey(
+        SchoolDepartmentOffering,
+        on_delete=models.PROTECT,
+        related_name="role_placements",
+        null=True,
+        blank=True,
+    )
+
+    # Exactly one placement per role may be nominated as the default. It is a
+    # preference for selection, never a second live context.
+    is_default = models.BooleanField(default=False)
+
+    is_active = models.BooleanField(default=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    revocation_reason = models.CharField(max_length=64, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Role placement"
+        verbose_name_plural = "Role placements"
+        ordering = ["user_id", "role_code", "scope_kind", "id"]
+        indexes = [
+            models.Index(fields=["user", "role_code"], name="placement_user_role_idx"),
+            models.Index(fields=["campus"], name="placement_campus_idx"),
+            models.Index(fields=["school"], name="placement_school_idx"),
+        ]
+        constraints = [
+            # A revoked placement is never an active one. Two columns that can
+            # disagree are two answers to the same question.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(revoked_at__isnull=True) | models.Q(is_active=False)
+                ),
+                name="placement_revoked_is_inactive",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(revoked_at__isnull=True)
+                    | ~models.Q(revocation_reason="")
+                ),
+                name="placement_revocation_has_reason",
+            ),
+            # ORGANISATION: nobody but an Administrator, and no location at all.
+            models.CheckConstraint(
+                condition=(
+                    ~models.Q(scope_kind=SCOPE_ORGANISATION)
+                    | (
+                        models.Q(role_code=ADMINISTRATOR_ROLE_CODE)
+                        & models.Q(campus__isnull=True)
+                        & models.Q(school__isnull=True)
+                        & models.Q(department__isnull=True)
+                        & models.Q(campus_offering__isnull=True)
+                        & models.Q(school_offering__isnull=True)
+                    )
+                ),
+                name="placement_organisation_is_admin_only",
+            ),
+            # SCHOOL: the school offering decides the campus and department.
+            models.CheckConstraint(
+                condition=(
+                    ~models.Q(scope_kind=SCOPE_SCHOOL)
+                    | (
+                        models.Q(school_offering__isnull=False)
+                        & models.Q(campus__isnull=True)
+                        & models.Q(department__isnull=True)
+                        & models.Q(campus_offering__isnull=True)
+                    )
+                ),
+                name="placement_school_shape",
+            ),
+            # CAMPUS: the campus offering decides the department.
+            models.CheckConstraint(
+                condition=(
+                    ~models.Q(scope_kind=SCOPE_CAMPUS)
+                    | (
+                        models.Q(campus_offering__isnull=False)
+                        & models.Q(campus__isnull=True)
+                        & models.Q(school__isnull=True)
+                        & models.Q(department__isnull=True)
+                        & models.Q(school_offering__isnull=True)
+                    )
+                ),
+                name="placement_campus_shape",
+            ),
+            # DEPARTMENT: the department is named outright; there is no campus.
+            models.CheckConstraint(
+                condition=(
+                    ~models.Q(scope_kind=SCOPE_DEPARTMENT)
+                    | (
+                        models.Q(department__isnull=False)
+                        & models.Q(campus__isnull=True)
+                        & models.Q(school__isnull=True)
+                        & models.Q(campus_offering__isnull=True)
+                        & models.Q(school_offering__isnull=True)
+                    )
+                ),
+                name="placement_department_shape",
+            ),
+            # One live placement per place. Without these a claims sync that
+            # ran twice would leave two identical placements, and a person
+            # would see the same campus listed twice on the picker.
+            models.UniqueConstraint(
+                fields=["user", "role_code", "campus_offering"],
+                condition=models.Q(
+                    revoked_at__isnull=True, scope_kind=SCOPE_CAMPUS
+                ),
+                name="unique_live_campus_placement",
+            ),
+            models.UniqueConstraint(
+                fields=["user", "role_code", "school_offering"],
+                condition=models.Q(
+                    revoked_at__isnull=True, scope_kind=SCOPE_SCHOOL
+                ),
+                name="unique_live_school_placement",
+            ),
+            models.UniqueConstraint(
+                fields=["user", "role_code", "department"],
+                condition=models.Q(
+                    revoked_at__isnull=True, scope_kind=SCOPE_DEPARTMENT
+                ),
+                name="unique_live_department_placement",
+            ),
+            models.UniqueConstraint(
+                fields=["user", "role_code"],
+                condition=models.Q(
+                    revoked_at__isnull=True, scope_kind=SCOPE_ORGANISATION
+                ),
+                name="unique_live_organisation_placement",
+            ),
+            # "At most one default per role" is stated above; this is what
+            # makes it true.
+            models.UniqueConstraint(
+                fields=["user", "role_code"],
+                condition=models.Q(is_default=True, revoked_at__isnull=True),
+                name="unique_default_placement_per_role",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.role_code} [{self.scope_kind}] for {self.user_id}"
+
+
+class UserContext(models.Model):
+    """The one role and placement selection an account is operating as.
+
+    Exactly one row per account is live: ``active_context_is_unique`` is a
+    partial unique index, which is the only mechanism that holds when two
+    switches arrive at the same instant. Every superseded row is kept, revoked,
+    because "who was acting as what" has to stay answerable.
+
+    The browser never names a placement. It presents an opaque handle whose
+    hash is ``handle_hash``; the row is the authority. A handle that does not
+    match the live row means the account switched somewhere else.
+    """
+
+    REASON_SWITCHED = "SWITCHED"
+    REASON_LOGOUT = "LOGOUT"
+    REASON_EXPIRED_IDLE = "EXPIRED_IDLE"
+    REASON_EXPIRED_ABSOLUTE = "EXPIRED_ABSOLUTE"
+    REASON_REVOKED_GRANT = "REVOKED_GRANT"
+    REASON_REVOKED_PLACEMENT = "REVOKED_PLACEMENT"
+    REASON_OFFERING_INACTIVE = "OFFERING_INACTIVE"
+    REASON_SUPERSEDED = "SUPERSEDED"
+    REASON_CHOICES = (
+        (REASON_SWITCHED, "Switched"),
+        (REASON_LOGOUT, "Signed out"),
+        (REASON_EXPIRED_IDLE, "Expired (idle)"),
+        (REASON_EXPIRED_ABSOLUTE, "Expired (maximum lifetime)"),
+        (REASON_REVOKED_GRANT, "Role grant revoked"),
+        (REASON_REVOKED_PLACEMENT, "Placement revoked"),
+        (REASON_OFFERING_INACTIVE, "Offering deactivated"),
+        (REASON_SUPERSEDED, "Superseded"),
+    )
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="contexts",
+    )
+    role_code = models.CharField(max_length=40)
+    selection = models.CharField(
+        max_length=8, choices=SELECTION_CHOICES, default=SELECTION_ONE
+    )
+    placement = models.ForeignKey(
+        RolePlacement,
+        on_delete=models.PROTECT,
+        related_name="contexts",
+        null=True,
+        blank=True,
+    )
+    handle_hash = models.CharField(max_length=64, unique=True)
+
+    created_at = models.DateTimeField(default=timezone.now)
+    last_used_at = models.DateTimeField(default=timezone.now)
+    idle_expires_at = models.DateTimeField()
+    absolute_expires_at = models.DateTimeField()
+
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    revocation_reason = models.CharField(max_length=64, blank=True)
+
+    class Meta:
+        verbose_name = "User context"
+        verbose_name_plural = "User contexts"
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["user", "revoked_at"], name="context_user_live_idx"),
+        ]
+        constraints = [
+            # The one rule everything else depends on: a person is one thing at
+            # a time, whichever tab or device asks.
+            models.UniqueConstraint(
+                fields=["user"],
+                condition=models.Q(revoked_at__isnull=True),
+                name="active_context_is_unique",
+            ),
+            # ONE names a placement; ALL deliberately names none, because ALL is
+            # computed from the live placements at request time and must not
+            # freeze a list that a revocation later shrinks.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(selection=SELECTION_ONE, placement__isnull=False)
+                    | models.Q(selection=SELECTION_ALL, placement__isnull=True)
+                ),
+                name="context_selection_shape",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(revoked_at__isnull=True)
+                    | ~models.Q(revocation_reason="")
+                ),
+                name="context_revocation_has_reason",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(absolute_expires_at__gte=models.F("created_at")),
+                name="context_absolute_after_created",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.role_code}/{self.selection} for {self.user_id}"
+
+
+class RoleContextSwitch(models.Model):
+    """An append-only record of every context change.
+
+    Written by the context service rather than inferred from the revoked rows,
+    because a switch and an expiry look identical in ``UserContext`` and only
+    one of them was somebody's decision.
+    """
+
+    SOURCE_USER = "USER"
+    SOURCE_SYSTEM = "SYSTEM"
+    SOURCE_AUTO = "AUTO"
+    SOURCE_CHOICES = (
+        (SOURCE_USER, "Chosen by the person"),
+        (SOURCE_SYSTEM, "System or background job"),
+        (SOURCE_AUTO, "Selected automatically"),
+    )
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="context_switches",
+    )
+    from_context = models.ForeignKey(
+        UserContext,
+        on_delete=models.SET_NULL,
+        related_name="switched_from",
+        null=True,
+        blank=True,
+    )
+    to_context = models.ForeignKey(
+        UserContext,
+        on_delete=models.SET_NULL,
+        related_name="switched_to",
+        null=True,
+        blank=True,
+    )
+    role_code = models.CharField(max_length=40, blank=True)
+    selection = models.CharField(max_length=8, blank=True)
+    placement = models.ForeignKey(
+        RolePlacement,
+        on_delete=models.SET_NULL,
+        related_name="switches",
+        null=True,
+        blank=True,
+    )
+    source = models.CharField(max_length=10, choices=SOURCE_CHOICES, default=SOURCE_USER)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        verbose_name = "Role context switch"
+        verbose_name_plural = "Role context switches"
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["user", "created_at"], name="switch_user_created_idx"),
+        ]
+
+    def __str__(self):
+        return f"{self.role_code} switch for {self.user_id}"

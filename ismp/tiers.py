@@ -3,10 +3,17 @@
 Tier 1 is the active Action Officers of the ticket's campus and department,
 Tier 2 the active Department Supervisors of that campus and department, and
 Tier 3 the active Department Head of the department (every campus).
+
+"Active" means a live placement, not a word on a profile. While the placement
+engine is switched off the profile columns are all there is, so the old lookup
+stands; when it is switched on a person is in a tier because they hold the role
+there *now*, which is the same question ``access.role_holders_q`` answers for
+the certificate ladder.
 """
 
 import logging
 
+from ismp import access
 from ismp.campus_queue import (
     ROLE_DEPARTMENT_HEAD,
     ROLE_OFFICER,
@@ -20,6 +27,17 @@ INCIDENT = "incident"
 
 
 def _user_ids(role, department_id, campus_id=None):
+    if access.placements_enabled():
+        code = access.role_code_for_label(role)
+        if code is None:
+            return set()
+        return set(
+            access.role_holders_q(
+                code, department_id=department_id, campus_id=campus_id
+            )
+            .filter(user__is_active=True)
+            .values_list("user_id", flat=True)
+        )
     profiles = UserProfile.objects.filter(
         role=role, department_id=department_id, user__is_active=True
     )

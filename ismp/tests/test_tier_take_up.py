@@ -180,3 +180,56 @@ class TierTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         ticket.refresh_from_db()
         self.assertEqual(ticket.status, "RESOLVED")
+
+    # --- nobody works their own ticket ---------------------------------------
+
+    def test_you_cannot_take_up_a_ticket_you_raised(self):
+        for user in (self.supervisor, self.head, self.officer):
+            ticket = self.make_service(requester=user)
+            self.assertEqual(self.claim(user, ticket).status_code, 409, user.username)
+            ticket.refresh_from_db()
+            self.assertIsNone(ticket.assigned_to_id)
+
+    def test_someone_else_can_take_up_a_supervisors_ticket(self):
+        ticket = self.make_service(requester=self.supervisor)
+        self.assertEqual(self.claim(self.officer, ticket).status_code, 200)
+
+    def test_you_cannot_accept_or_resolve_your_own_ticket(self):
+        ticket = self.make_service(
+            requester=self.officer, assigned_to=self.officer, auto_assigned=True
+        )
+        self.client.force_authenticate(self.officer)
+        accept = self.client.post(
+            reverse("ticket-accept", args=[ticket.ticketNumber])
+        )
+        self.assertEqual(accept.status_code, 409)
+        ServiceRequest.objects.filter(pk=ticket.pk).update(
+            accepted_at=timezone.now(), auto_assigned=False
+        )
+        resolve = self.client.patch(
+            reverse("ticket-status-update", args=[ticket.ticketNumber]),
+            {"status": "RESOLVED", "resolution_summary": "Done."},
+            format="json",
+        )
+        self.assertEqual(resolve.status_code, 409)
+
+    # --- auto-assignment never picks the person who raised the ticket --------
+
+    def test_auto_assignment_skips_the_requester(self):
+        from ismp.auto_assignment import auto_assign
+
+        ticket = self.make_service(requester=self.officer)
+        chosen = auto_assign("service", ticket)
+        ticket.refresh_from_db()
+        self.assertEqual(chosen, self.second_officer)
+        self.assertEqual(ticket.assigned_to_id, self.second_officer.pk)
+
+    def test_a_lone_officer_is_not_given_their_own_ticket(self):
+        from ismp.auto_assignment import auto_assign
+
+        ticket = self.make_service(
+            requester=self.other_officer, campus=self.other_campus
+        )
+        self.assertIsNone(auto_assign("service", ticket))
+        ticket.refresh_from_db()
+        self.assertIsNone(ticket.assigned_to_id)

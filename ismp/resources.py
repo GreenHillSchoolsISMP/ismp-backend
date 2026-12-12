@@ -27,15 +27,16 @@ from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, OpenApiTypes, extend_schema
 from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
-from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp import access
 from ismp.campus_queue import (
     ROLE_ADMINISTRATOR,
     ROLE_DEPARTMENT_HEAD,
     ROLE_OFFICER,
     ROLE_SUPERVISOR,
+    CanViewCampusQueue,
     get_queue_scope,
 )
 from ismp.models import (
@@ -110,11 +111,10 @@ def utilisation_label(allocated, usable):
     return "Good"
 
 
-class CanUseRegister(BasePermission):
-    message = "You do not have access to the resource register."
+class CanUseRegister(CanViewCampusQueue):
+    """The register shares the queue's scope, so it shares the permission."""
 
-    def has_permission(self, request, view):
-        return get_queue_scope(request.user) is not None
+    message = "You do not have access to the resource register."
 
 
 # --- Usage ------------------------------------------------------------------
@@ -138,10 +138,34 @@ def usage_for(resource_ids):
 
 
 # --- Who may do what --------------------------------------------------------
+#
+# Two authorization worlds, one set of answers. With ISMP_PLACEMENTS_ENABLED
+# off, the role and place come from the three profile columns. On, they come
+# from the live context, so a Supervisor who is currently acting as an Action
+# Officer cannot quietly edit the register: the capability is read from the
+# role they chose, and the place from the placements behind it.
+
+
+def _acting_scope(profile):
+    """The scope behind this profile's account, or ``None`` if there is none."""
+
+    if profile is None:
+        return None
+    return access.scope_or_none(profile.user)
 
 
 def can_manage(profile, resource):
     """Create, edit and change the counts of this resource."""
+
+    if access.placements_enabled():
+        scope = _acting_scope(profile)
+        if scope is None or not scope.can(access.CAP_MANAGE_RESOURCES):
+            return False
+        return scope.allow(
+            department_id=resource.department_id,
+            campus_id=resource.campus_id,
+        )
+
     if profile.role == ROLE_ADMINISTRATOR:
         return True
     if profile.role == ROLE_DEPARTMENT_HEAD:
@@ -155,10 +179,32 @@ def can_manage(profile, resource):
 
 
 def can_retire(profile, resource):
+    if access.placements_enabled():
+        scope = _acting_scope(profile)
+        if scope is None:
+            return False
+        # Retiring stock is not a supervisor act, and CAP_MANAGE_RESOURCES does
+        # not imply it: a Supervisor adjusts counts but cannot write a resource
+        # off the register.
+        return scope.role_label in RETIRE_ROLES and can_manage(profile, resource)
+
     return profile.role in RETIRE_ROLES and can_manage(profile, resource)
 
 
 def allowed_kinds(profile, resource):
+    if access.placements_enabled():
+        scope = _acting_scope(profile)
+        if scope is None:
+            return []
+        if can_manage(profile, resource):
+            return list(ADJUST_KINDS)
+        if scope.can(access.CAP_ADJUST_RESOURCE_COUNTS) and scope.allow(
+            department_id=resource.department_id,
+            campus_id=resource.campus_id,
+        ):
+            return sorted(OFFICER_KINDS)
+        return []
+
     if can_manage(profile, resource):
         return list(ADJUST_KINDS)
     if profile.role == ROLE_OFFICER:
@@ -168,6 +214,13 @@ def allowed_kinds(profile, resource):
 
 def _within_scope(profile, department_id, campus_id):
     """May this person register a resource in this department and campus?"""
+
+    if access.placements_enabled():
+        scope = _acting_scope(profile)
+        if scope is None or not scope.can(access.CAP_MANAGE_RESOURCES):
+            return False
+        return scope.allow(department_id=department_id, campus_id=campus_id)
+
     if profile.role == ROLE_ADMINISTRATOR:
         return True
     if profile.role == ROLE_DEPARTMENT_HEAD:
