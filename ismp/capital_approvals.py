@@ -5,7 +5,6 @@ module lists them across all campuses for Administrators. Approving and
 rejecting them is added in later steps.
 """
 
-from django.core.exceptions import ObjectDoesNotExist
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import (
     OpenApiParameter,
@@ -14,13 +13,12 @@ from drf_spectacular.utils import (
     extend_schema_field,
 )
 from rest_framework import serializers, status
-from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ismp.campus_queue import ROLE_ADMINISTRATOR
 from ismp.models import PurchaseRequisition
 from ismp.oidc_auth import ISMPBearerRequired
+from ismp.permissions import IsAdministrator
 from ismp.requisitions import display_name
 
 DEFAULT_STATUSES = (
@@ -28,19 +26,6 @@ DEFAULT_STATUSES = (
     PurchaseRequisition.STATUS_PENDING_EXECUTIVE,
 )
 ALL_STATUSES = {value for value, _ in PurchaseRequisition.STATUS_CHOICES}
-
-
-class IsAdministrator(BasePermission):
-    message = "Only an Administrator can review capital procurements."
-
-    def has_permission(self, request, view):
-        user = request.user
-        if user is None or not user.is_authenticated:
-            return False
-        try:
-            return user.profile.role == ROLE_ADMINISTRATOR
-        except ObjectDoesNotExist:
-            return False
 
 
 def ticket_of(requisition):
