@@ -16,7 +16,9 @@ department. Approval remains disabled until management configures its limit.
 
 from decimal import Decimal
 
+from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 from drf_spectacular.utils import (
     OpenApiResponse,
@@ -29,6 +31,7 @@ from rest_framework.permissions import SAFE_METHODS, BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp import access
 from ismp.accounts import (
     create_approval_request_notification,
     create_requisition_decision_notification,
@@ -39,7 +42,7 @@ from ismp.audit import (
     record_status_change,
     validate_status_transition_reason,
 )
-from ismp.campus_queue import ROLE_OFFICER, ROLE_SUPERVISOR, get_queue_scope
+from ismp.campus_queue import ROLE_OFFICER, ROLE_SUPERVISOR, get_queue_scope, role_for
 from ismp.capital import is_capital
 from ismp.models import (
     PurchaseRequisition,
@@ -79,6 +82,33 @@ def display_name(user):
     full_name = profile.full_name if profile is not None else ""
     return full_name or user.get_username()
 
+
+def _supervisor_ids(campus_id, department_id):
+    """Who holds Department Supervisor there *now*.
+
+    Mirrors ``ismp.tiers``: while the placements engine is off the profile
+    columns are all there is, and while it is on the answer comes from live
+    placements. That difference matters here -- a Supervisor whose profile
+    still names the campus they used to run must not be alerted about a
+    requisition raised somewhere they no longer work.
+    """
+
+    if access.placements_enabled():
+        code = access.role_code_for_label(ROLE_SUPERVISOR)
+        if code is None:  # pragma: no cover - the label is fixed
+            return []
+        return access.role_holders_q(
+            code, department_id=department_id, campus_id=campus_id
+        ).filter(user__is_active=True).values_list("user_id", flat=True)
+
+    return UserProfile.objects.filter(
+        role=ROLE_SUPERVISOR,
+        campus_id=campus_id,
+        department_id=department_id,
+        user__is_active=True,
+    ).values_list("user_id", flat=True)
+
+
 def notify_supervisors(kind, ticket, requisition):
     """Alert the Campus Leads who can decide this requisition.
 
@@ -92,16 +122,14 @@ def notify_supervisors(kind, ticket, requisition):
     else:
         number, title = ticket.ticketNumber, ticket.title or ticket.category
 
-    supervisors = UserProfile.objects.filter(
-        role=ROLE_SUPERVISOR,
-        campus=requisition.campus,
-        department=requisition.department,
-        user__is_active=True,
-    ).select_related("user")
+    User = get_user_model()
+    supervisors = User.objects.filter(
+        pk__in=_supervisor_ids(requisition.campus_id, requisition.department_id)
+    )
 
-    for profile in supervisors:
+    for user in supervisors:
         create_approval_request_notification(
-            user=profile.user,
+            user=user,
             ticket_number=number,
             ticket_title=title,
             item=requisition.item,
@@ -122,7 +150,7 @@ class CanUseRequisitions(BasePermission):
             return False
         if request.method in SAFE_METHODS:
             return True
-        return scope[0].role in REQUISITION_CREATE_ROLES
+        return role_for(request.user) in REQUISITION_CREATE_ROLES
 
 
 class CanReviewRequisitions(BasePermission):
@@ -130,7 +158,7 @@ class CanReviewRequisitions(BasePermission):
 
     def has_permission(self, request, view):
         scope = get_queue_scope(request.user)
-        return scope is not None and scope[0].role == ROLE_SUPERVISOR
+        return scope is not None and role_for(request.user) == ROLE_SUPERVISOR
 
 
 class RequisitionSerializer(serializers.ModelSerializer):
@@ -307,6 +335,24 @@ class RequisitionDecisionSerializer(serializers.Serializer):
         return attrs
 
 
+def _scope_condition(scope):
+    """The acting scope as a filter a requisition can answer.
+
+    A requisition records the campus and department copied from its ticket and
+    nothing else. So the scope dict can be used directly -- except for a
+    school-scoped placement, which cannot be expressed against a record with no
+    school. Decision 19 says such a placement does not cover such a record, so
+    the answer is "nothing" rather than a filter that quietly matches more.
+
+    ``None`` means "could not be expressed"; an empty ``Q()`` means "everything
+    in this campus and department", which is what an Administrator gets.
+    """
+
+    if any(key.startswith("school_id") for key in scope):
+        return None
+    return Q(**scope)
+
+
 class PendingRequisitionQueueView(APIView):
     permission_classes = [ISMPBearerRequired, CanReviewRequisitions]
 
@@ -316,12 +362,14 @@ class PendingRequisitionQueueView(APIView):
         responses={200: PendingRequisitionSerializer(many=True)},
     )
     def get(self, request):
-        profile, _ = get_queue_scope(request.user)
+        _, scope = get_queue_scope(request.user)
+        condition = _scope_condition(scope)
+        if condition is None:
+            return Response([])
         queryset = (
             PurchaseRequisition.objects.filter(
+                condition,
                 status=PurchaseRequisition.STATUS_PENDING,
-                campus_id=profile.campus_id,
-                department_id=profile.department_id,
             )
             .select_related(
                 "incident",
@@ -364,12 +412,14 @@ class RequisitionDecisionView(APIView):
         serializer.is_valid(raise_exception=True)
         action = serializer.validated_data["action"]
         reason = serializer.validated_data.get("reason", "")
-        profile, _ = get_queue_scope(request.user)
-        base_queryset = PurchaseRequisition.objects.filter(
-            pk=pk,
-            campus_id=profile.campus_id,
-            department_id=profile.department_id,
-        )
+        _, scope = get_queue_scope(request.user)
+        condition = _scope_condition(scope)
+        if condition is None:
+            return Response(
+                {"detail": "Requisition not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        base_queryset = PurchaseRequisition.objects.filter(condition, pk=pk)
 
         with transaction.atomic():
             requisition = (
