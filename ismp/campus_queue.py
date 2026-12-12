@@ -2,11 +2,19 @@
 
 GET /technician/queue/ returns the incidents and service requests a signed-in
 officer is allowed to see, scoped on the server by the role, campus and
-department stored on their UserProfile. The client can filter and sort the
-result but can never widen the scope.
+department they are acting as. The client can filter and sort the result but
+can never widen the scope.
 
 This module deliberately reads ``request.user`` directly, so an anonymous
 request can never open a work queue.
+
+Two authorization worlds live here for the length of the rollout.
+``ISMP_PLACEMENTS_ENABLED`` off means the old answer: one role, one campus, one
+department, all read from ``UserProfile``. On means the new one: the role and
+place come from the live :class:`~ismp.models.UserContext` and the
+:class:`~ismp.models.RolePlacement` rows behind it, through
+:mod:`ismp.access`. The functions in this module are the choke point every
+other module already calls, so the flag reaches all of them at once.
 """
 
 from datetime import timedelta
@@ -22,11 +30,13 @@ from drf_spectacular.utils import (
     inline_serializer,
 )
 from rest_framework import serializers
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import APIException, ValidationError
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp import access, context_service
+from ismp.access import NotPermitted
 from ismp.models import (
     Incident,
     IncidentSlaEscalation,
@@ -71,15 +81,28 @@ STATES = set(STATE_ORDER)
 
 
 def role_for(user):
-    """Return the ISMP role on the user's profile, or ``None``.
+    """Return the ISMP role the account is *acting as*, or ``None``.
 
     The role is the one GreenHill Auth syncs to ``UserProfile.role``. Django's
     ``is_staff`` and ``is_superuser`` flags carry no ISMP meaning, so they are
     never a substitute for a role.
+
+    Once ``ISMP_PLACEMENTS_ENABLED`` is on, the acting role is the one on the
+    live context and *not* the profile's label. That distinction is the whole
+    point: a person may hold several roles, and the profile can only record the
+    strongest. Reading the context here means every existing
+    ``role_for(user) == ROLE_...`` check follows the role the person chose,
+    without editing each of them.
     """
 
     if user is None or not user.is_authenticated:
         return None
+
+    if access.placements_enabled():
+        context = access.live_context_row(user)
+        if context is None or not access.context_is_live(context):
+            return None
+        return access.role_label_for_code(context.role_code)
 
     try:
         return user.profile.role
@@ -94,6 +117,14 @@ def get_queue_scope(user):
     Returns ``None`` when the user may not use the queue: not signed in, no
     profile, a role without queue access, or a scoped role with a missing
     campus or department (failing closed rather than showing everything).
+
+    Once ``ISMP_PLACEMENTS_ENABLED`` is on, the filters come from the live
+    context instead of the two profile columns. The contract is unchanged --
+    a dict that callers splat into ``filter(**filters)`` -- so the 79 call
+    sites keep working, while the meaning of the dict is now "what this
+    person's placements cover" rather than "what one row says". A non-empty
+    answer is never ``{}`` for a non-Administrator: the engine raises instead of
+    handing back a filter that would match every ticket in the school.
     """
 
     if user is None or not user.is_authenticated:
@@ -103,6 +134,9 @@ def get_queue_scope(user):
         profile = user.profile
     except ObjectDoesNotExist:
         return None
+
+    if access.placements_enabled():
+        return _context_queue_scope(user, profile)
 
     if profile.role in FULL_ACCESS_ROLES:
         return profile, {}
@@ -123,10 +157,55 @@ def get_queue_scope(user):
     return None
 
 
+def _context_queue_scope(user, profile):
+    """``get_queue_scope`` answered from the live context.
+
+    A missing, expired or unfilterable context is a refusal, never a widening:
+    the caller gets ``None`` and shows a 403, and the permission class has
+    already produced the 409 that says *why*.
+    """
+
+    try:
+        scope = access.scope_for_user(user)
+        scope.filters  # force the AllScopeNotFilterable check inside the try
+    except APIException:
+        return None
+    return profile, scope.filters
+
+
+def queue_scope_for(user, *, capability=None):
+    """``get_queue_scope`` that explains itself.
+
+    Views that want to distinguish "not signed in", "not set up" and "not
+    allowed" call this instead; the errors are DRF exceptions, so they render
+    as 401/409/403 rather than all collapsing into a bare 403.
+    """
+
+    if not access.placements_enabled():
+        result = get_queue_scope(user)
+        if result is None:
+            raise NotPermitted()
+        return result
+
+    scope = access.scope_for_user(user)
+    if capability is not None:
+        scope.require(capability)
+    try:
+        profile = user.profile
+    except ObjectDoesNotExist as error:
+        raise NotPermitted() from error
+    return profile, scope.filters
+
+
 class CanViewCampusQueue(BasePermission):
     message = "You do not have access to a campus department queue."
 
     def has_permission(self, request, view):
+        if access.placements_enabled():
+            # Resolve first: an account with no context, or one whose selection
+            # was withdrawn, gets a 409 that tells the client what to do,
+            # instead of a 403 that says nothing.
+            context_service.resolve_for_request(request)
         return get_queue_scope(request.user) is not None
 
 
