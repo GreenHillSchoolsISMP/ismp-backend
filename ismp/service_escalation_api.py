@@ -8,8 +8,14 @@ from rest_framework import serializers, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp import access
 from ismp.audit import record_audit
-from ismp.campus_queue import ROLE_ADMINISTRATOR, ROLE_SUPERVISOR, get_queue_scope
+from ismp.campus_queue import (
+    ROLE_ADMINISTRATOR,
+    ROLE_SUPERVISOR,
+    get_queue_scope,
+    role_for,
+)
 from ismp.models import ServiceRequestEscalation, TicketAuditEntry
 from ismp.oidc_auth import ISMPBearerRequired
 from ismp.sla_escalations import CanManageSlaEscalations, SlaEscalationPagination
@@ -18,18 +24,38 @@ from ismp.ticket_status import KIND_SERVICE
 CLOSED_STATUSES = ("RESOLVED", "CLOSED")
 
 
-def scoped_service_escalations(profile):
+def scoped_service_escalations(profile, scope=None):
     """Current-spell escalations of open service requests the caller may see.
 
     Supervisors see their own campus and department, administrators see
     everything. Department Heads receive Tier 3 only, and an unpicked
     request is a Tier 2 matter, so they see none.
+
+    ``scope`` is the filter dict from :func:`get_queue_scope`. It is used, and
+    ``profile`` is not, whenever placements are enabled: the acting role decides
+    both what the person may see and where, so a Supervisor currently working as
+    an Action Officer sees nothing here even though their profile still says
+    Supervisor.
     """
 
     escalations = ServiceRequestEscalation.objects.filter(
         service_request__deleted_at__isnull=True,
         unpicked_episode=F("service_request__unpicked_episode"),
     ).exclude(service_request__status__in=CLOSED_STATUSES)
+
+    if access.placements_enabled():
+        acting = role_for(profile.user) if profile is not None else None
+        if acting == ROLE_ADMINISTRATOR:
+            return escalations
+        if acting != ROLE_SUPERVISOR or not scope:
+            return escalations.none()
+        return escalations.filter(
+            **{
+                f"service_request__{key}": value
+                for key, value in scope.items()
+            }
+        )
+
     if profile.role == ROLE_SUPERVISOR:
         return escalations.filter(
             service_request__campus_id=profile.campus_id,
@@ -101,9 +127,9 @@ class ServiceEscalationQueueView(APIView):
         responses={200: ServiceEscalationSerializer(many=True)},
     )
     def get(self, request):
-        profile, _ = get_queue_scope(request.user)
+        profile, scope = get_queue_scope(request.user)
         escalations = (
-            scoped_service_escalations(profile)
+            scoped_service_escalations(profile, scope)
             .select_related(
                 "service_request",
                 "service_request__campus",
@@ -134,8 +160,8 @@ class ServiceEscalationAcknowledgeView(APIView):
         },
     )
     def post(self, request, pk):
-        profile, _ = get_queue_scope(request.user)
-        scoped = scoped_service_escalations(profile).filter(pk=pk)
+        profile, scope = get_queue_scope(request.user)
+        scoped = scoped_service_escalations(profile, scope).filter(pk=pk)
         now = timezone.now()
         with transaction.atomic():
             acknowledged = scoped.filter(acknowledged_at__isnull=True).update(
