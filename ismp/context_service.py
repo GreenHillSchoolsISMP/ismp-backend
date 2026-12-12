@@ -40,6 +40,9 @@ from ismp.access import (
     NoPlacementError,
 )
 from ismp.models import (
+    SCOPE_DEPARTMENT,
+    SCOPE_ORGANISATION,
+    SCOPE_SCHOOL,
     RoleContextSwitch,
     RoleGrant,
     RolePlacement,
@@ -404,7 +407,9 @@ def candidate_selections(user):
     """Every (role, selection, placement) the account could choose from.
 
     Presented by bootstrap so the client can draw a role picker without asking
-    the server a second time.
+    the server a second time. Each placement carries the names a person reads
+    ("Department Head · ICT · Kibuli Campus"), never just ids: the client must
+    not have to join three tables to draw one line of text.
     """
 
     granted = set(live_grants(user))
@@ -414,30 +419,158 @@ def candidate_selections(user):
             continue
         wanted.setdefault(ref.role_code, []).append(ref)
 
+    defaults = set(
+        RolePlacement.objects.filter(
+            user_id=user.pk,
+            is_default=True,
+            is_active=True,
+            revoked_at__isnull=True,
+        ).values_list("pk", flat=True)
+    )
+
     options = []
     for role_code in sorted(wanted):
         placements = wanted[role_code]
         entry = {
             "role_code": role_code,
             "role_label": access.role_label_for_code(role_code),
-            "placements": [p.as_dict() for p in placements],
+            "placements": describe_placements(placements, defaults=defaults),
             "supports_all": len(placements) > 1,
             "default_placement_id": next(
                 (
-                    row.pk
-                    for row in RolePlacement.objects.filter(
-                        user_id=user.pk,
-                        role_code=role_code,
-                        is_default=True,
-                        is_active=True,
-                        revoked_at__isnull=True,
-                    )
+                    ref.placement_id
+                    for ref in placements
+                    if ref.placement_id in defaults
                 ),
                 None,
             ),
         }
         options.append(entry)
     return options
+
+
+# ---------------------------------------------------------------------------
+# Presentation
+# ---------------------------------------------------------------------------
+#
+# The engine thinks in ids; a person reads names. Everything below turns one
+# into the other in a single place, so the switcher, the toast and the header
+# can never disagree about what a placement is called.
+
+
+def _name_map(model, ids):
+    return dict(model.objects.filter(pk__in=ids).values_list("pk", "name"))
+
+
+def describe_placement(ref, *, campuses=None, departments=None, schools=None, is_default=False):
+    """One placement, named: role, department and the place it covers.
+
+    ``label`` is the whole line ("Department Head · ICT · Kibuli Campus") and
+    ``scope_label`` is the place alone ("ICT · Kibuli Campus"), which is what a
+    toast puts after the role it already names.
+    """
+
+    role_label = access.role_label_for_code(ref.role_code)
+    department = (departments or {}).get(ref.department_id) or ""
+    campus = (campuses or {}).get(ref.campus_id) or ""
+    school = (schools or {}).get(ref.school_id) or ""
+
+    if ref.scope_kind == SCOPE_ORGANISATION:
+        parts = ["All schools"]
+    elif ref.scope_kind == SCOPE_DEPARTMENT:
+        parts = [department, "All campuses"]
+    elif ref.scope_kind == SCOPE_SCHOOL:
+        parts = [department, campus, school]
+    else:
+        parts = [department, campus]
+
+    scope_label = " · ".join(part for part in parts if part)
+    payload = ref.as_dict()
+    payload.update(
+        {
+            "role_label": role_label,
+            "department": department or None,
+            "campus": campus or None,
+            "school": school or None,
+            "scope_label": scope_label,
+            "label": " · ".join(part for part in (role_label, scope_label) if part),
+            "is_default": bool(is_default),
+        }
+    )
+    return payload
+
+
+def describe_placements(refs, *, defaults=None):
+    """The named form of every placement in ``refs``, in two extra queries."""
+
+    refs = list(refs)
+    if not refs:
+        return []
+    from ismp.models import Campus, Department, School
+
+    campuses = _name_map(Campus, {r.campus_id for r in refs if r.campus_id})
+    departments = _name_map(
+        Department, {r.department_id for r in refs if r.department_id}
+    )
+    schools = _name_map(School, {r.school_id for r in refs if r.school_id})
+    defaults = defaults or set()
+    return [
+        describe_placement(
+            ref,
+            campuses=campuses,
+            departments=departments,
+            schools=schools,
+            is_default=ref.placement_id in defaults,
+        )
+        for ref in refs
+    ]
+
+
+def describe_active(user):
+    """The live context as the header reads it, or ``None`` when there is none.
+
+    Used by the session payload so the account menu can name the role and place
+    on the first paint, without a second request. A context whose placement has
+    been withdrawn is reported as absent rather than described from a stale row.
+    """
+
+    if not access.placements_enabled():
+        return None
+    context = access.live_context_row(user)
+    if context is None or not access.context_is_live(context):
+        return None
+    try:
+        scope = access.scope_for_context(user, context)
+    except (ContextSuperseded, NoPlacementError):
+        return None
+    return describe_scope(scope)
+
+
+def describe_scope(scope):
+    """A resolved scope, named for people rather than for the database."""
+
+    payload = scope.describe()
+    described = describe_placements(scope.placements)
+    payload["placements"] = described
+
+    if scope.selection == access.SELECTION_ONE and described:
+        payload["placement_id"] = described[0]["placement_id"]
+        payload["scope_label"] = described[0]["scope_label"]
+        payload["label"] = described[0]["label"]
+        return payload
+
+    # ALL: the same role across several places, so the line names the set.
+    departments = {row["department"] for row in described if row["department"]}
+    if len(departments) == 1:
+        scope_label = f"{departments.pop()} · All campuses"
+    else:
+        scope_label = f"{len(described)} places"
+    payload["scope_label"] = scope_label
+    payload["label"] = " · ".join(
+        part for part in (payload.get("role_label"), scope_label) if part
+    )
+    return payload
+
 
 
 def auto_select(user):
