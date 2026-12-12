@@ -12,7 +12,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ismp import bff
+from ismp import bff, context_service
 from ismp.demo_login import demo_session_user
 from ismp.oidc_auth import SsoSessionAuthentication
 
@@ -38,6 +38,12 @@ def session_payload(user, systems=()):
             "authorized_systems": list(systems),
         },
     }
+    # What the account is working as right now, in the same shape GET
+    # /me/context/ answers with. Absent while the placement engine is off, so
+    # the old single-role header keeps drawing exactly what it drew before.
+    context = context_service.describe_active(user)
+    if context is not None:
+        payload["user"]["context"] = context
     avatar = (getattr(profile, "avatar", "") or "").strip()
     if avatar:
         # Left out rather than sent empty, so a reader can tell "no photo" from

@@ -22,7 +22,7 @@ from ismp.bookings import (
     SchedulingRuleView,
 )
 from ismp.campus_queue import CampusQueueView
-from ismp.context_api import RoleContextView
+from ismp.context_api import MeContextView, RoleContextView
 from ismp.capital_approvals import CapitalRequisitionListView
 from ismp.certificate_api import (
     CertificateDetailView,
@@ -731,6 +731,10 @@ urlpatterns = [
     # The role/placement the browser is working as. Inert while
     # ISMP_PLACEMENTS_ENABLED is off, which is how the rollout starts.
     path("auth/context/", RoleContextView.as_view(), name="role-context"),
+    # The same engine as an account's own switch: PUT sets the context and
+    # answers with it, and a role or place the account does not hold is a 403
+    # rather than the 409 "not set up yet" the bootstrap uses.
+    path("me/context/", MeContextView.as_view(), name="me-context"),
     # Where an Administrator records who holds what, and which department
     # actually runs on which campus or in which school. These answer while the
     # flag is off, so the data can be entered before the switch is thrown.
