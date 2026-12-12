@@ -739,6 +739,10 @@ class IncidentHistoryView(APIView):
             "category",
             "subcategory",
             "campus",
+            "department",
+            "school",
+        ).prefetch_related(
+            "attachments",
         ).order_by("-created_at", "-id")
 
         status_filter = request.query_params.get(
