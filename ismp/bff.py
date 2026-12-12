@@ -26,6 +26,7 @@ from django.db import connection, transaction
 from django.utils import timezone
 
 from ismp import auth_identity
+from ismp.auth_roles import sync_grants
 from ismp.auth_roles import sync_placement
 from ismp.auth_roles import sync_role
 from ismp.auth_systems import authorized_systems_from_claims, clean_system_names
@@ -234,6 +235,11 @@ def sync_identity(session, force=False):
             # removal without waiting for the next sign-in.
             if sync_role(profile, claims):
                 changed.append("role")
+            # Authority lives in the grant table, not in the label above: a
+            # person may hold several roles at once and the label only records
+            # the strongest.
+            if sync_grants(profile, claims):
+                changed.append("grants")
             if sync_placement(profile, claims):
                 changed.append("placement")
 
@@ -516,6 +522,21 @@ def end_session(session, *, reason="", revoke=True):
         id_token="",
     )
     session.revoked_at = now
+    # Signing out ends what the person was acting as, too. Without this the
+    # next sign-in on the same browser would inherit the previous role and
+    # place, which is the one thing a shared machine must never do.
+    _revoke_context(session.user_id)
+
+
+def _revoke_context(user_id):
+    """Revoke the live role context of ``user_id``, if there is one."""
+
+    from ismp import access, context_service
+    from ismp.models import UserContext
+
+    if not access.placements_enabled():
+        return
+    context_service.revoke_live_by_id(user_id, UserContext.REASON_LOGOUT)
 
 
 def session_from_request(request):
