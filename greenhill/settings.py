@@ -240,6 +240,20 @@ def _env_flag(name, default):
 # cannot change how ISMP behaves.
 ISMP_BFF_SESSIONS = _env_flag("ISMP_BFF_SESSIONS", False)
 
+# Multi-role, multi-placement authorization. Off by default: with it off every
+# protected path keeps reading the single role, campus and department on the
+# profile exactly as it does today, which is what makes the rollout reversible.
+# While it is on, authority comes from RoleGrant / RolePlacement / UserContext
+# through ismp.access, and the profile columns are display only.
+ISMP_PLACEMENTS_ENABLED = _env_flag("ISMP_PLACEMENTS_ENABLED", False)
+
+# How a context handle travels. A header, never a URL and never the cookie: a
+# handle in a URL ends up in logs and Referer headers.
+ISMP_CONTEXT_HEADER = (
+    os.environ.get("ISMP_CONTEXT_HEADER", "X-ISMP-Context").strip()
+    or "X-ISMP-Context"
+)
+
 # A demo-only sign-in for the accounts made by `manage.py seed_demo_users`,
 # for when single sign-on is unavailable. Off by default: with it off, its
 # endpoints do not exist. Never leave it on where real people's data lives.
