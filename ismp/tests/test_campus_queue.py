@@ -357,6 +357,8 @@ def test_incident_and_service_results_share_one_shape(world, officer_client):
         "location",
         "campus_id",
         "campus",
+        "school_id",
+        "school",
         "department_id",
         "department",
         "reported_by",
