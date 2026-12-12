@@ -25,8 +25,9 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ismp import access
 from ismp.campus_queue import ROLE_ADMINISTRATOR, ROLE_DEPARTMENT_HEAD
-from ismp.models import Campus, Incident, ServiceRequest
+from ismp.models import Campus, Department, Incident, ServiceRequest
 from ismp.oidc_auth import ISMPBearerRequired
 
 DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -36,9 +37,24 @@ REPORT_ROLES = {ROLE_ADMINISTRATOR, ROLE_DEPARTMENT_HEAD}
 
 
 def report_role(user):
-    """Return the user's role if they may open the report, else None."""
+    """Return the user's role if they may open the report, else None.
+
+    With placements enabled this is a capability question, not a label
+    question: the report is a Department Head act, and an Administrator does
+    not acquire it by being organisation-wide (decision 12). The label is
+    returned because callers print it and branch on it, so the acting role's
+    label is the honest answer either way.
+    """
+
     if user is None or not user.is_authenticated:
         return None
+
+    if access.placements_enabled():
+        scope = access.scope_or_none(user)
+        if scope is None or not scope.can(access.CAP_VIEW_EXECUTIVE_REPORT):
+            return None
+        return scope.role_label
+
     try:
         role = user.profile.role
     except ObjectDoesNotExist:
@@ -53,6 +69,66 @@ class CanViewExecutiveReport(BasePermission):
 
     def has_permission(self, request, view):
         return report_role(request.user) is not None
+
+
+def _context_department(request):
+    """Which single department this report is about, under placements.
+
+    Returns ``(department, refusal)``. ``department`` is ``None`` for an
+    Administrator, who reports across the whole school. A Department Head is
+    held to the departments their placements actually cover, so they cannot
+    name somebody else's department in the query string and read it.
+
+    The report is a one-department document, so a Head whose placements cover
+    several departments has to say which one they mean: the request is refused
+    rather than quietly reporting on the first.
+    """
+
+    scope = access.scope_for_user(request.user)
+    scope.require(access.CAP_VIEW_EXECUTIVE_REPORT)
+
+    if scope.is_organisation:
+        return None, None
+
+    covered = {p.department_id for p in scope.placements if p.department_id}
+    if not covered:
+        return None, Response(
+            {"detail": "Your placements do not name a department."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    raw = (request.query_params.get("department") or "").strip()
+    if raw:
+        if not raw.isdigit():
+            return None, Response(
+                {"department": ["Use the number of the department."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        chosen = int(raw)
+        if not scope.allow(department_id=chosen):
+            return None, Response(
+                {"department": ["That department is outside your placement."]},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+    elif len(covered) == 1:
+        chosen = next(iter(covered))
+    else:
+        return None, Response(
+            {
+                "department": [
+                    "Choose a department; your placements cover more than one."
+                ]
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    department = Department.objects.filter(pk=chosen).first()
+    if department is None:
+        return None, Response(
+            {"department": ["There is no such department."]},
+            status=status.HTTP_404_NOT_FOUND,
+        )
+    return department, None
 
 
 def parse_date(value):
@@ -423,7 +499,11 @@ class ExecutiveReportView(APIView):
     )
     def get(self, request):
         department = None
-        if report_role(request.user) == ROLE_DEPARTMENT_HEAD:
+        if access.placements_enabled():
+            department, refusal = _context_department(request)
+            if refusal is not None:
+                return refusal
+        elif report_role(request.user) == ROLE_DEPARTMENT_HEAD:
             department = request.user.profile.department
             if department is None:
                 return Response(
